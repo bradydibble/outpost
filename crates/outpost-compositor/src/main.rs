@@ -2618,6 +2618,18 @@ fn keyboard_scene_target(scene: SceneTarget) -> SceneTarget {
     }
 }
 
+fn update_client_activation(
+    states: &mut smithay::wayland::shell::xdg::ToplevelStateSet,
+    window: (usize, WindowId),
+    focused: Option<(usize, WindowId)>,
+) -> bool {
+    if Some(window) == focused {
+        states.set(xdg_toplevel::State::Activated)
+    } else {
+        states.unset(xdg_toplevel::State::Activated)
+    }
+}
+
 fn input_window(scene: SceneTarget) -> Option<WindowId> {
     match keyboard_scene_target(scene) {
         SceneTarget::Client(window) => Some(window),
@@ -8669,7 +8681,7 @@ impl State {
             .collect::<Vec<_>>();
         for (toplevel, geometry, placement, fullscreen) in configurations {
             toplevel.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Activated);
+                // Seat focus, not a geometry change, controls activation.
                 for tiled in [
                     xdg_toplevel::State::TiledTop,
                     xdg_toplevel::State::TiledRight,
@@ -11249,9 +11261,22 @@ impl SeatHandler for State {
         set_data_device_focus(&self.display_handle, seat, client.clone());
         set_primary_focus(&self.display_handle, seat, client);
         // Use the callback surface: querying the keyboard here would re-lock it.
-        self.publish_window_focus(
-            focused.and_then(|surface| self.client_window_for_surface(surface)),
-        );
+        let focused_window = focused.and_then(|surface| self.client_window_for_surface(surface));
+        for record in &self.surfaces {
+            let SurfaceRole::Client(window) = record.role else {
+                continue;
+            };
+            if record.toplevel.with_pending_state(|state| {
+                update_client_activation(
+                    &mut state.states,
+                    (record.workspace, window),
+                    focused_window,
+                )
+            }) {
+                record.toplevel.send_pending_configure();
+            }
+        }
+        self.publish_window_focus(focused_window);
         for workspace in 0..self.workspace_models.len() {
             if self.workspace_active[workspace] {
                 self.damage_workspace(workspace, false);
@@ -16001,6 +16026,31 @@ mod tests {
         assert!(!workspace_capability_backend_available(
             WorkspaceCapability::PowerActions
         ));
+    }
+
+    #[test]
+    fn activation_follows_one_focused_window_and_preserves_placement() {
+        let a = (0, WindowId(1));
+        let b = (0, WindowId(2));
+        let other = (1, WindowId(1));
+        let mut windows = [a, b, other].map(|id| {
+            (
+                id,
+                smithay::wayland::shell::xdg::ToplevelStateSet::default(),
+            )
+        });
+        windows[0].1.set(xdg_toplevel::State::Maximized);
+        for focused in [Some(a), Some(b), Some(a), Some(other), None] {
+            for (id, states) in &mut windows {
+                update_client_activation(states, *id, focused);
+                assert_eq!(
+                    states.contains(xdg_toplevel::State::Activated),
+                    Some(*id) == focused
+                );
+                assert!(!update_client_activation(states, *id, focused));
+            }
+            assert!(windows[0].1.contains(xdg_toplevel::State::Maximized));
+        }
     }
 
     #[test]
