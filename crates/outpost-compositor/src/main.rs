@@ -2650,7 +2650,7 @@ struct DirectOutput {
     overview_chrome: MemoryRenderBuffer,
     overview_chrome_state: OverviewChromeState,
     overview_captions: Vec<(String, String, u32)>,
-    overview_hover_overlay: Option<MemoryRenderBuffer>,
+    overview_hover_overlay: Option<(Rectangle<i32, Physical>, MemoryRenderBuffer)>,
     overview_hover_state: (Vec<bool>, Option<OverviewHoverFrame>),
     overview_menu_buffer: Option<MemoryRenderBuffer>,
     overview_menu_state: Option<OverviewContextMenu>,
@@ -2695,7 +2695,6 @@ struct OverviewChromeState {
     tint: outpost_tokens::WorkspaceTint,
     captions: Vec<(String, String, u32)>,
     active: Vec<bool>,
-    hovered: Option<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3537,7 +3536,6 @@ impl DirectOutput {
             tint: self.overview_chrome_state.tint,
             captions: self.overview_captions.clone(),
             active: workspace_active.to_vec(),
-            hovered: overview_hover.as_ref().map(|frame| frame.summary.workspace),
         };
         let chrome_changed = self.overview_chrome_state != chrome_state;
         for pending in &mut self.pending_damage {
@@ -3561,21 +3559,27 @@ impl DirectOutput {
             )?;
             self.overview_chrome_state = chrome_state;
         }
-        let hover_state = (workspace_active.to_vec(), overview_hover.clone());
-        if self.overview_hover_state != hover_state {
-            self.overview_hover_overlay = overview_hover
+        // Alpha changes every frame. Rasterize only when card content changes.
+        let hover_alpha = overview_hover.as_ref().map_or(0., |f| f.opacity() as f32);
+        let hover_state = (workspace_active.to_vec(), overview_hover);
+        if self.overview_hover_state.0 != hover_state.0
+            || !same_hover_content(self.overview_hover_state.1.as_ref(), hover_state.1.as_ref())
+        {
+            self.overview_hover_overlay = hover_state
+                .1
+                .as_ref()
                 .map(|frame| {
                     create_overview_hover_overlay(
-                        self.physical_size,
                         self.primary_size(),
                         self.scale,
                         workspace_active,
                         frame,
                     )
                 })
-                .transpose()?;
-            self.overview_hover_state = hover_state;
+                .transpose()?
+                .flatten();
         }
+        self.overview_hover_state = hover_state;
         let overview_chrome = matches!(view_mode, ViewMode::Overview)
             .then(|| {
                 MemoryRenderBufferRenderElement::from_buffer(
@@ -3622,14 +3626,14 @@ impl DirectOutput {
         let overview_hover = matches!(view_mode, ViewMode::Overview)
             .then(|| self.overview_hover_overlay.as_ref())
             .flatten()
-            .map(|buffer| {
+            .map(|(bounds, buffer)| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    bounds.loc.to_f64(),
                     buffer,
+                    Some(hover_alpha),
                     None,
-                    Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
-                    Some(self.size.to_logical(1)),
+                    None,
                     Kind::Unspecified,
                 )
             })
@@ -3820,7 +3824,7 @@ impl DirectOutput {
                 }
                 draw_render_elements(&mut frame, self.scale, &elements, &damage)?;
                 if let Some(overlay) = overview_hover {
-                    draw_render_elements(&mut frame, self.scale, &[overlay], &damage)?;
+                    draw_render_elements(&mut frame, 1.0, &[overlay], &damage)?;
                 }
                 if let Some(menu) = overview_menu {
                     draw_render_elements(&mut frame, self.scale, &[menu], &damage)?;
@@ -4636,7 +4640,6 @@ impl State {
             })
         };
         self.output_dirty = true;
-        self.full_output_damage = true;
     }
 
     fn requested_workspace_policy(&self, workspace: usize) -> io::Result<WorkspacePolicy> {
@@ -7708,6 +7711,23 @@ impl State {
         );
         output_damage.extend(self.cursor_damage.iter().copied());
         let overview_hover = self.overview_hover_frame(animation_now);
+        if self.output.overview_hover_state.1 != overview_hover
+            || self.output.overview_hover_state.0 != self.workspace_active
+        {
+            // Restore the old card as well as painting the new one. Both scanout
+            // buffers receive these regions through the usual damage history.
+            if let Some((bounds, _)) = &self.output.overview_hover_overlay {
+                output_damage.push(*bounds);
+            }
+            if let Some(hover) = &overview_hover
+                && let Some((viewport, _)) =
+                    overview_layout(self.output.primary_size(), &self.workspace_active)
+                        .into_iter()
+                        .find(|(_, i)| *i == hover.summary.workspace)
+            {
+                output_damage.push(hover_bounds(viewport, self.output.scale));
+            }
+        }
         let screensaver_cover = self.screensaver_preview.is_some()
             || self.screensaver.active_started_at().is_some()
             || (self.screensaver.is_covering()
@@ -7961,7 +7981,6 @@ impl State {
         }
         if self.overview_hover_animation.is_some() && !self.preferences.reduced_motion {
             self.output_dirty = true;
-            self.full_output_damage = true;
         }
         if (self.screensaver.active_started_at().is_some() || self.screensaver_preview.is_some())
             && !self.preferences.reduced_motion
@@ -12787,7 +12806,6 @@ fn try_card(
         tint: workspace_tint(overview_background),
         captions: Vec::new(),
         active: vec![true, true],
-        hovered: None,
     };
     let overview_wallpaper = create_overview_wallpaper(output_size, overview_background)?;
     let overview_chrome = create_overview_chrome(
@@ -12901,11 +12919,7 @@ fn create_overview_chrome(
 
         let views = overview_layout(size, &state.active);
         for (view, workspace) in &views {
-            draw_overview_card(
-                &context,
-                overview_card_frame(*view),
-                state.hovered == Some(*workspace),
-            )?;
+            draw_overview_card(&context, overview_card_frame(*view))?;
             if let Some((title, profile, count)) = state.captions.get(*workspace) {
                 draw_overview_caption(&context, *view, title, profile, *count)?;
             }
@@ -14773,11 +14787,7 @@ fn rounded_rectangle(context: &cairo::Context, rect: CoreRect, radius: f64) {
     context.close_path();
 }
 
-fn draw_overview_card(
-    context: &cairo::Context,
-    frame: CoreRect,
-    hovered: bool,
-) -> Result<(), cairo::Error> {
+fn draw_overview_card(context: &cairo::Context, frame: CoreRect) -> Result<(), cairo::Error> {
     // Build broad ambient depth beneath the explicit perimeter so the strong
     // mineral edge remains luminous instead of reading as a flat rule.
     for spread in (2..=18).rev().step_by(2) {
@@ -14795,25 +14805,6 @@ fn draw_overview_card(
         );
         context.set_source_rgba(0.0, 0.0, 0.0, 0.014);
         context.fill()?;
-    }
-
-    if hovered {
-        for spread in (2..=OVERVIEW_HOVER_GLOW_SPREAD).rev().step_by(2) {
-            let glow = CoreRect::new(
-                frame.x - spread,
-                frame.y - spread,
-                frame.width + spread * 2,
-                frame.height + spread * 2,
-            );
-            context.rectangle(
-                f64::from(glow.x),
-                f64::from(glow.y),
-                f64::from(glow.width),
-                f64::from(glow.height),
-            );
-            context.set_source_rgba(1.0, 0.67, 0.20, overview_hover_glow_alpha(spread));
-            context.fill()?;
-        }
     }
 
     context.rectangle(
@@ -14844,6 +14835,14 @@ fn draw_overview_card(
     context.set_source(&wash)?;
     context.fill()?;
 
+    draw_card_border(context, frame, false)
+}
+
+fn draw_card_border(
+    context: &cairo::Context,
+    frame: CoreRect,
+    hovered: bool,
+) -> Result<(), cairo::Error> {
     context.rectangle(
         f64::from(frame.x),
         f64::from(frame.y),
@@ -14918,160 +14917,218 @@ fn draw_close_control(context: &cairo::Context, button: CoreRect) -> Result<(), 
     context.stroke()
 }
 
+fn same_hover_content(a: Option<&OverviewHoverFrame>, b: Option<&OverviewHoverFrame>) -> bool {
+    fn content(f: &OverviewHoverFrame) -> (&OverviewWorkspaceSummary, OverviewWorkspaceStats) {
+        (&f.summary, f.stats)
+    }
+    a.map(content) == b.map(content)
+}
+
+fn hover_bounds(viewport: CoreRect, scale: f64) -> Rectangle<i32, Physical> {
+    let pad = OVERVIEW_CARD_INSET + OVERVIEW_HOVER_GLOW_SPREAD + 1;
+    smithay_rect(CoreRect::new(
+        viewport.x - pad,
+        viewport.y - pad,
+        viewport.width + 2 * pad,
+        viewport.height + 2 * pad,
+    ))
+    .to_physical_precise_round(scale)
+}
+
 fn create_overview_hover_overlay(
-    physical_size: Size<i32, Physical>,
     size: Size<i32, Physical>,
     scale: f64,
     active: &[bool],
-    frame: OverviewHoverFrame,
-) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
+    frame: &OverviewHoverFrame,
+) -> Result<Option<(Rectangle<i32, Physical>, MemoryRenderBuffer)>, Box<dyn std::error::Error>> {
+    let Some((viewport, _)) = overview_layout(size, active)
+        .into_iter()
+        .find(|(_, index)| *index == frame.summary.workspace)
+    else {
+        return Ok(None);
+    };
+    let bounds = hover_bounds(viewport, scale);
+    let physical_size = bounds.size;
     let mut surface =
         cairo::ImageSurface::create(cairo::Format::ARgb32, physical_size.w, physical_size.h)?;
     {
         let context = cairo::Context::new(&surface)?;
+        context.translate(-f64::from(bounds.loc.x), -f64::from(bounds.loc.y));
         context.scale(scale, scale);
-        if let Some((viewport, _)) = overview_layout(size, active)
-            .into_iter()
-            .find(|(_, index)| *index == frame.summary.workspace)
         {
-            let opacity = frame.opacity();
+            let frame = overview_card_frame(viewport);
+            // Clip the glow to the outside of the card so it cannot tint live windows.
+            context.save()?;
+            context.set_fill_rule(cairo::FillRule::EvenOdd);
+            let (x, y, r, b) = context.clip_extents()?;
+            context.rectangle(x, y, r - x, b - y);
             context.rectangle(
-                f64::from(viewport.x),
-                f64::from(viewport.y),
-                f64::from(viewport.width),
-                f64::from(viewport.height),
+                frame.x.into(),
+                frame.y.into(),
+                frame.width.into(),
+                frame.height.into(),
             );
-            context.set_source_rgba(0.008, 0.014, 0.015, OVERVIEW_HOVER_SCRIM_ALPHA * opacity);
-            context.fill()?;
+            context.clip();
 
-            let center_x = f64::from(viewport.x) + f64::from(viewport.width) / 2.0;
-            let center_y = f64::from(viewport.y) + f64::from(viewport.height) / 2.0;
-            let title = frame.summary.title.clone();
-            let apps = match frame.stats.app_count {
-                1 => "1 running".to_owned(),
-                count => format!("{count} running"),
-            };
-            let processes = frame.stats.process_count.to_string();
-            let cpu = frame.stats.cpu_tenths_percent.map_or_else(
-                || "0.0%".to_owned(),
-                |tenths| format!("{}.{:01}%", tenths / 10, tenths % 10),
-            );
-            let memory = format_memory_kib(frame.stats.memory_kib);
-            let rows = [
-                ("Profile", frame.summary.profile_label().to_owned()),
-                ("Apps", apps),
-                ("Processes", processes),
-                ("CPU", cpu),
-                ("Memory", memory),
-                ("Root", frame.summary.root_label().to_owned()),
-                ("Network", frame.summary.network_label().to_owned()),
-            ];
-            let panel_width = f64::from(viewport.width.saturating_sub(40).min(330));
-            let panel_left = center_x - panel_width / 2.0;
-            let panel_right = center_x + panel_width / 2.0;
-            let first_row_y = center_y
-                - if frame.summary.editing_title {
-                    25.0
-                } else {
-                    45.0
-                };
-
-            context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-            context.set_font_size(20.0);
-            let extents = context.text_extents(&title)?;
-            context.move_to(
-                center_x - extents.width() / 2.0 - extents.x_bearing(),
-                center_y - 78.0,
-            );
-            if !frame.summary.editing_title {
-                context.show_text(&title)?;
-            }
-
-            if frame.summary.editing_title {
-                let edit = overview_title_editor_rect(viewport);
-                rounded_rectangle(&context, edit, 7.0);
-                context.set_source_rgba(0.05, 0.07, 0.07, opacity * 0.96);
-                context.fill()?;
-                rounded_rectangle(&context, edit, 7.0);
-                context.set_source_rgba(0.97, 0.69, 0.28, opacity * 0.92);
-                context.set_line_width(1.4);
-                context.stroke()?;
-                context.save()?;
+            for spread in (2..=OVERVIEW_HOVER_GLOW_SPREAD).rev().step_by(2) {
+                let glow = CoreRect::new(
+                    frame.x - spread,
+                    frame.y - spread,
+                    frame.width + spread * 2,
+                    frame.height + spread * 2,
+                );
                 context.rectangle(
-                    f64::from(edit.x + 8),
-                    f64::from(edit.y + 3),
-                    f64::from(edit.width - 16),
-                    f64::from(edit.height - 6),
+                    f64::from(glow.x),
+                    f64::from(glow.y),
+                    f64::from(glow.width),
+                    f64::from(glow.height),
                 );
-                context.clip();
-                title_font(&context);
-                let (caret, anchor) = frame
-                    .summary
-                    .title_selection
-                    .unwrap_or((title.len(), title.len()));
-                let origin =
-                    f64::from(edit.x + 12) - title_scroll(&context, &title, caret, edit.width);
-                let text_x = |index| {
-                    context
-                        .text_extents(&title[..index])
-                        .map_or(0.0, |e| e.x_advance())
-                };
-                if caret != anchor {
-                    let left = text_x(caret.min(anchor));
-                    let right = text_x(caret.max(anchor));
-                    context.rectangle(origin + left, f64::from(edit.y + 8), right - left, 23.0);
-                    context.set_source_rgba(0.65, 0.43, 0.13, opacity);
-                    context.fill()?;
-                }
-                context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-                context.move_to(origin, f64::from(edit.y + 25));
-                context.show_text(&title)?;
-                let x = origin + text_x(caret);
-                context.set_line_width(1.4);
-                context.move_to(x, f64::from(edit.y + 8));
-                context.line_to(x, f64::from(edit.y + 30));
-                context.stroke()?;
-                context.restore()?;
-                context.set_font_size(11.0);
-                context.set_source_rgba(0.76, 0.76, 0.73, opacity);
-                context.move_to(f64::from(edit.x), f64::from(edit.bottom() + 16));
-                context.show_text("Enter to save · Esc to cancel")?;
+                context.set_source_rgba(1.0, 0.67, 0.20, overview_hover_glow_alpha(spread));
+                context.fill()?;
             }
 
-            context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-            context.set_font_size(13.0);
-            for (index, (label, value)) in rows.iter().enumerate() {
-                let baseline = first_row_y + index as f64 * 20.0;
-                context.set_source_rgba(0.76, 0.76, 0.73, opacity * 0.92);
-                context.move_to(panel_left, baseline);
-                context.show_text(label)?;
-                context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-                let extents = context.text_extents(value)?;
-                context.move_to(
-                    panel_right - extents.width() - extents.x_bearing(),
-                    baseline,
-                );
-                context.show_text(value)?;
-            }
+            context.restore()?;
+            draw_card_border(&context, frame, true)?;
+        }
+        let opacity = 1.0;
+        context.rectangle(
+            f64::from(viewport.x),
+            f64::from(viewport.y),
+            f64::from(viewport.width),
+            f64::from(viewport.height),
+        );
+        context.set_source_rgba(0.008, 0.014, 0.015, OVERVIEW_HOVER_SCRIM_ALPHA * opacity);
+        context.fill()?;
 
-            if active.iter().filter(|active| **active).count() > 1 && opacity >= 0.5 {
-                draw_close_control(&context, overview_close_rect(viewport))?;
+        let center_x = f64::from(viewport.x) + f64::from(viewport.width) / 2.0;
+        let center_y = f64::from(viewport.y) + f64::from(viewport.height) / 2.0;
+        let title = frame.summary.title.clone();
+        let apps = match frame.stats.app_count {
+            1 => "1 running".to_owned(),
+            count => format!("{count} running"),
+        };
+        let processes = frame.stats.process_count.to_string();
+        let cpu = frame.stats.cpu_tenths_percent.map_or_else(
+            || "0.0%".to_owned(),
+            |tenths| format!("{}.{:01}%", tenths / 10, tenths % 10),
+        );
+        let memory = format_memory_kib(frame.stats.memory_kib);
+        let rows = [
+            ("Profile", frame.summary.profile_label().to_owned()),
+            ("Apps", apps),
+            ("Processes", processes),
+            ("CPU", cpu),
+            ("Memory", memory),
+            ("Root", frame.summary.root_label().to_owned()),
+            ("Network", frame.summary.network_label().to_owned()),
+        ];
+        let panel_width = f64::from(viewport.width.saturating_sub(40).min(330));
+        let panel_left = center_x - panel_width / 2.0;
+        let panel_right = center_x + panel_width / 2.0;
+        let first_row_y = center_y
+            - if frame.summary.editing_title {
+                25.0
+            } else {
+                45.0
+            };
+
+        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+        context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+        context.set_font_size(20.0);
+        let extents = context.text_extents(&title)?;
+        context.move_to(
+            center_x - extents.width() / 2.0 - extents.x_bearing(),
+            center_y - 78.0,
+        );
+        if !frame.summary.editing_title {
+            context.show_text(&title)?;
+        }
+
+        if frame.summary.editing_title {
+            let edit = overview_title_editor_rect(viewport);
+            rounded_rectangle(&context, edit, 7.0);
+            context.set_source_rgba(0.05, 0.07, 0.07, opacity * 0.96);
+            context.fill()?;
+            rounded_rectangle(&context, edit, 7.0);
+            context.set_source_rgba(0.97, 0.69, 0.28, opacity * 0.92);
+            context.set_line_width(1.4);
+            context.stroke()?;
+            context.save()?;
+            context.rectangle(
+                f64::from(edit.x + 8),
+                f64::from(edit.y + 3),
+                f64::from(edit.width - 16),
+                f64::from(edit.height - 6),
+            );
+            context.clip();
+            title_font(&context);
+            let (caret, anchor) = frame
+                .summary
+                .title_selection
+                .unwrap_or((title.len(), title.len()));
+            let origin = f64::from(edit.x + 12) - title_scroll(&context, &title, caret, edit.width);
+            let text_x = |index| {
+                context
+                    .text_extents(&title[..index])
+                    .map_or(0.0, |e| e.x_advance())
+            };
+            if caret != anchor {
+                let left = text_x(caret.min(anchor));
+                let right = text_x(caret.max(anchor));
+                context.rectangle(origin + left, f64::from(edit.y + 8), right - left, 23.0);
+                context.set_source_rgba(0.65, 0.43, 0.13, opacity);
+                context.fill()?;
             }
+            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+            context.move_to(origin, f64::from(edit.y + 25));
+            context.show_text(&title)?;
+            let x = origin + text_x(caret);
+            context.set_line_width(1.4);
+            context.move_to(x, f64::from(edit.y + 8));
+            context.line_to(x, f64::from(edit.y + 30));
+            context.stroke()?;
+            context.restore()?;
+            context.set_font_size(11.0);
+            context.set_source_rgba(0.76, 0.76, 0.73, opacity);
+            context.move_to(f64::from(edit.x), f64::from(edit.bottom() + 16));
+            context.show_text("Enter to save · Esc to cancel")?;
+        }
+
+        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+        context.set_font_size(13.0);
+        for (index, (label, value)) in rows.iter().enumerate() {
+            let baseline = first_row_y + index as f64 * 20.0;
+            context.set_source_rgba(0.76, 0.76, 0.73, opacity * 0.92);
+            context.move_to(panel_left, baseline);
+            context.show_text(label)?;
+            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+            let extents = context.text_extents(value)?;
+            context.move_to(
+                panel_right - extents.width() - extents.x_bearing(),
+                baseline,
+            );
+            context.show_text(value)?;
+        }
+
+        if active.iter().filter(|active| **active).count() > 1 {
+            draw_close_control(&context, overview_close_rect(viewport))?;
         }
     }
     surface.flush();
     let data = surface.data()?;
-    Ok(MemoryRenderBuffer::from_slice(
-        &data,
-        Fourcc::Argb8888,
-        (physical_size.w, physical_size.h),
-        1,
-        Transform::Normal,
-        Some(vec![Rectangle::from_size(
-            (physical_size.w, physical_size.h).into(),
-        )]),
-    ))
+    Ok(Some((
+        bounds,
+        MemoryRenderBuffer::from_slice(
+            &data,
+            Fourcc::Argb8888,
+            (physical_size.w, physical_size.h),
+            1,
+            Transform::Normal,
+            Some(vec![Rectangle::from_size(
+                (physical_size.w, physical_size.h).into(),
+            )]),
+        ),
+    )))
 }
 
 fn format_memory_kib(memory_kib: u64) -> String {
@@ -16257,11 +16314,48 @@ mod tests {
     }
 
     #[test]
-    fn overview_hover_reuses_immutable_wallpaper_pixels() {
+    fn hover_fade_reuses_card_pixels_and_bounds_include_glow() {
+        let mut frame = OverviewHoverFrame {
+            summary: OverviewWorkspaceSummary {
+                workspace: 0,
+                title: "Workspace 1".into(),
+                editing_title: false,
+                title_selection: None,
+                profile: WorkspaceProfile::HostAccess,
+                root_access: RootAccess::Allowed,
+                network_access: NetworkAccess::Enabled,
+            },
+            stats: OverviewWorkspaceStats::default(),
+            opacity_percent: 1,
+        };
+        let original = frame.clone();
+        frame.opacity_percent = 99;
+        assert!(same_hover_content(Some(&original), Some(&frame)));
+        assert!(!same_hover_content(Some(&frame), None));
+        frame.stats.app_count = 1;
+        assert!(!same_hover_content(Some(&original), Some(&frame)));
+        let size = (1965, 822).into();
+        let active = [true, true];
+        let (bounds, _) = create_overview_hover_overlay(size, 1.75, &active, &frame)
+            .unwrap()
+            .unwrap();
+        let card = smithay_rect(overview_card_frame(overview_layout(size, &active)[0].0))
+            .to_physical_precise_round(1.75);
+        assert_eq!(bounds.intersection(card), Some(card));
+        assert!(bounds.loc.x <= card.loc.x - 42);
+        assert!(bounds.size.w * bounds.size.h < 2_000_000);
+        assert!(
+            create_overview_hover_overlay(size, 1.75, &[false, true], &frame)
+                .unwrap()
+                .is_none()
+        );
+    }
+    #[test]
+    fn overview_chrome_preserves_immutable_wallpaper_pixels() {
         let size = Size::<i32, Physical>::from((640, 400));
         let mut wallpaper = create_overview_wallpaper(size, "ember-reach").unwrap();
         let original = wallpaper.data().unwrap().to_vec();
-        for hovered in [None, Some(0), Some(1), None] {
+        for _ in 0..2 {
             create_overview_chrome(
                 size,
                 size,
@@ -16274,7 +16368,6 @@ mod tests {
                         ("Workspace B".into(), "Sandboxed".into(), 0),
                     ],
                     active: vec![true, true],
-                    hovered,
                 },
             )
             .unwrap();
