@@ -2,6 +2,7 @@ use outpost_core::RailEdge;
 mod clipboard;
 mod cosmic;
 mod desktop_gpu;
+mod displays;
 mod gestures;
 mod hardware_cursor;
 mod hardware_keys;
@@ -2625,6 +2626,7 @@ struct ScanoutBuffer {
 }
 
 struct DirectOutput {
+    seat_fd: Option<OwnedFd>,
     cursor: Option<hardware_cursor::HardwareCursor>,
     gpu: Option<DesktopGpu>,
     device: drm::DrmDevice,
@@ -12498,22 +12500,68 @@ fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
-    let path = primary_gpu(session.seat())?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no DRM GPU found"))?;
-    tracing::info!(device = %path.display(), "opening direct DRM device");
-    let fd = session.open(
-        &path,
-        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-    )?;
-    let fd = DrmDeviceFd::new(DeviceFd::from(fd));
-    let (device, notifier) = drm::DrmDevice::new(fd, false)?;
+    let prefs = displays::Preferences::load()?;
+    let mut errors = Vec::new();
+    for path in displays::candidates(session, &prefs)? {
+        let fd = match session.open(
+            &path,
+            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+        ) {
+            Ok(fd) => fd,
+            Err(err) => {
+                errors.push(format!("{}: {err}", path.display()));
+                continue;
+            }
+        };
+        // Preserve the original seat descriptor until the probe succeeds so
+        // failed attempts can be released through libseat, even after modeset.
+        match try_card(fd.try_clone()?, overview_background, &prefs) {
+            Ok((mut output, notifier)) => {
+                tracing::info!(device=%path.display(), "selected DRM device");
+                output.seat_fd = Some(fd);
+                return Ok((output, notifier));
+            }
+            Err(err) => {
+                tracing::warn!(device=%path.display(),%err,"skipping unusable DRM device");
+                errors.push(format!("{}: {err}", path.display()));
+                session.close(fd)?;
+            }
+        }
+    }
+    Err(io::Error::other(format!(
+        "no usable display on seat {}: {}",
+        session.seat(),
+        errors.join("; ")
+    ))
+    .into())
+}
 
+fn try_card(
+    fd: OwnedFd,
+    overview_background: &str,
+    prefs: &displays::Preferences,
+) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
+    let (device, notifier) = drm::DrmDevice::new(DrmDeviceFd::new(DeviceFd::from(fd)), false)?;
     let resources = device.resource_handles()?;
     let connector = resources
         .connectors()
         .iter()
         .filter_map(|handle| device.get_connector(*handle, true).ok())
-        .find(|connector| connector.state() == connector::State::Connected)
+        .filter(|c| {
+            c.state() == connector::State::Connected
+                && !c.modes().is_empty()
+                && select_crtc(&device, &resources, c).is_ok()
+        })
+        .filter(|c| {
+            prefs.outputs.is_empty() || prefs.outputs.iter().any(|(name, _)| name == &c.to_string())
+        })
+        .min_by_key(|c| {
+            prefs
+                .outputs
+                .iter()
+                .position(|(name, _)| name == &c.to_string())
+                .unwrap_or(usize::MAX)
+        })
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no connected DRM output"))?;
     let mode = connector
         .modes()
@@ -12563,6 +12611,7 @@ fn create_direct_output(
 
     Ok((
         DirectOutput {
+            seat_fd: None,
             cursor: hardware_cursor::HardwareCursor::new(&device, crtc).ok(),
             gpu: DesktopGpu::new(&device, output_size)
                 .map_err(|error| {
