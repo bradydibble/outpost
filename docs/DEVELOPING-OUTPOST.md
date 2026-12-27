@@ -135,3 +135,38 @@ approved gate, but tests alone do not replace a required human checkpoint.
 - [Plan](../hdae/PLAN.md)
 - [Current status](../hdae/STATUS.md)
 - [Accepted gates](../hdae/gates-done/)
+
+## Direct display routing
+
+The greeter and desktop use the same optional machine configuration at
+`/etc/outpost/displays.conf`. With no file, the compositor probes cards on its
+seat, preferring connected displays, then the boot GPU. It tries another
+card on failure. It uses the connected outputs of one card in connector-name
+order at their preferred modes. Outputs require distinct CRTCs.
+
+Example for a landscape monitor followed by two portrait monitors, left to right:
+
+```
+# Optional. Use a stable card symlink from /dev/dri/by-path.
+card /dev/dri/by-path/pci-0000:00:02.0-card
+output HDMI-A-1 normal
+output DP-1 90
+output DP-2 90
+```
+
+Replace the sample PCI address and connector names with local values. Read
+`/sys/class/drm/card*-*/status` for connection state. A card line restricts
+selection to that seat device. Output lines restrict the connector set and
+choose order and rotation (normal or Wayland 90). Missing outputs are skipped.
+If none match, the session cannot start. Remove the file from a TTY or SSH
+to restore automatic selection. Changes apply on compositor startup.
+
+One unrotated monitor keeps the normal GPU and hardware cursor path.
+Multiple or rotated monitors currently use CPU composition and a software
+cursor. They form one Wayland output. The shortest oriented display sets
+the common canvas height, and each tile scales to its native mode. This
+keeps the entire workspace reachable at the cost of resolution on taller
+panels. Fullscreen, tiling and zoom operate across the combined desktop.
+There is no live hotplug, independent per-monitor workspace or cross-card
+composition. Check the journal for "routing DRM output" and "selected DRM
+device" for both greeter and authenticated desktop.

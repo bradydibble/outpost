@@ -24,24 +24,47 @@ impl State {
                 .active(&self.preferences.idle)
                 .inhibits_saver()
     }
-    pub(super) fn display_sleep_property(&self) -> io::Result<control::property::Handle> {
-        let properties = self.output.device.get_properties(self.output.connector)?;
-        for handle in properties.as_props_and_values().0 {
-            if self.output.device.get_property(*handle)?.name().to_bytes() == b"DPMS" {
-                return Ok(*handle);
-            }
-        }
-        Err(io::Error::other(
-            "Display sleep is unavailable on this output",
-        ))
+    pub(super) fn display_sleep_property(
+        &self,
+    ) -> io::Result<Vec<(connector::Handle, control::property::Handle)>> {
+        self.output
+            .heads
+            .iter()
+            .map(|head| {
+                let properties = self.output.device.get_properties(head.connector)?;
+                for handle in properties.as_props_and_values().0 {
+                    if self.output.device.get_property(*handle)?.name().to_bytes() == b"DPMS" {
+                        return Ok((head.connector, *handle));
+                    }
+                }
+                Err(io::Error::other(
+                    "Display sleep is unavailable on this output",
+                ))
+            })
+            .collect()
     }
     pub(super) fn set_display_sleep(&mut self, asleep: bool) -> io::Result<()> {
-        let property = self.display_sleep_property()?;
-        self.output.device.set_property(
-            self.output.connector,
-            property,
-            if asleep { 3 } else { 0 },
-        )?;
+        let properties = self.display_sleep_property()?;
+        for (i, &(connector, property)) in properties.iter().enumerate() {
+            if let Err(e) =
+                self.output
+                    .device
+                    .set_property(connector, property, if asleep { 3 } else { 0 })
+            {
+                for &(c, p) in &properties[..i] {
+                    let _ = self.output.device.set_property(
+                        c,
+                        p,
+                        if self.idle_runtime.display_asleep {
+                            3
+                        } else {
+                            0
+                        },
+                    );
+                }
+                return Err(e);
+            }
+        }
         self.idle_runtime.display_asleep = asleep;
         if asleep {
             if let Some(cursor) = self.output.cursor.as_mut() {

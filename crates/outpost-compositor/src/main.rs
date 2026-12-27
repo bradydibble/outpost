@@ -2621,8 +2621,6 @@ struct Metrics {
 struct ScanoutBuffer {
     framebuffer: control::framebuffer::Handle,
     buffer: control::dumbbuffer::DumbBuffer,
-    // Pixman blends in cached RAM, never by reading slow GPU scanout memory.
-    pixels: Vec<u8>,
 }
 
 struct DirectOutput {
@@ -2630,13 +2628,12 @@ struct DirectOutput {
     cursor: Option<hardware_cursor::HardwareCursor>,
     gpu: Option<DesktopGpu>,
     device: drm::DrmDevice,
-    crtc: crtc::Handle,
-    scanouts: [ScanoutBuffer; 2],
+    heads: Vec<displays::Head>,
+    canvas: [Vec<u8>; 2],
+    waiting: Vec<crtc::Handle>,
     front: usize,
     flip_pending: bool,
     flip_deadline: Option<Instant>,
-    connector: connector::Handle,
-    mode: control::Mode,
     pending_damage: [Vec<Rectangle<i32, Physical>>; 2],
     physical_size: Size<i32, Physical>,
     size: Size<i32, Physical>,
@@ -3261,20 +3258,19 @@ enum WorkspaceCloseDisposition {
 
 impl DirectOutput {
     fn restore_cpu_output(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        for scanout in &mut self.scanouts {
-            scanout.pixels.fill(0);
-            self.device
-                .map_dumb_buffer(&mut scanout.buffer)?
-                .as_mut()
-                .fill(0);
+        for pixels in &mut self.canvas {
+            pixels.fill(0);
         }
-        self.device.set_crtc(
-            self.crtc,
-            Some(self.scanouts[0].framebuffer),
-            (0, 0),
-            &[self.connector],
-            Some(self.mode),
-        )?;
+        for head in &mut self.heads {
+            for scanout in &mut head.scanouts {
+                self.device
+                    .map_dumb_buffer(&mut scanout.buffer)?
+                    .as_mut()
+                    .fill(0);
+            }
+            head.present(&self.device, 0, None)?;
+        }
+        self.waiting.clear();
         self.gpu = None;
         self.front = 0;
         self.flip_pending = false;
@@ -3385,7 +3381,7 @@ impl DirectOutput {
         damage: &[Rectangle<i32, Physical>],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let back = 1 - self.front;
-        let framebuffer;
+        let mut framebuffer = None;
         if let Some(mut gpu) = self.gpu.take() {
             let mut dmabuf = gpu.scanouts[back].dmabuf.clone();
             let result = (|| {
@@ -3413,12 +3409,12 @@ impl DirectOutput {
                     damage,
                 )
             })();
-            framebuffer = gpu.scanouts[back].framebuffer;
+            framebuffer = Some(gpu.scanouts[back].framebuffer);
             self.gpu = Some(gpu);
             result?;
         } else {
-            let mut pixels = std::mem::take(&mut self.scanouts[back].pixels);
-            let pitch = self.scanouts[back].buffer.pitch() as usize;
+            let mut pixels = std::mem::take(&mut self.canvas[back]);
+            let pitch = self.physical_size.w as usize * 4;
             let result = (|| {
                 // SAFETY: pixels stay allocated until the target and image drop.
                 let mut image: pixman::Image<'static, 'static> = unsafe {
@@ -3455,21 +3451,32 @@ impl DirectOutput {
                     damage,
                 )
             })();
-            self.scanouts[back].pixels = pixels;
+            self.canvas[back] = pixels;
             let drawn_damage = result?;
-            let scanout = &mut self.scanouts[back];
-            let mut mapping = self.device.map_dumb_buffer(&mut scanout.buffer)?;
-            copy_scanout_damage(
-                &scanout.pixels,
-                mapping.as_mut(),
-                pitch,
-                self.physical_size,
-                &drawn_damage,
-            );
-            framebuffer = scanout.framebuffer;
+            for head in &mut self.heads {
+                head.upload(&self.device, back, &self.canvas[back], pitch, &drawn_damage)?;
+            }
         }
-        self.device
-            .page_flip(self.crtc, framebuffer, control::PageFlipFlags::EVENT, None)?;
+        self.waiting.clear();
+        for head in &self.heads {
+            let fb = framebuffer.unwrap_or(head.scanouts[back].framebuffer);
+            if let Err(err) =
+                self.device
+                    .page_flip(head.crtc, fb, control::PageFlipFlags::EVENT, None)
+            {
+                if self.waiting.is_empty() {
+                    return Err(err.into());
+                }
+                // A partial submission owns both buffers until all heads
+                // are restored to the same front. Block subsequent draws.
+                tracing::warn!(%err,"partial page flip; restoring display group");
+                self.waiting.clear();
+                self.flip_pending = true;
+                self.flip_deadline = Some(Instant::now());
+                return Ok(());
+            }
+            self.waiting.push(head.crtc);
+        }
         self.front = back;
         self.flip_pending = true;
         self.flip_deadline = Some(Instant::now() + Duration::from_secs(1));
@@ -3831,14 +3838,14 @@ impl DirectOutput {
 impl Drop for DirectOutput {
     fn drop(&mut self) {
         self.cursor = None;
-        if self.device.is_active() {
-            let _ = self.device.set_crtc(self.crtc, None, (0, 0), &[], None);
-        }
-        for scanout in &self.scanouts {
-            let _ = self.device.destroy_framebuffer(scanout.framebuffer);
-        }
-        for scanout in &mut self.scanouts {
-            let _ = self.device.destroy_dumb_buffer(scanout.buffer);
+        for head in &mut self.heads {
+            if self.device.is_active() {
+                let _ = self.device.set_crtc(head.crtc, None, (0, 0), &[], None);
+            }
+            for scanout in &mut head.scanouts {
+                let _ = self.device.destroy_framebuffer(scanout.framebuffer);
+                let _ = self.device.destroy_dumb_buffer(scanout.buffer);
+            }
         }
     }
 }
@@ -5440,25 +5447,27 @@ impl State {
             return;
         }
         let device = &self.output.device;
-        let crtc = self.output.crtc;
+        let front = self.output.front;
         let framebuffer = self
             .output
             .gpu
             .as_ref()
-            .map_or(self.output.scanouts[self.output.front].framebuffer, |gpu| {
-                gpu.scanouts[self.output.front].framebuffer
-            });
-        let connector = self.output.connector;
-        let mode = self.output.mode;
+            .map(|gpu| gpu.scanouts[front].framebuffer);
+        let heads = &self.output.heads;
         let recovery = recover_pending_flip(
             device.is_active(),
             &mut self.output.flip_pending,
             &mut self.output.flip_deadline,
             Instant::now(),
-            || device.set_crtc(crtc, Some(framebuffer), (0, 0), &[connector], Some(mode)),
+            || {
+                heads
+                    .iter()
+                    .try_for_each(|head| head.present(device, front, framebuffer))
+            },
         );
         match recovery {
             Some(Ok(())) => {
+                self.output.waiting.clear();
                 self.full_output_damage = true;
                 self.output_dirty = true;
                 tracing::warn!("restored scanout after seat activation or missing page flip");
@@ -8890,12 +8899,11 @@ impl State {
                     }
                 }
             } else {
-                let scanout = &self.output.scanouts[self.output.front];
                 hardware_keys::Capture {
-                    pixels: scanout.pixels.clone(),
+                    pixels: self.output.canvas[self.output.front].clone(),
                     width: self.output.physical_size.w,
                     height: self.output.physical_size.h,
-                    stride: scanout.buffer.pitch() as i32,
+                    stride: self.output.physical_size.w * 4,
                 }
             };
             if let Some(cursor) = self.output.cursor.as_ref() {
@@ -11182,11 +11190,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop
         .handle()
         .insert_source(output_notifier, |event, _, state| match event {
-            DrmEvent::VBlank(crtc) if crtc == state.output.crtc => {
-                state.output.flip_pending = false;
-                state.output.flip_deadline = None;
+            DrmEvent::VBlank(crtc) => {
+                if let Some(index) = state.output.waiting.iter().position(|c| *c == crtc) {
+                    state.output.waiting.swap_remove(index);
+                    if state.output.waiting.is_empty() {
+                        state.output.flip_pending = false;
+                        state.output.flip_deadline = None;
+                    }
+                }
             }
-            DrmEvent::VBlank(_) => {}
             DrmEvent::Error(error) => tracing::warn!(?error, "DRM event error"),
         })?;
     let compositor_state = CompositorState::new::<State>(&display_handle);
@@ -11207,7 +11219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             size: (0, 0).into(),
             subpixel: Subpixel::Unknown,
             make: "Outpost".into(),
-            model: "QEMU".into(),
+            model: "Direct desktop".into(),
         },
     );
     wl_output.create_global::<State>(&display_handle);
@@ -11246,6 +11258,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cursor.invalidate();
                 }
                 state.output.device.pause();
+                state.output.waiting.clear();
                 state.output.flip_pending = false;
                 state.output.flip_deadline = None;
                 tracing::info!("seat paused; display and input suspended");
@@ -12515,7 +12528,11 @@ fn create_direct_output(
         };
         // Preserve the original seat descriptor until the probe succeeds so
         // failed attempts can be released through libseat, even after modeset.
-        match try_card(fd.try_clone()?, overview_background, &prefs) {
+        let attempt = fd
+            .try_clone()
+            .map_err(Box::<dyn std::error::Error>::from)
+            .and_then(|dup| try_card(dup, overview_background, &prefs));
+        match attempt {
             Ok((mut output, notifier)) => {
                 tracing::info!(device=%path.display(), "selected DRM device");
                 output.seat_fd = Some(fd);
@@ -12542,58 +12559,51 @@ fn try_card(
     prefs: &displays::Preferences,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
     let (device, notifier) = drm::DrmDevice::new(DrmDeviceFd::new(DeviceFd::from(fd)), false)?;
-    let resources = device.resource_handles()?;
-    let connector = resources
-        .connectors()
-        .iter()
-        .filter_map(|handle| device.get_connector(*handle, true).ok())
-        .filter(|c| {
-            c.state() == connector::State::Connected
-                && !c.modes().is_empty()
-                && select_crtc(&device, &resources, c).is_ok()
-        })
-        .filter(|c| {
-            prefs.outputs.is_empty() || prefs.outputs.iter().any(|(name, _)| name == &c.to_string())
-        })
-        .min_by_key(|c| {
-            prefs
-                .outputs
-                .iter()
-                .position(|(name, _)| name == &c.to_string())
-                .unwrap_or(usize::MAX)
-        })
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no connected DRM output"))?;
-    let mode = connector
-        .modes()
-        .iter()
-        .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .or_else(|| connector.modes().first())
-        .copied()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "DRM output has no mode"))?;
-    let crtc = select_crtc(&device, &resources, &connector)?;
-    let (width, height) = mode.size();
-    let handoff_surface = load_login_handoff((i32::from(width), i32::from(height)).into());
-    let mut scanouts = [
-        create_scanout_buffer(&device, width, height)?,
-        create_scanout_buffer(&device, width, height)?,
+    let (output_size, mut heads) = displays::configure(&device, prefs)?;
+    let direct = heads.len() == 1 && heads[0].direct();
+    let (width, height) = (output_size.w, output_size.h);
+    let pitch = width as usize * 4;
+    let mut canvas = [
+        vec![0; pitch * height as usize],
+        vec![0; pitch * height as usize],
     ];
+    let handoff_surface = load_login_handoff(output_size);
     if let Some(surface) = handoff_surface.as_ref() {
-        for scanout in &mut scanouts {
-            prime_handoff_scanout(&device, scanout, surface)?;
+        surface.flush();
+        surface.with_data(|data| {
+            for pixels in &mut canvas {
+                for (source, dest) in data
+                    .chunks(surface.stride() as usize)
+                    .zip(pixels.chunks_mut(pitch))
+                {
+                    dest.copy_from_slice(&source[..pitch]);
+                }
+            }
+        })?;
+        for head in &mut heads {
+            for (index, pixels) in canvas.iter().enumerate() {
+                head.upload(
+                    &device,
+                    index,
+                    pixels,
+                    pitch,
+                    &[Rectangle::from_size(output_size)],
+                )?;
+            }
         }
     }
-    device.set_crtc(
-        crtc,
-        Some(scanouts[0].framebuffer),
-        (0, 0),
-        &[connector.handle()],
-        Some(mode),
-    )?;
-    tracing::info!(?crtc, width, height, "Outpost direct framebuffer active");
+    for head in &heads {
+        head.present(&device, 0, None)?;
+    }
+    tracing::info!(
+        width,
+        height,
+        outputs = heads.len(),
+        "Outpost direct framebuffer active"
+    );
     announce(&format!(
         "Outpost direct framebuffer active: {width}x{height}"
     ))?;
-    let output_size = (i32::from(width), i32::from(height)).into();
     let overview_chrome_state = OverviewChromeState {
         tint: workspace_tint(overview_background),
         captions: Vec::new(),
@@ -12612,21 +12622,28 @@ fn try_card(
     Ok((
         DirectOutput {
             seat_fd: None,
-            cursor: hardware_cursor::HardwareCursor::new(&device, crtc).ok(),
-            gpu: DesktopGpu::new(&device, output_size)
-                .map_err(|error| {
-                    tracing::info!(%error, "desktop CPU fallback");
-                    error
-                })
-                .ok(),
+            cursor: if direct {
+                hardware_cursor::HardwareCursor::new(&device, heads[0].crtc).ok()
+            } else {
+                None
+            },
+            gpu: if direct {
+                DesktopGpu::new(&device, output_size)
+                    .map_err(|error| {
+                        tracing::info!(%error,"desktop CPU fallback");
+                        error
+                    })
+                    .ok()
+            } else {
+                None
+            },
             device,
-            crtc,
-            scanouts,
+            heads,
+            canvas,
+            waiting: Vec::new(),
             front: 0,
             flip_pending: false,
             flip_deadline: None,
-            connector: connector.handle(),
-            mode,
             pending_damage: [Vec::new(), Vec::new()],
             physical_size: output_size,
             size: output_size,
@@ -12769,26 +12786,6 @@ fn compose_handoff_image(
     context.paint()?;
     drop(context);
     Ok(surface)
-}
-
-fn prime_handoff_scanout(
-    device: &drm::DrmDevice,
-    scanout: &mut ScanoutBuffer,
-    surface: &cairo::ImageSurface,
-) -> Result<(), Box<dyn std::error::Error>> {
-    surface.flush();
-    surface.with_data(|data| {
-        for (source, dest) in data
-            .chunks(surface.stride() as usize)
-            .zip(scanout.pixels.chunks_mut(scanout.buffer.pitch() as usize))
-        {
-            let len = surface.width() as usize * 4;
-            dest[..len].copy_from_slice(&source[..len]);
-        }
-    })?;
-    let mut mapping = device.map_dumb_buffer(&mut scanout.buffer)?;
-    mapping.as_mut()[..scanout.pixels.len()].copy_from_slice(&scanout.pixels);
-    Ok(())
 }
 
 fn create_session_transition_overlay(
@@ -15362,17 +15359,16 @@ fn create_scanout_buffer(
         32,
     )?;
     let pitch = buffer.pitch() as usize;
-    let mut pixels = vec![0; pitch * usize::from(height)];
-    paint_startup_canvas(&mut pixels, pitch, width.into(), height.into());
-    {
-        let mut mapping = device.map_dumb_buffer(&mut buffer)?;
-        mapping.as_mut()[..pixels.len()].copy_from_slice(&pixels);
-    }
+    paint_startup_canvas(
+        device.map_dumb_buffer(&mut buffer)?.as_mut(),
+        pitch,
+        width.into(),
+        height.into(),
+    );
     let framebuffer = device.add_framebuffer(&buffer, 24, 32)?;
     Ok(ScanoutBuffer {
         framebuffer,
         buffer,
-        pixels,
     })
 }
 
@@ -15533,31 +15529,6 @@ fn announce(message: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{message}")?;
     stdout.flush()
-}
-
-fn select_crtc(
-    device: &drm::DrmDevice,
-    resources: &control::ResourceHandles,
-    connector: &connector::Info,
-) -> Result<crtc::Handle, Box<dyn std::error::Error>> {
-    if let Some(encoder) = connector
-        .current_encoder()
-        .and_then(|handle| device.get_encoder(handle).ok())
-        && let Some(crtc) = encoder.crtc()
-    {
-        return Ok(crtc);
-    }
-    for handle in connector.encoders() {
-        let encoder = device.get_encoder(*handle)?;
-        if let Some(crtc) = resources
-            .filter_crtcs(encoder.possible_crtcs())
-            .first()
-            .copied()
-        {
-            return Ok(crtc);
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::NotFound, "connector has no usable CRTC").into())
 }
 
 fn paint_startup_canvas(bytes: &mut [u8], pitch: usize, width: usize, height: usize) {
