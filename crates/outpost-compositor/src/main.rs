@@ -87,7 +87,8 @@ use smithay::{
     delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy,
-        find_popup_root_surface, utils::bbox_from_surface_tree,
+        WindowSurfaceType, find_popup_root_surface,
+        utils::{bbox_from_surface_tree, under_from_surface_tree},
     },
     input::{
         Seat, SeatHandler, SeatState,
@@ -2596,6 +2597,9 @@ struct PopupPlacement {
     configured_local: Rectangle<i32, Logical>,
     workflow_panel: bool,
 }
+
+const CLIENT_INPUT_SURFACES: WindowSurfaceType =
+    WindowSurfaceType::TOPLEVEL.union(WindowSurfaceType::SUBSURFACE);
 
 struct ViewTarget {
     surface: WlSurface,
@@ -6033,9 +6037,7 @@ impl State {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
-        let focus = if let SceneTarget::Client(owner) = keyboard_scene_target(target.scene)
-            && !matches!(target.scene, SceneTarget::Client(_))
-        {
+        let focus = if let Some(owner) = input_window(target.scene) {
             let Some(parent) = self.surfaces.iter().find(|record| {
                 record.workspace == target.workspace && record.role == SurfaceRole::Client(owner)
             }) else {
@@ -6103,9 +6105,16 @@ impl State {
                 .surface
                 .clone(),
         };
-        let surface_origin = surface_tree_origin(geometry, xdg_window_geometry(&surface));
-        let surface_origin =
-            Point::from((f64::from(surface_origin.0), f64::from(surface_origin.1)));
+        let origin = surface_tree_origin(geometry, xdg_window_geometry(&surface));
+        // Chrome uses wl_subsurface for profile and extension bubbles. Walk
+        // the rendered tree in stacking order and honor each input region.
+        // Smithay subtracts the selected surface origin on event delivery.
+        let (surface, origin) = if input_window(target).is_some() {
+            under_from_surface_tree(&surface, workspace_point, origin, CLIENT_INPUT_SURFACES)?
+        } else {
+            (surface, Point::from(origin))
+        };
+        let surface_origin = origin.to_f64();
         Some(ViewTarget {
             surface,
             workspace_point,
@@ -15992,6 +16001,15 @@ mod tests {
         assert!(!workspace_capability_backend_available(
             WorkspaceCapability::PowerActions
         ));
+    }
+
+    #[test]
+    fn client_input_includes_subsurfaces_but_keeps_xdg_popups_in_the_scene() {
+        assert!(CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::TOPLEVEL));
+        assert!(CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::SUBSURFACE));
+        assert!(!CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::POPUP));
+        let parent = SceneTarget::Client(WindowId(3));
+        assert_eq!(keyboard_scene_target(parent), parent);
     }
 
     #[test]
