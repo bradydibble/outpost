@@ -270,11 +270,17 @@ fn automatic_zoom_for_resolution(width: i32, height: i32) -> u16 {
     }
 }
 
+// Match Smithay’s xdg_output logical size. Truncating a fractional pixel can
+// make GTK request a rail panel one pixel taller than our configure permits,
+// causing it to dismiss the popup before attaching a buffer.
+fn logical_coordinate(pixels: i32, zoom_percent: u16) -> i32 {
+    (f64::from(pixels) / (f64::from(zoom_percent) / 100.0)).round() as i32
+}
+
 fn logical_output_size(size: Size<i32, Physical>, zoom_percent: u16) -> Size<i32, Physical> {
-    let percent = i32::from(zoom_percent);
     (
-        (size.w.saturating_mul(100) / percent).max(1),
-        (size.h.saturating_mul(100) / percent).max(1),
+        logical_coordinate(size.w, zoom_percent).max(1),
+        logical_coordinate(size.h, zoom_percent).max(1),
     )
         .into()
 }
@@ -15999,6 +16005,17 @@ mod tests {
     }
 
     #[test]
+    fn fractional_zoom_bottom_rail_accepts_the_shell_panel_request() {
+        let size = logical_output_size((3440, 1440).into(), 175);
+        assert_eq!(size, (1966, 823).into());
+        let work = CoreRect::new(0, 0, size.w, size.h - 56);
+        let requested = Rectangle::new((0, -690).into(), (1120, 690).into());
+        let (_, configured) =
+            rail_panel_geometry(CorePoint::new(0.0, f64::from(work.height)), requested, work);
+        assert_eq!(configured.size, requested.size);
+    }
+
+    #[test]
     fn workflow_panel_height_uses_the_smaller_pixel_or_output_limit() {
         let requested = Rectangle::new((72, 200).into(), (855, 640).into());
         let (compact, _) = rail_panel_geometry(
@@ -17007,7 +17024,7 @@ mod tests {
             (150, (2560, 1440)),
             (175, (2194, 1234)),
             (200, (1920, 1080)),
-            (225, (1706, 960)),
+            (225, (1707, 960)),
             (250, (1536, 864)),
         ] {
             assert_eq!(

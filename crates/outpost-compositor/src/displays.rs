@@ -618,8 +618,9 @@ pub(super) struct Monitor {
 
 impl DirectOutput {
     pub fn geometry(&self) -> Vec<(String, CoreRect)> {
-        let zoom = (self.scale * 100.).round() as i32;
-        let logical = |n: i32| n * 100 / zoom;
+        let zoom = (self.scale * 100.).round() as u16;
+        // Round shared boundaries once so adjacent monitors stay contiguous.
+        let logical = |n| logical_coordinate(n, zoom);
         self.heads
             .iter()
             .map(|h| {
