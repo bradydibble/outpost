@@ -169,7 +169,14 @@ Each connected monitor has its own Wayland output and native scanout.
 The first listed connected output hosts the rail, greeter and Overview controls.
 Displays are top-aligned. Add `zoom DP-2 125` to magnify one output by 125%
 of the desktop scale (100–300, default 100). This scales the composited scene
-at scanout, so text can soften. A workspace spans the seat.
+at scanout, so text can soften.
+
+Inside a Workspace, point to a monitor and press Super+Ctrl+1 through
+Super+Ctrl+9 to switch its virtual desktop. Each monitor starts on desktop 1.
+The other monitors keep their windows. Selecting a hidden window from the
+rail returns its monitor to that window’s desktop. These desktops share the
+Workspace’s applications, clipboard and policy. They provide no extra isolation.
+
 New windows follow the pointer. Tiling, maximizing, snapping and fullscreen
 use individual monitor bounds. Drag windows between monitors to move them.
 Monitor changes preserve offsets by connector name and move orphaned windows

@@ -77,6 +77,7 @@ impl Workspace {
         entries.extend(
             self.popups()
                 .iter()
+                .filter(|(_, owner, _)| geometries.contains_key(owner))
                 .map(|(surface, owner, geometry)| SceneEntry {
                     target: SceneTarget::Popup {
                         surface: *surface,

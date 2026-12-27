@@ -5050,6 +5050,35 @@ impl State {
         }
     }
 
+    fn switch_local_desktop(&mut self, workspace: usize, desktop: u8, time: u32) {
+        let point = CorePoint::new(self.pointer_location.x, self.pointer_location.y);
+        if !self.workspace_models[workspace].select_desktop(point, desktop) {
+            return;
+        }
+        for p in self.popups.iter().filter(|p| p.workspace == workspace) {
+            if let Some(popup) = self.popup_manager.find_popup(&p.surface)
+                && let Ok(root) = find_popup_root_surface(&popup)
+            {
+                let _ = PopupManager::dismiss_popup(&root, &popup);
+            }
+        }
+        self.configure_workspace(workspace);
+        let focus = self.workspace_models[workspace].focused().and_then(|id| {
+            self.surfaces
+                .iter()
+                .find(|r| r.workspace == workspace && r.role == SurfaceRole::Client(id))
+                .map(|r| r.surface.clone())
+        });
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        }
+        self.sync_membership();
+        self.send_pointer_motion(time);
+        self.damage_workspace(workspace, true);
+        self.publish_all_window_state();
+        tracing::info!(workspace, desktop, "selected monitor desktop");
+    }
+
     fn activate_window(&mut self, workspace: usize, window: WindowId) -> Result<(), String> {
         if !self
             .workspace_active
@@ -5073,6 +5102,8 @@ impl State {
         self.workspace_models[workspace]
             .click_window(window)
             .map_err(|_| "That window is not available.".to_owned())?;
+        self.configure_workspace(workspace);
+        self.sync_membership();
         let surface = self
             .surfaces
             .iter()
@@ -9162,13 +9193,14 @@ impl State {
                 let key_code = event.key_code();
                 let key_state = event.state();
                 if let Some(keyboard) = self.seat.get_keyboard() {
+                    let mut requested_desktop = None;
                     keyboard.input::<(), _>(
                         self,
                         key_code,
                         key_state,
                         serial,
                         time,
-                        move |state, modifiers, key| {
+                        |state, modifiers, key| {
                             if state.global_settings_visible()
                                 && state
                                     .shortcut_recording_until
@@ -9231,6 +9263,22 @@ impl State {
                                 }
                                 return smithay::input::keyboard::FilterResult::Intercept(());
                             }
+                            if modifiers.ctrl
+                                && modifiers.logo
+                                && !modifiers.alt
+                                && !modifiers.shift
+                                && !state.greeter_mode
+                                && state.view_transition.is_none()
+                                && let ViewMode::Workspace(index) = state.view_mode
+                                && let Some(digit) =
+                                    keysym.filter(|k| (keysyms::KEY_1..=keysyms::KEY_9).contains(k))
+                            {
+                                if key_state == smithay::backend::input::KeyState::Pressed {
+                                    requested_desktop =
+                                        Some((index, (digit - keysyms::KEY_1 + 1) as u8));
+                                }
+                                return smithay::input::keyboard::FilterResult::Intercept(());
+                            }
                             if let Some(view) = keysym.and_then(|keysym| {
                                 if modifiers.ctrl && modifiers.shift && keysym == keysyms::KEY_space
                                 {
@@ -9255,6 +9303,10 @@ impl State {
                             }
                         },
                     );
+                    // Setting keyboard focus inside the input filter would re-enter Smithay.
+                    if let Some((workspace, desktop)) = requested_desktop {
+                        self.switch_local_desktop(workspace, desktop, time);
+                    }
                 }
             }
             InputEvent::PointerMotion { event } => {
