@@ -21,7 +21,8 @@ Requires:       ptyxis firefox nautilus gnome-software hicolor-icon-theme
 # Commands and dynamically loaded services are not inferred from ELF linkage.
 Requires:       /usr/bin/gtk-launch /usr/bin/gio /usr/bin/gsettings
 Requires:       /usr/bin/xdg-dbus-proxy /usr/sbin/ip /usr/bin/nmcli /usr/bin/wpctl /usr/bin/busctl
-Requires:       /usr/bin/pw-play sound-theme-freedesktop /usr/bin/bluetoothctl
+Requires:       (/usr/bin/pw-play or /usr/bin/paplay)
+Requires:       sound-theme-freedesktop /usr/bin/bluetoothctl
 Requires:       gsettings-desktop-schemas systemd-pam systemd-udev sssd-client
 Requires:       dbus-broker pipewire pipewire-alsa pipewire-pulseaudio NetworkManager-wifi
 Requires:       mesa-libEGL mesa-libGLES mesa-dri-drivers dejavu-sans-fonts
@@ -34,7 +35,8 @@ Requires(postun): systemd desktop-file-utils
 %description
 The complete Outpost session: login manager, compositor, workspace isolation,
 native shell, editor, minesweeper, pinball and solitaire. Installation selects
-Outpost Login Manager for graphical boot and disables GDM. Running graphical
+Outpost Login Manager on fresh systems and replaces GDM. Other selected
+display managers are preserved. Running graphical
 sessions are not interrupted; the selection takes effect on the next boot.
 
 %prep
@@ -75,6 +77,12 @@ update-desktop-database /usr/share/applications
 # Change boot selection, not the active session. Never stop GDM or restart OLM
 # from a package transaction that may itself be running inside that desktop.
 systemctl daemon-reload >/dev/null 2>&1 || :
+# Respect a different administrator-selected greeter, including on upgrades.
+selected=$(readlink /etc/systemd/system/display-manager.service || :)
+case "$selected" in
+    ""|*/gdm.service|gdm.service|*/outpost-login-manager.service|outpost-login-manager.service) ;;
+    *) echo "Preserving display manager $selected"; exit 0 ;;
+esac
 if systemctl cat gdm.service >/dev/null 2>&1; then
     systemctl disable gdm.service
 fi
