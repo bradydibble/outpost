@@ -201,6 +201,15 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
         assigned: &mut [Option<T>],
         visited: &mut Vec<T>,
     ) -> bool {
+        // A newly connected head should use a spare CRTC before displacing
+        // another panel from its active route.
+        if let Some(&free) = routes[i]
+            .iter()
+            .find(|&&c| !visited.contains(&c) && !assigned.contains(&Some(c)))
+        {
+            assigned[i] = Some(free);
+            return true;
+        }
         for &candidate in &routes[i] {
             if visited.contains(&candidate) {
                 continue;
@@ -518,6 +527,13 @@ fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<He
 mod layout_tests {
     use super::*;
     #[test]
+    fn reconnection_uses_a_free_controller_before_moving_other_heads() {
+        assert_eq!(
+            assign(&[vec![2, 1, 3], vec![1, 2, 3], vec![1, 2, 3]]),
+            Some(vec![2, 1, 3])
+        );
+    }
+    #[test]
     fn constrained_routes_reassign_and_never_clone() {
         assert_eq!(assign(&[vec![1, 2], vec![1], vec![3]]), Some(vec![2, 1, 3]));
         assert_eq!(assign(&[vec![1], vec![1]]), None);
@@ -759,12 +775,18 @@ impl State {
                     let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
                 }
                 self.disconnected = true;
+                if let Some(gpu) = self.output.gpu.as_mut() {
+                    gpu.reset_pending();
+                }
                 self.output.waiting.clear();
                 self.output.flip_pending = false;
                 self.output.flip_deadline = None;
                 for monitor in self.monitors.drain(..) {
                     for record in &self.surfaces {
                         monitor.output.leave(&record.surface);
+                    }
+                    for popup in &self.popups {
+                        monitor.output.leave(&popup.surface);
                     }
                     self.display_handle.remove_global::<State>(monitor.global);
                 }
@@ -890,6 +912,7 @@ impl State {
         self.workspace_title_edit = None;
         self.overview_context_menu = None;
         self.overview_hovered = None;
+        self.overview_hover_animation = None;
         self.output_dirty = true;
         self.full_output_damage = true;
         let primary = out.heads[0].tile.area.size;
