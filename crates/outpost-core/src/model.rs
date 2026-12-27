@@ -52,6 +52,8 @@ pub enum WorkspaceError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Window {
+    monitor: usize,
+    fullscreen: Option<usize>,
     floating: Rect,
     restore: Option<Rect>,
     placement: FloatingPlacement,
@@ -91,6 +93,7 @@ pub struct Workspace {
     id: WorkspaceId,
     name: String,
     output: Rect,
+    monitors: Vec<(String, Rect)>,
     rail_width: i32,
     rail_edge: RailEdge,
     layout_mode: LayoutMode,
@@ -116,6 +119,7 @@ impl Workspace {
             id,
             name: name.into(),
             output,
+            monitors: vec![(String::new(), output)],
             rail_width,
             rail_edge: RailEdge::Left,
             layout_mode: LayoutMode::Floating,
@@ -158,8 +162,11 @@ impl Workspace {
     pub const fn rail_edge(&self) -> RailEdge {
         self.rail_edge
     }
+    pub fn primary_output(&self) -> Rect {
+        self.monitors[0].1
+    }
     pub fn rail_geometry(&self) -> Rect {
-        let o = self.output;
+        let o = self.monitors[0].1;
         let n = self.rail_width.min(o.width.min(o.height).saturating_sub(1));
         match self.rail_edge {
             RailEdge::Left => Rect::new(o.x, o.y, n, o.height),
@@ -169,7 +176,13 @@ impl Workspace {
         }
     }
     pub fn work_area(&self) -> Rect {
-        let o = self.output;
+        self.monitor_work(0)
+    }
+    fn monitor_work(&self, index: usize) -> Rect {
+        let o = self.monitors[index].1;
+        if index != 0 {
+            return o;
+        }
         let r = self.rail_geometry();
         match self.rail_edge {
             RailEdge::Left => Rect::new(o.x + r.width, o.y, o.width - r.width, o.height),
@@ -188,34 +201,80 @@ impl Workspace {
         }
         self.rail_width = width;
         self.rail_edge = edge;
-        let work = self.work_area();
-        for window in self.windows.values_mut() {
-            window.floating = match window.placement {
-                FloatingPlacement::Normal => window.floating.clamp_within(work),
-                placement => floating_placement_geometry(work, placement),
-            };
-            window.restore = window.restore.map(|r| r.clamp_within(work));
-        }
+        self.reflow();
         self.bump();
     }
 
     pub fn resize_output(&mut self, output: Rect) {
         assert!(!output.is_empty(), "Workspace output must be nonempty");
 
-        if self.output == output {
+        self.set_monitors(vec![(String::new(), output)]);
+    }
+
+    pub fn monitor_at(&self, point: Point) -> usize {
+        self.monitors
+            .iter()
+            .position(|(_, rect)| rect.contains(point))
+            .unwrap_or(0)
+    }
+
+    pub fn work_at(&self, point: Point) -> Rect {
+        self.monitor_work(self.monitor_at(point))
+    }
+
+    pub fn window_bounds(&self, id: WindowId) -> Rect {
+        self.monitors[self
+            .windows
+            .get(&id)
+            .map_or(0, |w| w.fullscreen.unwrap_or(w.monitor))]
+        .1
+    }
+
+    pub fn window_work(&self, id: WindowId) -> Rect {
+        self.monitor_work(self.windows.get(&id).map_or(0, |w| w.monitor))
+    }
+
+    fn reflow(&mut self) {
+        let work: Vec<_> = (0..self.monitors.len())
+            .map(|i| self.monitor_work(i))
+            .collect();
+        for w in self.windows.values_mut() {
+            let bounds = work[w.monitor];
+            w.floating = match w.placement {
+                FloatingPlacement::Normal => w.floating.clamp_within(bounds),
+                other => floating_placement_geometry(bounds, other),
+            };
+            w.restore = w.restore.map(|r| r.clamp_within(bounds));
+        }
+    }
+
+    // Preserve connector identity and local offsets across reorder and removal.
+    pub fn set_monitors(&mut self, monitors: Vec<(String, Rect)>) {
+        assert!(!monitors.is_empty() && monitors.iter().all(|(_, r)| !r.is_empty()));
+        if monitors == self.monitors {
             return;
         }
-        self.output = output;
-        let work_area = self.work_area();
-        for window in self.windows.values_mut() {
-            window.floating = match window.placement {
-                FloatingPlacement::Normal => window.floating.clamp_within(work_area),
-                placement => floating_placement_geometry(work_area, placement),
-            };
-            window.restore = window
-                .restore
-                .map(|restore| restore.clamp_within(work_area));
+        let remap = |i: usize| {
+            monitors
+                .iter()
+                .position(|(name, _)| name == &self.monitors[i].0)
+                .unwrap_or(0)
+        };
+        for w in self.windows.values_mut() {
+            let old = self.monitors[w.monitor].1;
+            w.monitor = remap(w.monitor);
+            w.fullscreen = w.fullscreen.map(remap);
+            let new = monitors[w.monitor].1;
+            for r in std::iter::once(&mut w.floating).chain(w.restore.iter_mut()) {
+                r.x += new.x - old.x;
+                r.y += new.y - old.y;
+            }
         }
+        let output = monitors.iter().map(|m| m.1).reduce(Rect::union).unwrap();
+        self.output = output;
+        self.monitors = monitors;
+        self.reflow();
+        let work_area = self.work_area();
         self.popups
             .iter_mut()
             .for_each(|(_, _, geometry)| *geometry = geometry.clamp_within(work_area));
@@ -280,13 +339,19 @@ impl Workspace {
         if floating.is_empty() {
             return Err(WorkspaceError::InvalidGeometry);
         }
-        let floating = self.place_new_window(floating);
+        let monitor = self.monitor_at(Point::new(
+            (floating.x + floating.width / 2) as f64,
+            (floating.y + floating.height / 2) as f64,
+        ));
+        let floating = self.place_new_window(floating, monitor);
         self.tiled
             .insert(id, self.work_area())
             .map_err(map_layout_error)?;
         self.windows.insert(
             id,
             Window {
+                monitor,
+                fullscreen: None,
                 floating,
                 restore: None,
                 placement: FloatingPlacement::Normal,
@@ -337,6 +402,45 @@ impl Workspace {
         }
     }
 
+    pub fn move_to_monitor(&mut self, id: WindowId, point: Point) -> bool {
+        let monitor = self.monitor_at(point);
+        let Some(w) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        if w.monitor == monitor || w.fullscreen.is_some() {
+            return false;
+        }
+        w.monitor = monitor;
+        self.reflow();
+        self.bump();
+        true
+    }
+
+    pub fn set_fullscreen(&mut self, id: WindowId, enable: bool, target: Option<usize>) {
+        let Some(window) = self.windows.get(&id) else {
+            return;
+        };
+        let monitor = target
+            .filter(|&i| i < self.monitors.len())
+            .unwrap_or(window.monitor);
+        if enable {
+            for other in self.windows.values_mut() {
+                if other.fullscreen == Some(monitor) {
+                    other.fullscreen = None
+                }
+            }
+            self.raise(id);
+        }
+        self.windows.get_mut(&id).unwrap().fullscreen = enable.then_some(monitor);
+        self.bump();
+    }
+
+    pub fn fullscreen(&self, id: WindowId) -> bool {
+        self.windows
+            .get(&id)
+            .is_some_and(|w| w.fullscreen.is_some())
+    }
+
     pub fn set_floating_geometry(
         &mut self,
         id: WindowId,
@@ -345,7 +449,7 @@ impl Workspace {
         if geometry.is_empty() {
             return Err(WorkspaceError::InvalidGeometry);
         }
-        let work_area = self.work_area();
+        let work_area = self.window_work(id);
         let window = self
             .windows
             .get_mut(&id)
@@ -362,7 +466,7 @@ impl Workspace {
         id: WindowId,
         placement: FloatingPlacement,
     ) -> Result<(), WorkspaceError> {
-        let work_area = self.work_area();
+        let work_area = self.window_work(id);
         let window = self
             .windows
             .get_mut(&id)
@@ -552,13 +656,17 @@ impl Workspace {
         if self.windows.get(&id)?.minimized {
             return (self.preview == Some(id)).then(|| self.windows[&id].floating);
         }
+        let owner = &self.windows[&id];
+        if let Some(target) = owner.fullscreen {
+            return Some(self.monitors[target].1);
+        }
         match self.layout_mode {
             LayoutMode::Tiled => self
                 .tiled
-                .layout_visible(self.work_area(), |window| {
-                    self.windows
-                        .get(&window)
-                        .is_some_and(|window| !window.minimized)
+                .layout_visible(self.monitor_work(owner.monitor), |window| {
+                    self.windows.get(&window).is_some_and(|w| {
+                        !w.minimized && w.monitor == owner.monitor && w.fullscreen.is_none()
+                    })
                 })
                 .into_iter()
                 .find_map(|(window, geometry)| (window == id).then_some(geometry)),
@@ -600,13 +708,13 @@ impl Workspace {
         self.stack.push(id);
     }
 
-    fn place_new_window(&self, requested: Rect) -> Rect {
-        let work_area = self.work_area();
+    fn place_new_window(&self, requested: Rect, monitor: usize) -> Rect {
+        let work_area = self.monitor_work(monitor);
         let requested = requested.clamp_within(work_area);
         let visible = self
             .windows
             .values()
-            .filter(|window| !window.minimized)
+            .filter(|window| !window.minimized && window.monitor == monitor)
             .map(|window| window.floating)
             .collect::<Vec<_>>();
         match self.new_window_placement {
@@ -741,5 +849,56 @@ fn floating_placement_geometry(work_area: Rect, placement: FloatingPlacement) ->
                 work_area.height,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod monitor_tests {
+    use super::*;
+    #[test]
+    fn removing_first_monitor_preserves_local_placement_and_rail() {
+        let a = Rect::new(0, 0, 900, 600);
+        let b = Rect::new(900, 0, 700, 1200);
+        let mut ws = Workspace::new(WorkspaceId(1), "two", a, 30);
+        ws.set_monitors(vec![("one".into(), a), ("two".into(), b)]);
+        let id = WindowId(11);
+        ws.map_window(id, Rect::new(920, 100, 400, 500)).unwrap();
+        assert_eq!(ws.work_at(Point::new(930., 10.)), b);
+        ws.set_monitors(vec![("two".into(), Rect::new(0, 0, 700, 1200))]);
+        assert_eq!(ws.window_geometry(id), Some(Rect::new(30, 100, 400, 500)));
+        assert_eq!(ws.rail_geometry(), Rect::new(0, 0, 30, 1200));
+        ws.set_monitors(vec![("two".into(), a), ("one".into(), b)]);
+        assert!(ws.move_to_monitor(id, Point::new(950., 200.)));
+        ws.set_floating_placement(id, FloatingPlacement::RightHalf)
+            .unwrap();
+        assert_eq!(ws.window_geometry(id), Some(Rect::new(1250, 0, 350, 1200)));
+    }
+
+    #[test]
+    fn independent_tiling_fullscreen_restore_and_unplug() {
+        let left = Rect::new(0, 0, 1200, 800);
+        let right = Rect::new(1200, 0, 800, 1200);
+        let mut ws = Workspace::new(WorkspaceId(1), "two", left, 40);
+        ws.set_monitors(vec![("DP".into(), left), ("HDMI".into(), right)]);
+        let (a, b) = (WindowId(1), WindowId(2));
+        ws.map_window(a, Rect::new(60, 30, 500, 400)).unwrap();
+        ws.map_window(b, Rect::new(1300, 30, 500, 400)).unwrap();
+        ws.set_layout_mode(LayoutMode::Tiled);
+        assert_eq!(ws.window_geometry(a), Some(ws.work_area()));
+        assert_eq!(ws.window_geometry(b), Some(right));
+        ws.set_layout_mode(LayoutMode::Floating);
+        ws.set_floating_placement(b, FloatingPlacement::Maximized)
+            .unwrap();
+        assert_eq!(ws.window_geometry(b), Some(right));
+        ws.set_fullscreen(b, true, Some(0));
+        assert_eq!(ws.window_geometry(b), Some(left));
+        assert_eq!(ws.window_at(Point::new(10., 20.)), Some(b));
+        ws.set_fullscreen(b, false, None);
+        assert_eq!(ws.window_geometry(b), Some(right));
+        ws.set_monitors(vec![("DP".into(), left)]);
+        assert_eq!(ws.window_geometry(b), Some(ws.work_area()));
+        ws.set_floating_placement(b, FloatingPlacement::Normal)
+            .unwrap();
+        assert_eq!(ws.window_geometry(b), Some(Rect::new(100, 30, 500, 400)));
     }
 }

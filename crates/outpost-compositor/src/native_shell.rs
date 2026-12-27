@@ -44,7 +44,7 @@ impl State {
             popup.send_popup_done();
         }
         for (window, rect) in &mut self.native_shell.windows {
-            *rect = native_shell_geometry(self.output.size, native_role(window));
+            *rect = native_shell_geometry(self.output.primary_size(), native_role(window));
             with_states(window.wl_surface(), |states| {
                 fractional_scale::with_fractional_scale(states, |fractional_scale| {
                     fractional_scale.set_preferred_scale(self.output.scale);
@@ -117,13 +117,13 @@ impl State {
                     .env("OUTPOST_OPEN_SETTINGS", if settings { "1" } else { "0" })
                     .env(
                         "OUTPOST_SETTINGS_WIDTH",
-                        (self.output.size.w - 64)
+                        (self.output.primary_size().w - 64)
                             .clamp(1, outpost_tokens::PANEL_WIDTH)
                             .to_string(),
                     )
                     .env(
                         "OUTPOST_SETTINGS_HEIGHT",
-                        (self.output.size.h - 64)
+                        (self.output.primary_size().h - 64)
                             .clamp(1, outpost_tokens::PANEL_HEIGHT)
                             .to_string(),
                     )
@@ -172,7 +172,7 @@ impl State {
         {
             return false;
         }
-        let geometry = native_shell_geometry(self.output.size, native_role(surface));
+        let geometry = native_shell_geometry(self.output.primary_size(), native_role(surface));
         surface.with_pending_state(|state| {
             state.states.set(xdg_toplevel::State::Activated);
             state.size = Some((geometry.width, geometry.height).into());
@@ -208,7 +208,7 @@ impl State {
         let (geometry, configured_local) = constrain_popup_geometry(
             CorePoint::new(f64::from(parent_origin.0), f64::from(parent_origin.1)),
             positioner.get_geometry(),
-            core_rect(self.output.size),
+            core_rect(self.output.primary_size()),
         );
         self.native_shell.popups.retain(|(p, _)| p != popup);
         self.native_shell.popups.push((popup.clone(), geometry));

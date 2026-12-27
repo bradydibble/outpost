@@ -161,12 +161,37 @@ choose order and rotation (normal or Wayland 90). Missing outputs are skipped.
 If none match, the session cannot start. Remove the file from a TTY or SSH
 to restore automatic selection. Changes apply on compositor startup.
 
-One unrotated monitor keeps the normal GPU and hardware cursor path.
-Multiple or rotated monitors currently use CPU composition and a software
-cursor. They form one Wayland output. The shortest oriented display sets
-the common canvas height, and each tile scales to its native mode. This
-keeps the entire workspace reachable at the cost of resolution on taller
-panels. Fullscreen, tiling and zoom operate across the combined desktop.
-There is no live hotplug, independent per-monitor workspace or cross-card
-composition. Check the journal for "routing DRM output" and "selected DRM
-device" for both greeter and authenticated desktop.
+Each connected monitor has its own Wayland output and native scanout.
+The first listed connected output hosts the rail, greeter and Overview controls.
+Displays are top-aligned with one zoom setting. A workspace spans the seat.
+New windows follow the pointer. Tiling, maximizing, snapping and fullscreen
+use individual monitor bounds. Drag windows between monitors to move them.
+Monitor changes preserve offsets by connector name and move orphaned windows
+onto the primary display. Losing all monitors after startup retains the session
+until an eligible output returns. Moving the whole desktop to another GPU
+still requires a new session.
+
+A single unrotated monitor can use direct GPU scanout and a hardware cursor.
+For multiple monitors or rotation, GLES copies native rectangles from the
+shared scene into separate double-buffered GBM scanouts. A slow output
+coalesces intermediate frames while faster outputs continue. CPU fallback
+uses synchronized page flips. The software cursor is part of the shared
+scene. The bounding rectangle is limited to 16,384 pixels wide and 32 Mi
+pixels in total, subject to device texture and memory limits.
+
+Check the journal for selected DRM device, desktop GPU selected, display
+topology updated and CPU fallback. Run the hardware test on a render node
+to exercise real GBM allocation and readback without changing display modes.
+
+```sh
+OUTPOST_RENDER_NODE=/dev/dri/renderD128 cargo test --locked \
+  --manifest-path crates/outpost-compositor/Cargo.toml monitor_gpu_parity \
+  -- --ignored --nocapture
+```
+
+For integration testing on a disposable VM, configure three connected
+VKMS heads (one normal and two rotated). Check the Wayland output globals,
+maximize a client, request fullscreen on the second head and disconnect it.
+Check the new fullscreen size and global removal. Cycle through one, zero
+and three outputs. Confirm the same compositor and shell processes survive
+and each active CRTC updates after returning to a workspace.

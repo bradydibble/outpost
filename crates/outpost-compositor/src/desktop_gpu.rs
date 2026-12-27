@@ -124,12 +124,44 @@ impl Drop for Scanout {
         let _ = self.device.destroy_framebuffer(self.framebuffer);
     }
 }
+// An in-flight flip owns both buffers of that head, not the whole desktop.
+// Coalesce intervening frames into a single copy of the newest complete scene.
+#[derive(Default, Clone, Copy)]
+struct Flip {
+    front: usize,
+    deadline: Option<Instant>,
+    behind: bool,
+}
+impl Flip {
+    fn available(&mut self) -> Option<usize> {
+        if self.deadline.is_some() {
+            self.behind = true;
+            None
+        } else {
+            Some(1 - self.front)
+        }
+    }
+    fn submitted(&mut self, index: usize, now: Instant) {
+        self.front = index;
+        self.deadline = Some(now + Duration::from_secs(1));
+        self.behind = false;
+    }
+    fn complete(&mut self) -> bool {
+        self.deadline.take().is_some() && std::mem::take(&mut self.behind)
+    }
+}
 pub(super) struct DesktopGpu {
+    flips: Vec<Flip>,
     pub renderer: GlesRenderer,
-    pub scanouts: [Scanout; 2],
+    pub scanouts: Vec<[Scanout; 2]>,
+    pub scene: Option<[GlesTexture; 2]>,
 }
 impl DesktopGpu {
-    pub fn new(device: &drm::DrmDevice, size: Size<i32, Physical>) -> DesktopResult<Self> {
+    pub fn new(
+        device: &drm::DrmDevice,
+        size: Size<i32, Physical>,
+        heads: &[displays::Head],
+    ) -> DesktopResult<Self> {
         // Use the display's exact device, never an unrelated first GPU.
         let gbm = GbmDevice::new(device.device_fd().clone())?;
         let display = unsafe { EGLDisplay::new(gbm.clone())? };
@@ -153,7 +185,7 @@ impl DesktopGpu {
             return Err(io::Error::other("no hardware GL renderer on display device").into());
         }
         tracing::info!(renderer = %name, "desktop GPU selected");
-        let make = |renderer: &mut GlesRenderer| -> DesktopResult<Scanout> {
+        let make = |renderer: &mut GlesRenderer, size| -> DesktopResult<Scanout> {
             let buffer = allocate_scanout(&gbm, &display, size)?;
             let mut dmabuf = buffer.export()?;
             // Validate import/render before selecting this backend.
@@ -173,24 +205,117 @@ impl DesktopGpu {
                 device: device.device_fd().clone(),
             })
         };
-        let scanouts = [make(&mut renderer)?, make(&mut renderer)?];
+        let mut scanouts = Vec::new();
+        for head in heads {
+            let (w, h) = head.mode.size();
+            let extent = (i32::from(w), i32::from(h)).into();
+            scanouts.push([make(&mut renderer, extent)?, make(&mut renderer, extent)?]);
+        }
+        let scene = if heads.len() == 1 && heads[0].direct() {
+            None
+        } else {
+            let mut texture = || renderer.create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into());
+            Some([texture()?, texture()?])
+        };
         tracing::info!("GPU desktop composition enabled on display device");
-        Ok(Self { renderer, scanouts })
+        Ok(Self {
+            renderer,
+            scanouts,
+            scene,
+            flips: vec![Flip::default(); heads.len()],
+        })
+    }
+    pub fn framebuffer(&self, index: usize, front: usize) -> control::framebuffer::Handle {
+        let slot = if self.scene.is_some() {
+            self.flips[index].front
+        } else {
+            front
+        };
+        self.scanouts[index][slot].framebuffer
+    }
+    pub fn reset_pending(&mut self) {
+        for flip in &mut self.flips {
+            flip.deadline = None;
+            flip.behind = false;
+        }
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.flips.iter().filter_map(|f| f.deadline).min()
+    }
+    pub fn blocked(&self) -> bool {
+        self.flips.iter().all(|f| f.deadline.is_some())
+    }
+    fn submit(
+        &mut self,
+        device: &drm::DrmDevice,
+        scene_index: usize,
+        i: usize,
+        head: &displays::Head,
+    ) -> DesktopResult<()> {
+        let Some(slot) = self.flips[i].available() else {
+            return Ok(());
+        };
+        let scene = &self.scene.as_ref().expect("multi-output scene")[scene_index];
+        let mut target = self.renderer.bind(&mut self.scanouts[i][slot].dmabuf)?;
+        let size = head.tile.area.size;
+        let extent = if head.tile.rotated {
+            (size.h, size.w).into()
+        } else {
+            size
+        };
+        let mut frame = self
+            .renderer
+            .render(&mut target, extent, Transform::Normal)?;
+        blit_head(&mut frame, scene, head.tile)?;
+        frame.finish()?.wait()?;
+        drop(target);
+        device.page_flip(
+            head.crtc,
+            self.scanouts[i][slot].framebuffer,
+            control::PageFlipFlags::EVENT,
+            None,
+        )?;
+        self.flips[i].submitted(slot, Instant::now());
+        Ok(())
+    }
+    pub fn distribute(
+        &mut self,
+        device: &drm::DrmDevice,
+        back: usize,
+        heads: &[displays::Head],
+    ) -> DesktopResult<()> {
+        for (i, head) in heads.iter().enumerate() {
+            self.submit(device, back, i, head)?;
+        }
+        Ok(())
+    }
+    pub fn complete(
+        &mut self,
+        device: &drm::DrmDevice,
+        front: usize,
+        i: usize,
+        head: &displays::Head,
+    ) -> DesktopResult<()> {
+        if self.flips[i].complete() {
+            self.submit(device, front, i, head)?;
+        }
+        Ok(())
     }
     pub fn capture(
         &mut self,
         front: usize,
         size: Size<i32, Physical>,
     ) -> DesktopResult<hardware_keys::Capture> {
-        let mut dmabuf = self.scanouts[front].dmabuf.clone();
-        let target = self.renderer.bind(&mut dmabuf)?;
-        let mapping = self.renderer.copy_framebuffer(
-            &target,
-            Rectangle::from_size((size.w, size.h).into()),
-            Fourcc::Argb8888,
-        )?;
-        // Smithay's Normal projection renders buffer row zero at GL row zero.
-        // ReadPixels already matches our top-to-bottom CPU buffer convention.
+        let rect = Rectangle::from_size((size.w, size.h).into());
+        let mapping = if let Some(scene) = &self.scene {
+            self.renderer
+                .copy_texture(&scene[front], rect, Fourcc::Argb8888)?
+        } else {
+            let mut dmabuf = self.scanouts[0][front].dmabuf.clone();
+            let target = self.renderer.bind(&mut dmabuf)?;
+            self.renderer
+                .copy_framebuffer(&target, rect, Fourcc::Argb8888)?
+        };
         let pixels = self.renderer.map_texture(&mapping)?.to_vec();
         let stride = size.w as usize * 4;
         Ok(hardware_keys::Capture {
@@ -200,6 +325,32 @@ impl DesktopGpu {
             stride: stride as i32,
         })
     }
+}
+
+// The compositor paints one scene. Sampling its native output rectangles
+// here keeps rotation entirely on the display GPU, including cursor pixels.
+fn blit_head(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    texture: &GlesTexture,
+    tile: displays::Tile,
+) -> DesktopResult<()> {
+    let a = tile.area;
+    let src = Rectangle::new(
+        (a.loc.x as f64, a.loc.y as f64).into(),
+        (a.size.w as f64, a.size.h as f64).into(),
+    );
+    let dst = Rectangle::from_size(if tile.rotated {
+        (a.size.h, a.size.w).into()
+    } else {
+        a.size
+    });
+    let transform = if tile.rotated {
+        Transform::_90
+    } else {
+        Transform::Normal
+    };
+    Frame::render_texture_from_to(frame, texture, src, dst, &[dst], &[dst], transform, 1.0)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -290,6 +441,104 @@ mod tests {
             device.destroy_framebuffer(fb).unwrap();
             eprintln!("render, upright readback and KMS registration passed");
         }
+    }
+
+    #[test]
+    #[ignore = "requires OUTPOST_RENDER_NODE, no modeset"]
+    fn monitor_gpu_parity() {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(env::var_os("OUTPOST_RENDER_NODE").unwrap())
+            .unwrap();
+        let gbm = GbmDevice::new(Arc::new(file)).unwrap();
+        let display = unsafe { EGLDisplay::new(gbm.clone()).unwrap() };
+        let mut renderer =
+            unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()).unwrap() };
+        let name = renderer
+            .with_context(|gl| unsafe {
+                std::ffi::CStr::from_ptr(
+                    gl.GetString(smithay::backend::renderer::gles::ffi::RENDERER)
+                        .cast(),
+                )
+                .to_string_lossy()
+                .into_owned()
+            })
+            .unwrap();
+        eprintln!("GL renderer {name}");
+        assert!(!name.contains("llvmpipe"));
+        let modes = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
+        let (size, tiles) = displays::layout(&modes).unwrap();
+        let mut scene: GlesTexture = renderer
+            .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
+            .unwrap();
+        let mut target = renderer.bind(&mut scene).unwrap();
+        let mut frame = renderer
+            .render(&mut target, size, Transform::Normal)
+            .unwrap();
+        frame
+            .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
+            .unwrap();
+        for tile in &tiles {
+            let mut r = tile.area;
+            r.size.w /= 2;
+            r.size.h /= 3;
+            frame.clear(Color32F::new(1., 0., 0., 1.), &[r]).unwrap();
+        }
+        frame.finish().unwrap().wait().unwrap();
+        drop(target);
+        for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
+            let size = (i32::from(w), i32::from(h)).into();
+            let bo = allocate_scanout(&gbm, &display, size).unwrap();
+            let mut dmabuf = bo.export().unwrap();
+            let mut target = renderer.bind(&mut dmabuf).unwrap();
+            let mut frame = renderer
+                .render(&mut target, size, Transform::Normal)
+                .unwrap();
+            blit_head(&mut frame, &scene, tile).unwrap();
+            frame.finish().unwrap().wait().unwrap();
+            let data = renderer
+                .copy_framebuffer(
+                    &target,
+                    Rectangle::from_size((size.w, size.h).into()),
+                    Fourcc::Argb8888,
+                )
+                .unwrap();
+            let pixels = renderer.map_texture(&data).unwrap();
+            let mut wrong = 0;
+            for (i, p) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = (i as i32 % size.w, i as i32 / size.w);
+                let (u, v) = if rotated { (y, size.w - 1 - x) } else { (x, y) };
+                let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
+                if p[..3] != [0, 0, if red { 255 } else { 0 }] {
+                    wrong += 1;
+                }
+            }
+            eprintln!("{w}x{h} rotated={rotated} wrong={wrong}");
+            assert_eq!(wrong, 0);
+        }
+    }
+
+    #[test]
+    fn slow_monitor_coalesces_without_blocking_fast_monitor() {
+        let mut fast = Flip::default();
+        let mut slow = Flip::default();
+        let now = Instant::now();
+        for f in [&mut fast, &mut slow] {
+            let slot = f.available().unwrap();
+            f.submitted(slot, now);
+        }
+        assert!(!fast.complete());
+        assert_eq!(fast.available(), Some(0));
+        fast.submitted(0, now);
+        assert_eq!(slow.available(), None);
+        assert_eq!(slow.available(), None);
+        assert_eq!(slow.front, 1);
+        assert!(slow.complete());
+        assert_eq!(slow.available(), Some(0));
+        slow.submitted(0, now);
+        assert!(!slow.complete());
+        assert!(!slow.complete());
     }
 
     fn test_renderer() -> GlesRenderer {

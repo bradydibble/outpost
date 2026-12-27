@@ -2618,13 +2618,21 @@ struct Metrics {
     max_input_to_present_us: u64,
 }
 
+impl Drop for ScanoutBuffer {
+    fn drop(&mut self) {
+        let _ = self.device.destroy_framebuffer(self.framebuffer);
+        let _ = self.device.destroy_dumb_buffer(self.buffer);
+    }
+}
 struct ScanoutBuffer {
+    device: DrmDeviceFd,
     framebuffer: control::framebuffer::Handle,
     buffer: control::dumbbuffer::DumbBuffer,
 }
 
 struct DirectOutput {
     seat_fd: Option<OwnedFd>,
+    privacy: bool,
     cursor: Option<hardware_cursor::HardwareCursor>,
     gpu: Option<DesktopGpu>,
     device: drm::DrmDevice,
@@ -3291,7 +3299,7 @@ impl DirectOutput {
         self.size = logical_output_size(self.physical_size, zoom_percent);
         self.overview_chrome = create_overview_chrome(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
             self.overview_chrome_state.clone(),
@@ -3317,7 +3325,7 @@ impl DirectOutput {
         self.overview_chrome_state.tint = workspace_tint(background);
         self.overview_chrome = create_overview_chrome(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
             self.overview_chrome_state.clone(),
@@ -3331,7 +3339,7 @@ impl DirectOutput {
     fn show_zoom_notice(&mut self, message: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.zoom_notice = Some(create_zoom_notice(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             message,
         )?);
@@ -3347,7 +3355,7 @@ impl DirectOutput {
             .then(|| {
                 create_notification_toasts(
                     self.physical_size,
-                    self.size,
+                    self.primary_size(),
                     self.scale,
                     toasts,
                     location,
@@ -3381,11 +3389,13 @@ impl DirectOutput {
         damage: &[Rectangle<i32, Physical>],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let back = 1 - self.front;
-        let mut framebuffer = None;
         if let Some(mut gpu) = self.gpu.take() {
-            let mut dmabuf = gpu.scanouts[back].dmabuf.clone();
             let result = (|| {
-                let mut target = gpu.renderer.bind(&mut dmabuf)?;
+                let mut target = if let Some(scene) = gpu.scene.as_mut() {
+                    gpu.renderer.bind(&mut scene[back])?
+                } else {
+                    gpu.renderer.bind(&mut gpu.scanouts[0][back].dmabuf)?
+                };
                 self.draw(
                     &mut gpu.renderer,
                     &mut target,
@@ -3409,9 +3419,16 @@ impl DirectOutput {
                     damage,
                 )
             })();
-            framebuffer = Some(gpu.scanouts[back].framebuffer);
+
             self.gpu = Some(gpu);
             result?;
+            if let Some(gpu) = self.gpu.as_mut().filter(|g| g.scene.is_some()) {
+                gpu.distribute(&self.device, back, &self.heads)?;
+                self.front = back;
+                self.flip_pending = gpu.blocked();
+                self.flip_deadline = gpu.deadline();
+                return Ok(());
+            }
         } else {
             let mut pixels = std::mem::take(&mut self.canvas[back]);
             let pitch = self.physical_size.w as usize * 4;
@@ -3458,18 +3475,23 @@ impl DirectOutput {
             }
         }
         self.waiting.clear();
-        for head in &self.heads {
-            let fb = framebuffer.unwrap_or(head.scanouts[back].framebuffer);
+        for (i, head) in self.heads.iter().enumerate() {
+            let fb = self
+                .gpu
+                .as_ref()
+                .map_or(head.scanouts[back].framebuffer, |gpu| {
+                    gpu.scanouts[i][back].framebuffer
+                });
             if let Err(err) =
                 self.device
                     .page_flip(head.crtc, fb, control::PageFlipFlags::EVENT, None)
             {
-                if self.waiting.is_empty() {
+                if self.waiting.is_empty() && self.gpu.is_some() {
                     return Err(err.into());
                 }
                 // A partial submission owns both buffers until all heads
                 // are restored to the same front. Block subsequent draws.
-                tracing::warn!(%err,"partial page flip; restoring display group");
+                tracing::warn!(%err,"page flip failed; restoring display group");
                 self.waiting.clear();
                 self.flip_pending = true;
                 self.flip_deadline = Some(Instant::now());
@@ -3532,7 +3554,7 @@ impl DirectOutput {
         if chrome_changed {
             self.overview_chrome = create_overview_chrome(
                 self.physical_size,
-                self.size,
+                self.primary_size(),
                 self.scale,
                 &self.overview_wallpaper,
                 chrome_state.clone(),
@@ -3545,7 +3567,7 @@ impl DirectOutput {
                 .map(|frame| {
                     create_overview_hover_overlay(
                         self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         workspace_active,
                         frame,
@@ -3573,7 +3595,7 @@ impl DirectOutput {
                 .map(|menu| {
                     create_overview_context_menu(
                         self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         menu,
                         workspace_models[menu.workspace].name(),
@@ -3619,7 +3641,7 @@ impl DirectOutput {
                 .map(|confirmation| {
                     create_workspace_close_confirmation(
                         self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         confirmation,
                     )
@@ -3829,6 +3851,11 @@ impl DirectOutput {
             if let Some(transition) = sleep_transition {
                 draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
             }
+            if self.privacy {
+                for h in self.heads.iter().skip(1) {
+                    frame.clear(Color32F::BLACK, &[h.tile.area])?;
+                }
+            }
             frame.finish()?.wait()?;
         }
         Ok(damage)
@@ -3841,10 +3868,6 @@ impl Drop for DirectOutput {
         for head in &mut self.heads {
             if self.device.is_active() {
                 let _ = self.device.set_crtc(head.crtc, None, (0, 0), &[], None);
-            }
-            for scanout in &mut head.scanouts {
-                let _ = self.device.destroy_framebuffer(scanout.framebuffer);
-                let _ = self.device.destroy_dumb_buffer(scanout.buffer);
             }
         }
     }
@@ -3915,7 +3938,10 @@ struct State {
     session_handoff_announced: bool,
     _session: LibSeatSession,
     output: DirectOutput,
-    wl_output: Output,
+    monitors: Vec<displays::Monitor>,
+    force_probe: bool,
+    next_probe: Instant,
+    disconnected: bool,
     workspace_models: Vec<Workspace>,
     workspace_active: Vec<bool>,
     workspace_supervisors: Vec<Option<WorkspaceSupervisor>>,
@@ -5213,25 +5239,31 @@ impl State {
             return Ok(());
         }
         self.preferences.zoom_percent = zoom_percent;
-        self.preferences.zoom_output =
-            Some((self.output.physical_size.w, self.output.physical_size.h));
+        self.preferences.zoom_output = Some((
+            self.output.heads[0].tile.area.size.w,
+            self.output.heads[0].tile.area.size.h,
+        ));
         self.output
             .set_zoom(zoom_percent)
             .map_err(|error| format!("Desktop zoom could not be applied: {error}"))?;
-        let mode = OutputMode {
-            size: self.output.physical_size,
-            refresh: 60_000,
-        };
-        self.wl_output.change_current_state(
-            Some(mode),
-            Some(Transform::Normal),
-            Some(OutputScale::Fractional(self.output.scale)),
-            Some((0, 0).into()),
-        );
+        self.reconfigure_monitors()
+    }
+
+    fn reconfigure_monitors(&mut self) -> Result<(), String> {
+        let zoom_percent = self.preferences.zoom_percent;
+        displays::publish(&mut self.monitors, &self.output, &self.display_handle);
+        self.interactive_action = None;
+        self.snap_preview = None;
+        self.cancel_touch();
         self.reconfigure_native_shell();
+        if self.session_lock.is_some()
+            && let Some((id, _)) = self.workspace_models[0].modal()
+        {
+            self.workspace_models[0].set_modal(Some((id, core_rect(self.output.primary_size()))));
+        }
         let output = core_rect(self.output.size);
         for workspace in &mut self.workspace_models {
-            workspace.resize_output(output);
+            workspace.set_monitors(self.output.geometry());
         }
         let scale = self.output.scale;
         for record in &self.surfaces {
@@ -5259,6 +5291,9 @@ impl State {
                 let size = match record.role {
                     SurfaceRole::Rail => Some((rail_geometry.width, rail_geometry.height)),
                     SurfaceRole::Empty => Some((work_area.width, work_area.height)),
+                    SurfaceRole::Modal(_) if self.session_lock.is_some() => {
+                        Some((self.output.primary_size().w, self.output.primary_size().h))
+                    }
                     _ => None,
                 };
                 if let Some(size) = size {
@@ -5273,14 +5308,7 @@ impl State {
             self.scheduler
                 .damage(self.workspace_models[index].id(), output, true);
         }
-        self.pointer_location.x = self
-            .pointer_location
-            .x
-            .clamp(0.0, f64::from(self.output.size.w));
-        self.pointer_location.y = self
-            .pointer_location
-            .y
-            .clamp(0.0, f64::from(self.output.size.h));
+        self.clamp_pointer();
         self.persist_preferences();
         self.rebuild_notification_toasts()
             .map_err(|error| format!("Notification placement could not be updated: {error}"))?;
@@ -5383,7 +5411,7 @@ impl State {
 
     fn notification_at(&self, location: Point<f64, Logical>) -> Option<(usize, CoreRect)> {
         notification_toast_rects(
-            self.output.size,
+            self.output.primary_size(),
             self.preferences.notification_location,
             &self.notification_toasts,
         )
@@ -5443,16 +5471,19 @@ impl State {
     }
 
     fn recover_stalled_output(&mut self) {
-        if self.idle_runtime.display_asleep {
+        if self.disconnected || self.idle_runtime.display_asleep {
             return;
+        }
+        if self
+            .output
+            .flip_deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.output.flip_pending = true;
         }
         let device = &self.output.device;
         let front = self.output.front;
-        let framebuffer = self
-            .output
-            .gpu
-            .as_ref()
-            .map(|gpu| gpu.scanouts[front].framebuffer);
+        let gpu = self.output.gpu.as_ref();
         let heads = &self.output.heads;
         let recovery = recover_pending_flip(
             device.is_active(),
@@ -5460,14 +5491,17 @@ impl State {
             &mut self.output.flip_deadline,
             Instant::now(),
             || {
-                heads
-                    .iter()
-                    .try_for_each(|head| head.present(device, front, framebuffer))
+                heads.iter().enumerate().try_for_each(|(i, head)| {
+                    head.present(device, front, gpu.map(|gpu| gpu.framebuffer(i, front)))
+                })
             },
         );
         match recovery {
             Some(Ok(())) => {
                 self.output.waiting.clear();
+                if let Some(gpu) = &mut self.output.gpu {
+                    gpu.reset_pending();
+                }
                 self.full_output_damage = true;
                 self.output_dirty = true;
                 tracing::warn!("restored scanout after seat activation or missing page flip");
@@ -5480,6 +5514,9 @@ impl State {
     }
 
     fn render_timeout(&self) -> Duration {
+        if self.disconnected {
+            return Duration::from_millis(150);
+        }
         if let Some(wait) = blocked_output_wait(
             self.output.device.is_active(),
             self.output.flip_pending,
@@ -5998,7 +6035,7 @@ impl State {
             && self.session_lock.is_some()
             && self.lock_client.as_ref() == Some(&self.surfaces[record_index].client)
         {
-            let geometry = core_rect(self.output.size);
+            let geometry = core_rect(self.output.primary_size());
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[0].set_modal(Some((id, geometry)));
@@ -6031,7 +6068,8 @@ impl State {
             self.surfaces[record_index].role = SurfaceRole::Empty;
             surface.with_pending_state(|state| {
                 state.states.set(xdg_toplevel::State::Activated);
-                state.size = Some((self.output.size.w, self.output.size.h).into());
+                let primary = self.output.primary_size();
+                state.size = Some((primary.w, primary.h).into());
             });
             surface.send_configure();
             if let Some(keyboard) = self.seat.get_keyboard() {
@@ -6078,7 +6116,7 @@ impl State {
             return;
         }
 
-        if let Some((workspace, _owner)) = parent.as_ref().and_then(|parent| {
+        if let Some((workspace, owner)) = parent.as_ref().and_then(|parent| {
             self.surfaces.iter().find_map(|record| {
                 (record.surface == *parent)
                     .then_some(record)
@@ -6090,7 +6128,7 @@ impl State {
                     })
             })
         }) {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(owner);
             let geometry = CoreRect::new(
                 work_area.x + work_area.width / 5,
                 work_area.y + work_area.height / 4,
@@ -6150,7 +6188,13 @@ impl State {
         );
         let window = WindowId(self.next_window_id);
         self.next_window_id += 1;
-        let work_area = self.workspace_models[workspace].work_area();
+        let point = self
+            .pointer_in_workspace(workspace)
+            .unwrap_or(CorePoint::new(
+                self.pointer_location.x,
+                self.pointer_location.y,
+            ));
+        let work_area = self.workspace_models[workspace].work_at(point);
         let default = default_floating_rect(work_area);
         let floating = exact_toplevel_size(surface.wl_surface())
             .map(|size| centered_fixed_geometry(default, size, work_area))
@@ -6212,7 +6256,10 @@ impl State {
             constrain_popup_geometry(
                 parent_origin,
                 requested,
-                self.workspace_models[workspace].output(),
+                match role {
+                    PopupRole::Client(id) => self.workspace_models[workspace].window_bounds(id),
+                    _ => self.workspace_models[workspace].work_at(parent_origin),
+                },
             )
         };
         if workflow_panel || status_popup {
@@ -7391,6 +7438,9 @@ impl State {
     }
 
     fn render_if_dirty(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.disconnected {
+            return Ok(());
+        }
         let accelerated = self.output.gpu.is_some();
         match self.render_frame_if_dirty() {
             Err(error) if transient_output_access_error(error.as_ref()) => {
@@ -7674,6 +7724,7 @@ impl State {
                     )
                 })
                 .collect();
+            self.output.privacy = self.session_lock.is_some() || self.greeter_mode;
             self.output.render(
                 &mut self.renderer,
                 &self.workspace_buffers,
@@ -7837,7 +7888,7 @@ impl State {
                 self.view_mode,
                 false,
                 overview_card_hit(
-                    self.output.size,
+                    self.output.primary_size(),
                     &self.workspace_active,
                     self.pointer_location,
                 ),
@@ -8091,7 +8142,7 @@ impl State {
         if let Some(edit) = self.workspace_title_edit.as_mut() {
             if edit.dragging
                 && let Some((viewport, _)) =
-                    overview_layout(self.output.size, &self.workspace_active)
+                    overview_layout(self.output.primary_size(), &self.workspace_active)
                         .into_iter()
                         .find(|(_, index)| *index == edit.workspace)
             {
@@ -8117,7 +8168,7 @@ impl State {
             && self.overview_context_menu.is_none())
         .then(|| {
             overview_card_hit(
-                self.output.size,
+                self.output.primary_size(),
                 &self.workspace_active,
                 self.pointer_location,
             )
@@ -8325,6 +8376,7 @@ impl State {
             self.preferences.workspace_rails[index].0,
             self.preferences.workspace_rails[index].1,
         );
+        workspace.set_monitors(self.output.geometry());
         workspace.set_layout_mode(self.preferences.layouts[index]);
         workspace.set_focus_policy(self.preferences.focus[index]);
         workspace.set_new_window_placement(self.preferences.placements[index]);
@@ -8420,6 +8472,21 @@ impl State {
         }
     }
 
+    fn request_fullscreen(
+        &mut self,
+        surface: ToplevelSurface,
+        enable: bool,
+        target: Option<usize>,
+    ) {
+        if let Some((i, id, _)) = self.window_context(&surface) {
+            self.workspace_models[i].set_fullscreen(id, enable, target);
+            self.configure_workspace(i);
+            self.damage_workspace(i, true);
+        } else {
+            surface.send_configure();
+        }
+    }
+
     fn configure_workspace(&mut self, index: usize) {
         let floating = self.workspace_models[index].layout_mode() == LayoutMode::Floating;
         let configurations = self
@@ -8440,11 +8507,16 @@ impl State {
                         } else {
                             FloatingPlacement::Normal
                         };
-                        (record.toplevel.clone(), geometry, placement)
+                        (
+                            record.toplevel.clone(),
+                            geometry,
+                            placement,
+                            self.workspace_models[index].fullscreen(window),
+                        )
                     })
             })
             .collect::<Vec<_>>();
-        for (toplevel, geometry, placement) in configurations {
+        for (toplevel, geometry, placement, fullscreen) in configurations {
             toplevel.with_pending_state(|state| {
                 state.states.set(xdg_toplevel::State::Activated);
                 for tiled in [
@@ -8456,7 +8528,15 @@ impl State {
                     state.states.unset(tiled);
                 }
                 state.states.unset(xdg_toplevel::State::Maximized);
-                match placement {
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+                if fullscreen {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                }
+                match if fullscreen {
+                    FloatingPlacement::Normal
+                } else {
+                    placement
+                } {
                     FloatingPlacement::Maximized => {
                         state.states.set(xdg_toplevel::State::Maximized);
                     }
@@ -8622,6 +8702,7 @@ impl State {
                     self.clear_snap_preview();
                     return;
                 };
+                self.workspace_models[workspace].move_to_monitor(window, pointer);
                 let moved = translated_geometry(geometry, start, pointer);
                 if self.workspace_models[workspace]
                     .set_floating_geometry(window, moved)
@@ -8633,7 +8714,7 @@ impl State {
                 let preview_from = self.workspace_models[workspace]
                     .window_geometry(window)
                     .unwrap_or(moved);
-                let work_area = self.workspace_models[workspace].work_area();
+                let work_area = self.workspace_models[workspace].window_work(window);
                 let placement = floating_snap_placement(
                     work_area,
                     pointer,
@@ -8689,6 +8770,11 @@ impl State {
                 let Some(pointer) = self.pointer_in_workspace(workspace) else {
                     return;
                 };
+                if self.workspace_models[workspace].move_to_monitor(window, pointer) {
+                    self.configure_workspace(workspace);
+                    self.damage_workspace(workspace, true);
+                    return;
+                }
                 let target = self.workspace_models[workspace].window_at(pointer);
                 if let Some(target) = target
                     && target != window
@@ -8756,7 +8842,7 @@ impl State {
             return;
         }
         let applied = if let Some(size) = exact_toplevel_size(surface.wl_surface()) {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(window);
             let geometry = fixed_floating_placement_geometry(work_area, size, placement);
             self.workspace_models[workspace].set_floating_geometry(window, geometry)
         } else {
@@ -9337,7 +9423,7 @@ impl State {
                 self.overview_click_intercepted = false;
                 return;
             }
-            let rect = overview_layout(self.output.size, &self.workspace_active)
+            let rect = overview_layout(self.output.primary_size(), &self.workspace_active)
                 .into_iter()
                 .find(|(_, index)| *index == edit.workspace)
                 .map(|(viewport, _)| overview_title_editor_rect(viewport));
@@ -9384,7 +9470,7 @@ impl State {
                 if let Some(confirmation) = self.workspace_close_confirmation {
                     self.overview_click_intercepted = true;
                     match workspace_close_confirmation_action(
-                        self.output.size,
+                        self.output.primary_size(),
                         self.pointer_location,
                         button,
                     ) {
@@ -9403,7 +9489,7 @@ impl State {
                 }
                 if self.view_mode == ViewMode::Overview
                     && let Some(workspace) = overview_close_hit(
-                        self.output.size,
+                        self.output.primary_size(),
                         &self.workspace_active,
                         self.pointer_location,
                         button,
@@ -9417,7 +9503,7 @@ impl State {
                     && let Some(workspace) = overview_title_hit(
                         &self.workspace_models,
                         &self.workspace_active,
-                        self.output.size,
+                        self.output.primary_size(),
                         self.pointer_location,
                         button,
                     )
@@ -9432,7 +9518,7 @@ impl State {
                     self.overview_context_menu = overview_context_target(
                         &self.workspace_models,
                         &self.workspace_active,
-                        self.output.size,
+                        self.output.primary_size(),
                         self.view_mode,
                         self.pointer_location,
                         button,
@@ -9448,8 +9534,12 @@ impl State {
                 }
                 if let Some(menu) = self.overview_context_menu {
                     self.overview_click_intercepted = true;
-                    let action =
-                        overview_menu_action(self.output.size, menu, self.pointer_location, button);
+                    let action = overview_menu_action(
+                        self.output.primary_size(),
+                        menu,
+                        self.pointer_location,
+                        button,
+                    );
                     self.overview_context_menu = None;
                     self.output_dirty = true;
                     self.full_output_damage = true;
@@ -9476,7 +9566,7 @@ impl State {
                 if let Some(view) = overview_click_target(
                     &self.workspace_models,
                     &self.workspace_active,
-                    self.output.size,
+                    self.output.primary_size(),
                     self.view_mode,
                     self.pointer_location,
                     button,
@@ -9594,14 +9684,12 @@ impl State {
     }
 
     fn clamp_pointer(&mut self) {
-        self.pointer_location.x = self
-            .pointer_location
-            .x
-            .clamp(0.0, self.output.size.w as f64);
-        self.pointer_location.y = self
-            .pointer_location
-            .y
-            .clamp(0.0, self.output.size.h as f64);
+        let monitors = if self.greeter_mode || self.session_lock.is_some() {
+            &self.monitors[..self.monitors.len().min(1)]
+        } else {
+            &self.monitors
+        };
+        self.pointer_location = displays::constrain(self.pointer_location, monitors);
     }
 
     fn send_pointer_motion(&mut self, time: u32) {
@@ -10324,23 +10412,29 @@ fn workspace_views(
 ) -> Vec<WorkspaceView> {
     let output = core_rect(size);
     match view_mode {
-        ViewMode::Overview => overview_layout(size, active)
-            .into_iter()
-            .map(|(viewport, index)| WorkspaceView {
-                index,
-                rect: smithay_rect(viewport),
-                alpha: 1.0,
-                view: View {
-                    frame: FrameId {
-                        workspace: workspaces[index].id(),
-                        revision: workspaces[index].revision(),
-                    },
-                    mode: CoreViewMode::Overview,
-                    viewport,
-                    source: workspaces[index].output(),
+        ViewMode::Overview => overview_layout(
+            workspaces.first().map_or(size, |workspace| {
+                let primary = workspace.primary_output();
+                (primary.width, primary.height).into()
+            }),
+            active,
+        )
+        .into_iter()
+        .map(|(viewport, index)| WorkspaceView {
+            index,
+            rect: smithay_rect(viewport),
+            alpha: 1.0,
+            view: View {
+                frame: FrameId {
+                    workspace: workspaces[index].id(),
+                    revision: workspaces[index].revision(),
                 },
-            })
-            .collect(),
+                mode: CoreViewMode::Overview,
+                viewport,
+                source: workspaces[index].output(),
+            },
+        })
+        .collect(),
         ViewMode::Workspace(index) => workspaces
             .get(index)
             .filter(|_| active.get(index).copied().unwrap_or(false))
@@ -10769,11 +10863,13 @@ impl CompositorHandler for State {
             let size = exact_toplevel_size(record.toplevel.wl_surface())?;
             let normal = self.workspace_models[workspace].floating_placement(window)
                 == Some(FloatingPlacement::Normal);
-            (normal && (geometry.width, geometry.height) != size)
+            (normal
+                && !self.workspace_models[workspace].fullscreen(window)
+                && (geometry.width, geometry.height) != size)
                 .then_some((workspace, window, geometry, size))
         });
         if let Some((workspace, window, geometry, size)) = fixed_resize {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(window);
             let resized = centered_fixed_geometry(geometry, size, work_area);
             if self.workspace_models[workspace]
                 .set_floating_geometry(window, resized)
@@ -10845,6 +10941,18 @@ impl XdgShellHandler for State {
         edges: xdg_toplevel::ResizeEdge,
     ) {
         self.begin_resize(&surface, serial, edges);
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        let target = output.and_then(|o| self.monitors.iter().position(|m| m.output.owns(&o)));
+        self.request_fullscreen(surface, true, target);
+    }
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.request_fullscreen(surface, false, None);
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -11177,8 +11285,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (output, output_notifier) =
         create_direct_output(&mut session, &preferences.overview_background)?;
+    if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
+        event_loop.handle().insert_source(udev, |_, _, state| {
+            state.force_probe = true;
+            state.next_probe = Instant::now();
+        })?;
+    }
     let mut output = output;
-    let zoom_recalculated = preferences.resolve_output_zoom(output.physical_size);
+    let zoom_recalculated = preferences.resolve_output_zoom(output.heads[0].tile.area.size);
     output.set_zoom(preferences.zoom_percent)?;
     if zoom_recalculated {
         output.show_zoom_notice(&format!(
@@ -11191,6 +11305,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .handle()
         .insert_source(output_notifier, |event, _, state| match event {
             DrmEvent::VBlank(crtc) => {
+                let out = &mut state.output;
+                if let Some(gpu) = out.gpu.as_mut().filter(|g| g.scene.is_some()) {
+                    if let Some(i) = out.heads.iter().position(|h| h.crtc == crtc) {
+                        if let Err(error) = gpu.complete(&out.device, out.front, i, &out.heads[i]) {
+                            tracing::warn!(%error,"late display submission failed");
+                            out.flip_pending = true;
+                            out.flip_deadline = Some(Instant::now());
+                        } else {
+                            out.flip_pending = gpu.blocked();
+                            out.flip_deadline = gpu.deadline();
+                        }
+                    }
+                    return;
+                }
                 if let Some(index) = state.output.waiting.iter().position(|c| *c == crtc) {
                     state.output.waiting.swap_remove(index);
                     if state.output.waiting.is_empty() {
@@ -11209,27 +11337,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_manager_state = OutputManagerState::new_with_xdg_output::<State>(&display_handle);
     let data_device_state = DataDeviceState::new::<State>(&display_handle);
     let primary_selection_state = PrimarySelectionState::new::<State>(&display_handle);
-    let mode = OutputMode {
-        size: output.physical_size,
-        refresh: 60_000,
-    };
-    let wl_output = Output::new(
-        "Outpost-1".to_string(),
-        PhysicalProperties {
-            size: (0, 0).into(),
-            subpixel: Subpixel::Unknown,
-            make: "Outpost".into(),
-            model: "Direct desktop".into(),
-        },
-    );
-    wl_output.create_global::<State>(&display_handle);
-    wl_output.change_current_state(
-        Some(mode),
-        Some(Transform::Normal),
-        Some(OutputScale::Fractional(output.scale)),
-        Some((0, 0).into()),
-    );
-    wl_output.set_preferred(mode);
+    let mut monitors = Vec::new();
+    displays::publish(&mut monitors, &output, &display_handle);
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&display_handle, "outpost");
     seat.add_keyboard(Default::default(), 200, 25)?;
@@ -11258,6 +11367,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cursor.invalidate();
                 }
                 state.output.device.pause();
+                if let Some(gpu) = &mut state.output.gpu {
+                    gpu.reset_pending();
+                }
                 state.output.waiting.clear();
                 state.output.flip_pending = false;
                 state.output.flip_deadline = None;
@@ -11280,6 +11392,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(cursor) = state.output.cursor.as_mut() {
                     cursor.invalidate();
                 }
+                state.force_probe = true;
+                state.next_probe = Instant::now();
                 state.output.flip_pending = true;
                 state.output.flip_deadline = Some(Instant::now());
                 state.recover_stalled_output();
@@ -11439,6 +11553,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect::<Vec<_>>();
     for (index, workspace) in workspace_models.iter_mut().enumerate() {
+        workspace.set_monitors(output.geometry());
         if !greeter_mode {
             workspace.set_rail(
                 preferences.workspace_rails[index].0,
@@ -11464,7 +11579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scheduler.damage(workspace.id(), output_geometry, false);
         }
     }
-    let output_size = output.size;
+    let output_size = output.primary_size();
     let physical_output_size = output.physical_size;
     let workspace_active = if greeter_mode {
         vec![true]
@@ -11562,7 +11677,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session_handoff_announced: false,
         _session: session,
         output,
-        wl_output,
+        monitors,
+        force_probe: false,
+        next_probe: Instant::now(),
+        disconnected: false,
         workspace_models,
         workspace_active,
         workspace_supervisors: (0..workspace_count).map(|_| None).collect(),
@@ -11668,7 +11786,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     loop {
-        state.recover_stalled_output();
+        state.check_connectors();
+        if !state.disconnected {
+            state.recover_stalled_output();
+        }
         event_loop.dispatch(Some(state.render_timeout()), &mut state)?;
         state.advance_idle(Instant::now());
         state.advance_screensaver(Instant::now());
@@ -11681,6 +11802,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.begin_pending_clipboard_capture();
         state.finish_clipboard_captures();
         state.reap_exited_workspace_supervisors();
+        state.check_connectors();
+        state.sync_membership();
         state.render_if_dirty()?;
         state.display_handle.flush_clients()?;
     }
@@ -12091,7 +12214,8 @@ where
                         (
                             &record.surface,
                             entry.geometry,
-                            Some(preview.or(focused_window) == Some(window)),
+                            (!workspace.fullscreen(window))
+                                .then_some(preview.or(focused_window) == Some(window)),
                             false,
                             false,
                         )
@@ -12225,8 +12349,11 @@ where
         )?;
     }
     draw_render_elements(&mut frame, scale, &rail_elements, &[damage])?;
-    let rail_edge = smithay_rect(rail_edge_rect(workspace.output(), workspace.work_area()))
-        .to_physical_precise_round(scale);
+    let rail_edge = smithay_rect(rail_edge_rect(
+        workspace.primary_output(),
+        workspace.work_area(),
+    ))
+    .to_physical_precise_round(scale);
     if let Some(rail_edge_damage) = rail_edge.intersection(damage) {
         let color = outpost_tokens::RAIL_EDGE.as_srgba_f32();
         frame.clear(
@@ -12613,7 +12740,7 @@ fn try_card(
     let overview_wallpaper = create_overview_wallpaper(output_size, overview_background)?;
     let overview_chrome = create_overview_chrome(
         output_size,
-        output_size,
+        heads[0].tile.area.size,
         1.0,
         &overview_wallpaper,
         overview_chrome_state.clone(),
@@ -12622,21 +12749,15 @@ fn try_card(
     Ok((
         DirectOutput {
             seat_fd: None,
+            privacy: false,
             cursor: if direct {
                 hardware_cursor::HardwareCursor::new(&device, heads[0].crtc).ok()
             } else {
                 None
             },
-            gpu: if direct {
-                DesktopGpu::new(&device, output_size)
-                    .map_err(|error| {
-                        tracing::info!(%error,"desktop CPU fallback");
-                        error
-                    })
-                    .ok()
-            } else {
-                None
-            },
+            gpu: DesktopGpu::new(&device, output_size, &heads)
+                .map_err(|error| tracing::info!(%error,"desktop CPU fallback"))
+                .ok(),
             device,
             heads,
             canvas,
@@ -15367,6 +15488,7 @@ fn create_scanout_buffer(
     );
     let framebuffer = device.add_framebuffer(&buffer, 24, 32)?;
     Ok(ScanoutBuffer {
+        device: device.device_fd().clone(),
         framebuffer,
         buffer,
     })

@@ -162,19 +162,18 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Tile {
-    area: Rectangle<i32, Physical>,
-    rotated: bool,
+    pub area: Rectangle<i32, Physical>,
+    pub rotated: bool,
     width: i32,
     height: i32,
 }
 
-// One rectangular workspace: match logical heights to avoid invisible regions
-// below short displays. Keep each monitor's physical mode and aspect ratio.
-fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physical>, Vec<Tile>)> {
+// Top-aligned native pixels. Only the final scanout rotates.
+pub(super) fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physical>, Vec<Tile>)> {
     let height = modes
         .iter()
         .map(|&(w, h, r)| i32::from(if r { w } else { h }))
-        .min()
+        .max()
         .unwrap_or(0);
     let mut left = 0;
     let mut tiles = Vec::new();
@@ -184,13 +183,16 @@ fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physical>, Vec<Ti
     for &(w, h, rotated) in modes {
         let (width, h) = (i32::from(w), i32::from(h));
         let (across, down) = if rotated { (h, width) } else { (width, h) };
-        let span = ((i64::from(across) * i64::from(height) + i64::from(down) / 2) / i64::from(down))
-            as i32;
-        if span <= 0 || span > 16384 - left || (left + span) as i64 * height as i64 > 33554432 {
+        let span = across;
+        if down <= 0
+            || span <= 0
+            || span > 16384 - left
+            || (left + span) as i64 * height as i64 > 33554432
+        {
             return Err(io::Error::other("unsupported desktop size"));
         }
         tiles.push(Tile {
-            area: Rectangle::new((left, 0).into(), (span, height).into()),
+            area: Rectangle::new((left, 0).into(), (span, down).into()),
             rotated,
             width,
             height: h,
@@ -255,7 +257,8 @@ pub(super) struct Head {
     pub connector: connector::Handle,
     pub mode: control::Mode,
     pub scanouts: [ScanoutBuffer; 2],
-    tile: Tile,
+    pub tile: Tile,
+    pub name: String,
 }
 impl Head {
     pub fn direct(&self) -> bool {
@@ -301,16 +304,16 @@ impl Head {
     }
 }
 
-pub(super) fn configure(
+type Route = (String, connector::Handle, control::Mode, crtc::Handle, Tile);
+fn probe(
     device: &drm::DrmDevice,
     prefs: &Preferences,
-) -> DisplayResult<(Size<i32, Physical>, Vec<Head>)> {
+    force: bool,
+) -> DisplayResult<Option<(Size<i32, Physical>, Vec<Route>)>> {
     let resources = device.resource_handles()?;
     let mut outputs = Vec::new();
     for handle in resources.connectors() {
-        let Ok(c) = device.get_connector(*handle, true) else {
-            continue;
-        };
+        let c = device.get_connector(*handle, force)?;
         if c.state() != connector::State::Connected || c.modes().is_empty() {
             continue;
         }
@@ -358,11 +361,29 @@ pub(super) fn configure(
             (w, h, o.4)
         })
         .collect();
+    if modes.is_empty() {
+        return Ok(None);
+    }
     let (size, tiles) = layout(&modes)?;
+    let routes = outputs
+        .into_iter()
+        .zip(crtcs)
+        .zip(tiles)
+        .map(|(((_, name, connector, mode, _, _), crtc), tile)| (name, connector, mode, crtc, tile))
+        .collect();
+    Ok(Some((size, routes)))
+}
+pub(super) fn configure(
+    device: &drm::DrmDevice,
+    prefs: &Preferences,
+) -> DisplayResult<(Size<i32, Physical>, Vec<Head>)> {
+    let (size, routes) =
+        probe(device, prefs, true)?.ok_or_else(|| io::Error::other("no connected DRM output"))?;
+    Ok((size, allocate(device, routes)?))
+}
+fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<Head>> {
     let mut heads = Vec::new();
-    for (((_, name, connector, mode, _, _), crtc), tile) in
-        outputs.into_iter().zip(crtcs).zip(tiles)
-    {
+    for (name, connector, mode, crtc, tile) in routes {
         let (w, h) = mode.size();
         tracing::info!(%name,?crtc,?tile,"routing DRM output");
         let scanouts = [
@@ -375,9 +396,10 @@ pub(super) fn configure(
             mode,
             scanouts,
             tile,
+            name,
         });
     }
-    Ok((size, heads))
+    Ok(heads)
 }
 
 #[cfg(test)]
@@ -392,9 +414,9 @@ mod layout_tests {
     fn landscape_and_two_portraits() {
         let (size, tiles) =
             layout(&[(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)]).unwrap();
-        assert_eq!(size, (5060, 1440).into());
+        assert_eq!(size, (7040, 3840).into());
         assert_eq!(tiles[1].area.loc.x, 3440);
-        assert_eq!(tiles[2].area.loc.x, 4250);
+        assert_eq!(tiles[2].area.loc.x, 4880);
         assert!(layout(&[]).is_err());
     }
     #[test]
@@ -423,7 +445,7 @@ mod layout_tests {
 
 #[cfg(test)]
 #[test]
-fn stretched_damage_matches_full_draw_for_both_orientations() {
+fn native_damage_matches_full_draw_for_both_orientations() {
     let (size, tiles) = layout(&[(5, 3, false), (7, 5, true), (9, 7, false)]).unwrap();
     let pitch = size.w as usize * 4;
     let pixels: Vec<_> = (0..pitch * size.h as usize).map(|n| n as u8).collect();
@@ -450,5 +472,331 @@ fn stretched_damage_matches_full_draw_for_both_orientations() {
             }
         }
         assert_eq!(partial, full);
+    }
+}
+
+pub(super) struct Monitor {
+    pub output: Output,
+    global: smithay::reexports::wayland_server::backend::GlobalId,
+    bounds: CoreRect,
+}
+
+impl DirectOutput {
+    pub fn geometry(&self) -> Vec<(String, CoreRect)> {
+        let zoom = (self.scale * 100.).round() as i32;
+        let logical = |n: i32| n * 100 / zoom;
+        self.heads
+            .iter()
+            .map(|h| {
+                let r = h.tile.area;
+                let left = logical(r.loc.x);
+                (
+                    h.name.clone(),
+                    CoreRect::new(
+                        left,
+                        0,
+                        logical(r.loc.x + r.size.w) - left,
+                        logical(r.size.h),
+                    ),
+                )
+            })
+            .collect()
+    }
+    pub fn primary_size(&self) -> Size<i32, Physical> {
+        logical_output_size(
+            self.heads[0].tile.area.size,
+            (self.scale * 100.).round() as u16,
+        )
+    }
+}
+
+pub(super) fn publish(
+    monitors: &mut Vec<Monitor>,
+    desktop: &DirectOutput,
+    display: &DisplayHandle,
+) {
+    let mut previous = std::mem::take(monitors);
+    for (head, (name, bounds)) in desktop.heads.iter().zip(desktop.geometry()) {
+        let mut m = if let Some(index) = previous.iter().position(|m| m.output.name() == name) {
+            previous.remove(index)
+        } else {
+            let output = Output::new(
+                name.clone(),
+                PhysicalProperties {
+                    size: (0, 0).into(),
+                    subpixel: Subpixel::Unknown,
+                    make: "DRM".into(),
+                    model: name,
+                },
+            );
+            let global = output.create_global::<State>(display);
+            Monitor {
+                output,
+                global,
+                bounds,
+            }
+        };
+        m.bounds = bounds;
+        let (w, h) = head.mode.size();
+        let mode = OutputMode {
+            size: (i32::from(w), i32::from(h)).into(),
+            refresh: head.mode.vrefresh() as i32 * 1000,
+        };
+        let previous_mode = m.output.current_mode();
+        m.output.change_current_state(
+            Some(mode),
+            Some(if head.tile.rotated {
+                Transform::_90
+            } else {
+                Transform::Normal
+            }),
+            Some(OutputScale::Fractional(desktop.scale)),
+            Some((bounds.x, bounds.y).into()),
+        );
+        m.output.set_preferred(mode);
+        if let Some(old) = previous_mode
+            && old != mode
+        {
+            m.output.delete_mode(old);
+        }
+        monitors.push(m);
+    }
+    for removed in previous {
+        display.remove_global::<State>(removed.global);
+    }
+}
+
+pub(super) fn constrain(p: Point<f64, Logical>, monitors: &[Monitor]) -> Point<f64, Logical> {
+    monitors
+        .iter()
+        .map(|m| {
+            let r = m.bounds;
+            Point::from((
+                p.x.clamp(r.x as f64, r.right() as f64 - 0.001),
+                p.y.clamp(r.y as f64, r.bottom() as f64 - 0.001),
+            ))
+        })
+        .min_by(|a, b| {
+            let distance = |q: &Point<f64, Logical>| (p.x - q.x).powi(2) + (p.y - q.y).powi(2);
+            distance(a).total_cmp(&distance(b))
+        })
+        .unwrap_or(p)
+}
+
+impl State {
+    pub(super) fn sync_membership(&self) {
+        let update = |surface: &WlSurface, area: Option<CoreRect>| {
+            for m in &self.monitors {
+                if area.is_some_and(|r| r.intersects(m.bounds)) {
+                    m.output.enter(surface)
+                } else {
+                    m.output.leave(surface)
+                }
+            }
+        };
+        for record in &self.surfaces {
+            let Some(ws) = self.workspace_models.get(record.workspace) else {
+                continue;
+            };
+            let bounds = match record.role {
+                SurfaceRole::Client(id) => ws.window_geometry(id),
+                SurfaceRole::Rail => Some(ws.rail_geometry()),
+                SurfaceRole::Empty => Some(ws.work_area()),
+                SurfaceRole::Modal(_) => ws.modal().map(|m| m.1),
+                SurfaceRole::Pending => None,
+            };
+            update(&record.surface, bounds);
+        }
+        for popup in &self.popups {
+            update(&popup.surface, Some(popup.geometry))
+        }
+        for (window, rect) in &self.native_shell.windows {
+            update(window.wl_surface(), Some(*rect))
+        }
+        for (popup, rect) in &self.native_shell.popups {
+            update(popup.wl_surface(), Some(*rect))
+        }
+    }
+}
+
+impl State {
+    pub(super) fn check_connectors(&mut self) {
+        let now = Instant::now();
+        if !self.output.device.is_active()
+            || self.idle_runtime.display_asleep
+            || now < self.next_probe
+        {
+            return;
+        }
+        // Avoid racing old page-flip events. A disconnected head might never
+        // complete its last flip, so allow recovery at the normal deadline.
+        if self.output.flip_pending && self.output.flip_deadline.is_some_and(|d| now < d) {
+            return;
+        }
+        self.next_probe = now + Duration::from_secs(2);
+        if let Err(error) = self.refresh_connectors() {
+            tracing::warn!(%error,"display refresh deferred");
+        }
+    }
+
+    fn refresh_connectors(&mut self) -> DisplayResult<()> {
+        let prefs = Preferences::load()?;
+        let device = &self.output.device;
+        let force = std::mem::take(&mut self.force_probe);
+        let Some((size, routes)) = probe(device, &prefs, force)? else {
+            if !self.disconnected {
+                for h in &self.output.heads {
+                    let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
+                }
+                self.disconnected = true;
+                self.output.waiting.clear();
+                self.output.flip_pending = false;
+                self.output.flip_deadline = None;
+                for monitor in self.monitors.drain(..) {
+                    for record in &self.surfaces {
+                        monitor.output.leave(&record.surface);
+                    }
+                    self.display_handle.remove_global::<State>(monitor.global);
+                }
+                tracing::info!("all displays disconnected; retaining session");
+            }
+            return Ok(());
+        };
+        if !self.disconnected
+            && routes.len() == self.output.heads.len()
+            && routes
+                .iter()
+                .zip(&self.output.heads)
+                .all(|((_, connector, mode, crtc, tile), h)| {
+                    h.connector == *connector
+                        && h.mode == *mode
+                        && h.crtc == *crtc
+                        && h.tile.area == tile.area
+                        && h.tile.rotated == tile.rotated
+                })
+        {
+            return Ok(());
+        }
+
+        // Allocate all size-dependent resources before changing any CRTC.
+        let heads = allocate(device, routes)?;
+        let workspace_buffers = (0..self.workspace_models.len())
+            .map(|index| {
+                create_workspace_buffers(
+                    size,
+                    index,
+                    self.preferences
+                        .workspace_backgrounds
+                        .get(index)
+                        .map(String::as_str)
+                        .unwrap_or("default"),
+                    self.greeter_mode,
+                )
+            })
+            .collect::<DisplayResult<Vec<_>>>()?;
+        let wallpaper = create_overview_wallpaper(size, &self.preferences.overview_background)?;
+        let transition = create_session_transition_overlay(size)?;
+        let logical = logical_output_size(size, self.preferences.zoom_percent);
+        let chrome = create_overview_chrome(
+            size,
+            logical_output_size(heads[0].tile.area.size, self.preferences.zoom_percent),
+            self.output.scale,
+            &wallpaper,
+            self.output.overview_chrome_state.clone(),
+        )?;
+        let gpu = DesktopGpu::new(device, size, &heads)
+            .map_err(|e| tracing::info!(%e,"CPU fallback after hotplug"))
+            .ok();
+        let canvas = std::array::from_fn(|_| vec![0; size.w as usize * size.h as usize * 4]);
+        let old = &self.output;
+        let apply = || -> io::Result<()> {
+            for h in &old.heads {
+                if !heads
+                    .iter()
+                    .any(|n| n.crtc == h.crtc && n.connector == h.connector)
+                {
+                    device.set_crtc(h.crtc, None, (0, 0), &[], None)?;
+                }
+            }
+            for head in &heads {
+                head.present(device, 0, None)?
+            }
+            Ok(())
+        };
+        if let Err(error) = apply() {
+            for h in &heads {
+                if !old.heads.iter().any(|o| o.crtc == h.crtc) {
+                    let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
+                }
+            }
+            for (i, h) in old.heads.iter().enumerate() {
+                let fb = old.gpu.as_ref().map(|g| g.framebuffer(i, old.front));
+                if let Err(e) = h.present(device, old.front, fb) {
+                    tracing::warn!(%e,"old output unavailable during rollback")
+                }
+            }
+            return Err(error.into());
+        }
+        for m in &self.monitors {
+            if !heads.iter().any(|head| m.output.name() == head.name) {
+                for surface in &self.surfaces {
+                    m.output.leave(&surface.surface);
+                }
+                for popup in &self.popups {
+                    m.output.leave(&popup.surface);
+                }
+            }
+        }
+        let out = &mut self.output;
+        out.cursor = None;
+        if heads.len() == 1 && heads[0].direct() {
+            out.cursor = hardware_cursor::HardwareCursor::new(&out.device, heads[0].crtc).ok();
+        }
+        self.workspace_buffers = workspace_buffers;
+        out.gpu = gpu;
+        out.heads = heads;
+        out.canvas = canvas;
+        out.physical_size = size;
+        out.size = logical;
+        out.overview_wallpaper = wallpaper;
+        out.overview_chrome = chrome;
+        out.session_transition_overlay = transition;
+        out.overview_hover_overlay = None;
+        out.overview_menu_state = None;
+        out.workspace_close_confirmation_state = None;
+        out.overview_hover_state = (Vec::new(), None);
+        out.overview_menu_buffer = None;
+        out.workspace_close_confirmation_buffer = None;
+        out.zoom_notice = None;
+        out.front = 0;
+        out.waiting.clear();
+        out.flip_pending = false;
+        out.flip_deadline = None;
+        out.pending_damage = std::array::from_fn(|_| vec![Rectangle::from_size(size)]);
+        self.disconnected = false;
+        self.cursor_damage.clear();
+        self.view_transition = None;
+        self.workspace_title_edit = None;
+        self.overview_context_menu = None;
+        self.overview_hovered = None;
+        self.output_dirty = true;
+        self.full_output_damage = true;
+        let primary = out.heads[0].tile.area.size;
+        self.preferences.zoom_output = Some((primary.w, primary.h));
+        for p in &self.popups {
+            if let Some(popup) = self.popup_manager.find_popup(&p.surface)
+                && let Ok(root) = find_popup_root_surface(&popup)
+            {
+                let _ = PopupManager::dismiss_popup(&root, &popup);
+            }
+        }
+        self.reconfigure_monitors().map_err(io::Error::other)?;
+        self.sync_membership();
+        tracing::info!(
+            ?size,
+            outputs = self.monitors.len(),
+            "display topology updated"
+        );
+        Ok(())
     }
 }
