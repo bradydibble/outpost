@@ -2597,13 +2597,29 @@ struct PopupPlacement {
     workflow_panel: bool,
 }
 
-type ViewTarget = (
-    WlSurface,
-    Point<f64, Logical>,
-    Point<f64, Logical>,
-    usize,
-    Option<WindowId>,
-);
+struct ViewTarget {
+    surface: WlSurface,
+    workspace_point: Point<f64, Logical>,
+    surface_origin: Point<f64, Logical>,
+    workspace: usize,
+    scene: SceneTarget,
+}
+
+// A popup receives pointer and touch events, but moving keyboard focus off
+// its parent makes Chromium dismiss it. Explicit grabs are handled by Smithay.
+fn keyboard_scene_target(scene: SceneTarget) -> SceneTarget {
+    match scene {
+        SceneTarget::Popup { owner, .. } => SceneTarget::Client(owner),
+        _ => scene,
+    }
+}
+
+fn input_window(scene: SceneTarget) -> Option<WindowId> {
+    match keyboard_scene_target(scene) {
+        SceneTarget::Client(window) => Some(window),
+        _ => None,
+    }
+}
 
 #[derive(Default)]
 struct Metrics {
@@ -6013,6 +6029,25 @@ impl State {
         self.output_dirty = true;
     }
 
+    fn focus_input_target(&mut self, target: &ViewTarget, serial: Serial) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let focus = if let SceneTarget::Client(owner) = keyboard_scene_target(target.scene)
+            && !matches!(target.scene, SceneTarget::Client(_))
+        {
+            let Some(parent) = self.surfaces.iter().find(|record| {
+                record.workspace == target.workspace && record.role == SurfaceRole::Client(owner)
+            }) else {
+                return;
+            };
+            parent.surface.clone()
+        } else {
+            target.surface.clone()
+        };
+        keyboard.set_focus(self, Some(focus), serial);
+    }
+
     fn view_target(&self) -> Option<ViewTarget> {
         self.view_target_at(self.pointer_location)
     }
@@ -6029,21 +6064,19 @@ impl State {
         let target = model
             .scene_plan()
             .hit_test(CorePoint::new(workspace_point.x, workspace_point.y))?;
-        let (role, geometry, window) = match target {
-            SceneTarget::Client(window) => (
-                SurfaceRole::Client(window),
-                model.window_geometry(window)?,
-                Some(window),
-            ),
-            SceneTarget::Rail => (SurfaceRole::Rail, model.rail_geometry(), None),
-            SceneTarget::EmptyState => (SurfaceRole::Empty, model.work_area(), None),
-            SceneTarget::Popup { surface, owner } => {
+        let (role, geometry) = match target {
+            SceneTarget::Client(window) => {
+                (SurfaceRole::Client(window), model.window_geometry(window)?)
+            }
+            SceneTarget::Rail => (SurfaceRole::Rail, model.rail_geometry()),
+            SceneTarget::EmptyState => (SurfaceRole::Empty, model.work_area()),
+            SceneTarget::Popup { surface, .. } => {
                 let popup = self.popups.iter().find(|popup| popup.id == surface)?;
-                (SurfaceRole::Pending, popup.geometry, Some(owner))
+                (SurfaceRole::Pending, popup.geometry)
             }
             SceneTarget::Overlay(surface) => {
                 let popup = self.popups.iter().find(|popup| popup.id == surface)?;
-                (SurfaceRole::Pending, popup.geometry, None)
+                (SurfaceRole::Pending, popup.geometry)
             }
             SceneTarget::Modal(surface) => {
                 let geometry = model
@@ -6052,7 +6085,7 @@ impl State {
                     .iter()
                     .find(|entry| entry.target == SceneTarget::Modal(surface))?
                     .geometry;
-                (SurfaceRole::Modal(surface), geometry, None)
+                (SurfaceRole::Modal(surface), geometry)
             }
             _ => return None,
         };
@@ -6073,13 +6106,13 @@ impl State {
         let surface_origin = surface_tree_origin(geometry, xdg_window_geometry(&surface));
         let surface_origin =
             Point::from((f64::from(surface_origin.0), f64::from(surface_origin.1)));
-        Some((
+        Some(ViewTarget {
             surface,
             workspace_point,
             surface_origin,
-            workspace_index,
-            window,
-        ))
+            workspace: workspace_index,
+            scene: target,
+        })
     }
 
     fn classify_toplevel(&mut self, surface: &ToplevelSurface) {
@@ -8134,7 +8167,13 @@ impl State {
         let ViewMode::Workspace(_) = self.view_mode else {
             return CursorShape::Arrow;
         };
-        let Some((_, workspace_point, _, workspace, Some(window))) = self.view_target() else {
+        let Some(ViewTarget {
+            workspace_point,
+            workspace,
+            scene: SceneTarget::Client(window),
+            ..
+        }) = self.view_target()
+        else {
             return CursorShape::Arrow;
         };
         if self.workspace_models[workspace].layout_mode() != LayoutMode::Floating {
@@ -9579,7 +9618,7 @@ impl State {
                     self.activate_notification_at_pointer(button);
                     return;
                 }
-                let target = self.view_target().map(|target| target.0);
+                let target = self.view_target().map(|target| target.surface);
                 let target_is_overlay_popup = target.as_ref().is_some_and(|target| {
                     self.popups
                         .iter()
@@ -9701,17 +9740,17 @@ impl State {
                     return;
                 }
                 self.pressed_serial = Some(serial);
-                if let Some((surface, workspace_point, _, workspace, window)) = self.view_target() {
-                    if let Some(window) = window {
+                if let Some(target) = self.view_target() {
+                    let workspace = target.workspace;
+                    let workspace_point = target.workspace_point;
+                    if let Some(window) = input_window(target.scene) {
                         let _ = self.workspace_models[workspace].click_window(window);
                         self.damage_workspace(workspace, false);
                     }
-                    if let Some(keyboard) = self.seat.get_keyboard() {
-                        keyboard.set_focus(self, Some(surface), serial);
-                    }
+                    self.focus_input_target(&target, serial);
                     if button == 0x110
                         && self.workspace_models[workspace].layout_mode() == LayoutMode::Floating
-                        && let Some(window) = window
+                        && let SceneTarget::Client(window) = target.scene
                         && let Some(geometry) =
                             self.workspace_models[workspace].window_geometry(window)
                         && let Some(edges) = floating_resize_edge(
@@ -9850,20 +9889,19 @@ impl State {
             && self.notification_at_pointer().is_none())
         .then(|| self.view_target())
         .flatten();
-        if let Some((surface, _, _, workspace, Some(window))) = &target
-            && self.workspace_models[*workspace].focus_policy() == FocusPolicy::Pointer
+        if let Some(target) = &target
+            && let Some(window) = input_window(target.scene)
+            && self.workspace_models[target.workspace].focus_policy() == FocusPolicy::Pointer
         {
-            let _ = self.workspace_models[*workspace].pointer_enter(*window);
-            if let Some(keyboard) = self.seat.get_keyboard() {
-                keyboard.set_focus(self, Some(surface.clone()), SERIAL_COUNTER.next_serial());
-            }
+            let _ = self.workspace_models[target.workspace].pointer_enter(window);
+            self.focus_input_target(target, SERIAL_COUNTER.next_serial());
         }
         if let Some(pointer) = self.seat.get_pointer() {
             let event_location = target
                 .as_ref()
-                .map(|(_, workspace_point, _, _, _)| *workspace_point)
+                .map(|target| target.workspace_point)
                 .unwrap_or(self.pointer_location);
-            let under = target.map(|(surface, _, surface_origin, _, _)| (surface, surface_origin));
+            let under = target.map(|target| (target.surface, target.surface_origin));
             pointer.motion(
                 self,
                 under,
@@ -15954,6 +15992,27 @@ mod tests {
         assert!(!workspace_capability_backend_available(
             WorkspaceCapability::PowerActions
         ));
+    }
+
+    #[test]
+    fn popup_pointer_crossing_keeps_keyboard_on_its_owner() {
+        let owner = WindowId(3);
+        let parent = SceneTarget::Client(owner);
+        let popup = SceneTarget::Popup {
+            surface: SurfaceId(36),
+            owner,
+        };
+        assert_eq!(keyboard_scene_target(parent), parent);
+        assert_eq!(keyboard_scene_target(popup), parent);
+        assert_eq!(input_window(popup), Some(owner));
+        for shell in [
+            SceneTarget::Rail,
+            SceneTarget::Overlay(SurfaceId(9)),
+            SceneTarget::Modal(SurfaceId(4)),
+        ] {
+            assert_eq!(keyboard_scene_target(shell), shell);
+            assert_eq!(input_window(shell), None);
+        }
     }
 
     #[test]

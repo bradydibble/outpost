@@ -259,8 +259,12 @@ impl State {
                             .clone()
                             .map(|(surface, origin)| (surface, origin, location))
                             .or_else(|| {
-                                workspace.as_ref().map(|(surface, point, origin, _, _)| {
-                                    (surface.clone(), *origin, *point)
+                                workspace.as_ref().map(|target| {
+                                    (
+                                        target.surface.clone(),
+                                        target.surface_origin,
+                                        target.workspace_point,
+                                    )
                                 })
                             })
                     });
@@ -293,15 +297,14 @@ impl State {
                     if inherited.is_none() && native.is_some() {
                         self.focus_native_shell();
                     } else if inherited.is_none()
-                        && let Some((_, _, _, workspace, window)) = workspace
+                        && let Some(target) = workspace
                     {
-                        if let Some(window) = window {
+                        let workspace = target.workspace;
+                        if let Some(window) = input_window(target.scene) {
                             let _ = self.workspace_models[workspace].click_window(window);
                             self.damage_workspace(workspace, false);
                         }
-                        if let Some(keyboard) = self.seat.get_keyboard() {
-                            keyboard.set_focus(self, Some(surface.clone()), serial);
-                        }
+                        self.focus_input_target(&target, serial);
                     }
                     self.touch.entries.get_mut(&key).unwrap().route = Route::Surface {
                         surface: surface.clone(),
