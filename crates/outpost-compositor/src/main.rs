@@ -2650,7 +2650,7 @@ struct DirectOutput {
     overview_chrome: MemoryRenderBuffer,
     overview_chrome_state: OverviewChromeState,
     overview_captions: Vec<(String, String, u32)>,
-    overview_hover_overlay: Option<(Rectangle<i32, Physical>, MemoryRenderBuffer)>,
+    overview_hover_overlay: Option<HoverOverlay>,
     overview_hover_state: (Vec<bool>, Option<OverviewHoverFrame>),
     overview_menu_buffer: Option<MemoryRenderBuffer>,
     overview_menu_state: Option<OverviewContextMenu>,
@@ -2935,12 +2935,13 @@ fn read_process_tree() -> io::Result<HashMap<u32, ProcessStat>> {
 }
 
 type ResourceSamples = Vec<(usize, ProcessResourceSnapshot)>;
+type ResourceReply = (Vec<(usize, u32)>, io::Result<ResourceSamples>);
 
 // Keep at most one /proc walk in flight. Poll without waiting on the input
 // thread and discard obsolete results if a supervisor changed in the interim.
 #[derive(Default)]
 struct ResourceSampler {
-    pending: Option<std::sync::mpsc::Receiver<(Vec<(usize, u32)>, io::Result<ResourceSamples>)>>,
+    pending: Option<std::sync::mpsc::Receiver<ResourceReply>>,
     next: Option<Instant>,
 }
 impl ResourceSampler {
@@ -14971,6 +14972,8 @@ fn same_hover_content(a: Option<&OverviewHoverFrame>, b: Option<&OverviewHoverFr
     a.map(content) == b.map(content)
 }
 
+type HoverOverlay = (Rectangle<i32, Physical>, MemoryRenderBuffer);
+
 fn hover_bounds(viewport: CoreRect, scale: f64) -> Rectangle<i32, Physical> {
     let pad = OVERVIEW_CARD_INSET + OVERVIEW_HOVER_GLOW_SPREAD + 1;
     smithay_rect(CoreRect::new(
@@ -14987,7 +14990,7 @@ fn create_overview_hover_overlay(
     scale: f64,
     active: &[bool],
     frame: &OverviewHoverFrame,
-) -> Result<Option<(Rectangle<i32, Physical>, MemoryRenderBuffer)>, Box<dyn std::error::Error>> {
+) -> Result<Option<HoverOverlay>, Box<dyn std::error::Error>> {
     let Some((viewport, _)) = overview_layout(size, active)
         .into_iter()
         .find(|(_, index)| *index == frame.summary.workspace)

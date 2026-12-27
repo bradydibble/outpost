@@ -475,34 +475,47 @@ mod tests {
         frame.finish().unwrap().wait().unwrap();
         drop(target);
         for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
-            let size = (i32::from(w), i32::from(h)).into();
-            let bo = allocate_scanout(&gbm, &display, size).unwrap();
-            let mut dmabuf = bo.export().unwrap();
-            let mut target = renderer.bind(&mut dmabuf).unwrap();
-            let mut frame = renderer
-                .render(&mut target, size, Transform::Normal)
-                .unwrap();
-            blit_head(&mut frame, &scene, tile).unwrap();
-            frame.finish().unwrap().wait().unwrap();
-            let data = renderer
-                .copy_framebuffer(
-                    &target,
-                    Rectangle::from_size((size.w, size.h).into()),
-                    Fourcc::Argb8888,
-                )
-                .unwrap();
-            let pixels = renderer.map_texture(&data).unwrap();
-            let mut wrong = 0;
-            for (i, p) in pixels.chunks_exact(4).enumerate() {
-                let (x, y) = (i as i32 % size.w, i as i32 / size.w);
-                let (u, v) = if rotated { (y, size.w - 1 - x) } else { (x, y) };
-                let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
-                if p[..3] != [0, 0, if red { 255 } else { 0 }] {
-                    wrong += 1;
+            for reverse in 0..=usize::from(rotated) {
+                let tile = if reverse == 1 {
+                    tile.opposite_portrait()
+                } else {
+                    tile
+                };
+                let size = (i32::from(w), i32::from(h)).into();
+                let bo = allocate_scanout(&gbm, &display, size).unwrap();
+                let mut dmabuf = bo.export().unwrap();
+                let mut target = renderer.bind(&mut dmabuf).unwrap();
+                let mut frame = renderer
+                    .render(&mut target, size, Transform::Normal)
+                    .unwrap();
+                blit_head(&mut frame, &scene, tile).unwrap();
+                frame.finish().unwrap().wait().unwrap();
+                let data = renderer
+                    .copy_framebuffer(
+                        &target,
+                        Rectangle::from_size((size.w, size.h).into()),
+                        Fourcc::Argb8888,
+                    )
+                    .unwrap();
+                let pixels = renderer.map_texture(&data).unwrap();
+                let mut wrong = 0;
+                for (i, p) in pixels.chunks_exact(4).enumerate() {
+                    let (x, y) = (i as i32 % size.w, i as i32 / size.w);
+                    let (u, v) = if reverse == 1 {
+                        (size.h - 1 - y, x)
+                    } else if rotated {
+                        (y, size.w - 1 - x)
+                    } else {
+                        (x, y)
+                    };
+                    let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
+                    if p[..3] != [0, 0, if red { 255 } else { 0 }] {
+                        wrong += 1;
+                    }
                 }
+                eprintln!("{w}x{h} {:?} wrong={wrong}", tile.transform());
+                assert_eq!(wrong, 0);
             }
-            eprintln!("{w}x{h} rotated={rotated} wrong={wrong}");
-            assert_eq!(wrong, 0);
         }
     }
 

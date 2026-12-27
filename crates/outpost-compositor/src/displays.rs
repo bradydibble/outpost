@@ -281,6 +281,12 @@ pub(super) fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physic
 }
 
 impl Tile {
+    #[cfg(test)]
+    pub fn opposite_portrait(mut self) -> Self {
+        assert!(self.rotated);
+        self.reverse = !self.reverse;
+        self
+    }
     pub fn extent(self) -> Size<i32, Physical> {
         (self.width, self.height).into()
     }
@@ -408,11 +414,12 @@ impl Head {
 }
 
 type Route = (String, connector::Handle, control::Mode, crtc::Handle, Tile);
+type OutputLayout = (Size<i32, Physical>, Vec<Route>);
 fn probe(
     device: &drm::DrmDevice,
     prefs: &Preferences,
     force: bool,
-) -> DisplayResult<Option<(Size<i32, Physical>, Vec<Route>)>> {
+) -> DisplayResult<Option<OutputLayout>> {
     let resources = device.resource_handles()?;
     let mut outputs = Vec::new();
     for handle in resources.connectors() {
