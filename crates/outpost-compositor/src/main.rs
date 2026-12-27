@@ -2739,7 +2739,6 @@ struct OverviewHoverAnimation {
 
 #[derive(Clone, Copy, Debug)]
 struct WorkspaceResourceSample {
-    captured_at: Instant,
     total_cpu_ticks: u64,
     workspace_cpu_ticks: u64,
     cpu_tenths_percent: Option<u16>,
@@ -2763,7 +2762,6 @@ struct ProcessStat {
     command: String,
     parent_pid: u32,
     cpu_ticks: u64,
-    memory_kib: u64,
 }
 
 impl OverviewHoverAnimation {
@@ -2842,7 +2840,6 @@ fn parse_process_stat(contents: &str) -> Option<ProcessStat> {
         command: contents.get(command_start..command_end)?.to_owned(),
         parent_pid,
         cpu_ticks: user_ticks.checked_add(system_ticks)?,
-        memory_kib: 0,
     })
 }
 
@@ -2937,18 +2934,78 @@ fn read_process_tree() -> io::Result<HashMap<u32, ProcessStat>> {
     Ok(processes)
 }
 
+type ResourceSamples = Vec<(usize, ProcessResourceSnapshot)>;
+
+// Keep at most one /proc walk in flight. Poll without waiting on the input
+// thread and discard obsolete results if a supervisor changed in the interim.
+#[derive(Default)]
+struct ResourceSampler {
+    pending: Option<std::sync::mpsc::Receiver<(Vec<(usize, u32)>, io::Result<ResourceSamples>)>>,
+    next: Option<Instant>,
+}
+impl ResourceSampler {
+    fn poll(&mut self, now: Instant, roots: Vec<(usize, u32)>) -> Option<ResourceSamples> {
+        if let Some(rx) = &self.pending {
+            let result = rx.try_recv();
+            if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) {
+                return None;
+            }
+            self.pending = None;
+            match result {
+                Ok((sampled, Ok(values))) if sampled == roots => return Some(values),
+                Ok((_, Err(error))) => {
+                    tracing::debug!(?error, "Workspace resource samples unavailable")
+                }
+                _ => (),
+            }
+        }
+        if roots.is_empty() || self.next.is_some_and(|next| now < next) {
+            return None;
+        }
+        self.next = Some(now + OVERVIEW_RESOURCE_REFRESH_INTERVAL);
+        let (tx, rx) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("workspace-stats".into())
+            .spawn(move || {
+                let samples = read_workspace_process_snapshots(&roots);
+                let _ = tx.send((roots, samples));
+            }) {
+            Ok(_) => self.pending = Some(rx),
+            Err(error) => tracing::warn!(%error,"could not start workspace sampler"),
+        }
+        None
+    }
+}
+
+#[test]
+fn resource_poll_never_waits_or_publishes_replaced_workspaces() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let now = Instant::now();
+    let mut sampler = ResourceSampler {
+        pending: Some(rx),
+        next: Some(now + OVERVIEW_RESOURCE_REFRESH_INTERVAL),
+    };
+    assert_eq!(sampler.poll(now, vec![(0, 1)]), None);
+    tx.send((
+        vec![(0, 1)],
+        Ok(vec![(0, ProcessResourceSnapshot::default())]),
+    ))
+    .unwrap();
+    assert_eq!(sampler.poll(now, vec![(0, 2)]), None);
+    assert!(sampler.pending.is_none());
+    let (tx, rx) = std::sync::mpsc::channel();
+    sampler.pending = Some(rx);
+    tx.send((vec![(0, 2)], Ok(vec![]))).unwrap();
+    assert_eq!(sampler.poll(now, vec![(0, 2)]), Some(vec![]));
+}
+
 fn read_workspace_process_snapshots(
     roots: &[(usize, u32)],
 ) -> io::Result<Vec<(usize, ProcessResourceSnapshot)>> {
     let system_stat = fs::read_to_string("/proc/stat")?;
     let (total_cpu_ticks, logical_cpus) = parse_system_cpu_stat(&system_stat)
         .ok_or_else(|| io::Error::other("could not parse system CPU statistics"))?;
-    let mut processes = read_process_tree()?;
-    for (pid, process) in &mut processes {
-        process.memory_kib = fs::read_to_string(format!("/proc/{pid}/status"))
-            .map(|status| parse_process_memory_kib(&status))
-            .unwrap_or(0);
-    }
+    let processes = read_process_tree()?;
     Ok(roots
         .iter()
         .map(|(workspace, root_pid)| {
@@ -2962,8 +3019,8 @@ fn read_workspace_process_snapshots(
                 .sum();
             let memory_kib = workload_processes
                 .iter()
-                .filter_map(|pid| processes.get(pid))
-                .map(|process| process.memory_kib)
+                .filter_map(|pid| fs::read_to_string(format!("/proc/{pid}/status")).ok())
+                .map(|status| parse_process_memory_kib(&status))
                 .sum();
             (
                 *workspace,
@@ -3971,6 +4028,7 @@ struct State {
     overview_hovered: Option<usize>,
     overview_hover_animation: Option<OverviewHoverAnimation>,
     workspace_resource_samples: Vec<Option<WorkspaceResourceSample>>,
+    resource_sampler: ResourceSampler,
     overview_context_menu: Option<OverviewContextMenu>,
     workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
     workspace_creation: Option<WorkspaceCreationState>,
@@ -4537,21 +4595,8 @@ impl State {
                     .map(|supervisor| (workspace, supervisor.id()))
             })
             .collect::<Vec<_>>();
-        let due = roots.iter().any(|(workspace, _)| {
-            self.workspace_resource_samples[*workspace].is_none_or(|sample| {
-                now.saturating_duration_since(sample.captured_at)
-                    >= OVERVIEW_RESOURCE_REFRESH_INTERVAL
-            })
-        });
-        if !due {
+        let Some(snapshots) = self.resource_sampler.poll(now, roots) else {
             return;
-        }
-        let snapshots = match read_workspace_process_snapshots(&roots) {
-            Ok(snapshots) => snapshots,
-            Err(error) => {
-                tracing::debug!(?error, "Workspace resource samples unavailable");
-                return;
-            }
         };
         let mut counts_changed = false;
         for (workspace, snapshot) in snapshots {
@@ -4560,7 +4605,6 @@ impl State {
             let cpu_tenths_percent = self.workspace_resource_samples[workspace]
                 .and_then(|previous| cpu_tenths_percent(previous, snapshot));
             self.workspace_resource_samples[workspace] = Some(WorkspaceResourceSample {
-                captured_at: now,
                 total_cpu_ticks: snapshot.total_cpu_ticks,
                 workspace_cpu_ticks: snapshot.workspace_cpu_ticks,
                 cpu_tenths_percent,
@@ -4569,11 +4613,12 @@ impl State {
                 process_count: snapshot.process_count,
             });
         }
-        if self.overview_hovered.is_some()
-            || (counts_changed && self.view_mode == ViewMode::Overview)
+        if self.view_mode == ViewMode::Overview
+            && (counts_changed || self.overview_hovered.is_some())
         {
             self.output_dirty = true;
-            self.full_output_damage = true;
+            // Statistics affect only the hover patch. App counts also change captions.
+            self.full_output_damage |= counts_changed;
         }
     }
 
@@ -4856,6 +4901,7 @@ impl State {
             let _ = supervisor.shutdown_and_wait();
             return Err(error);
         }
+        self.workspace_resource_samples[workspace] = None;
         self.workspace_supervisors[workspace] = Some(supervisor);
         self.workspace_runtime_policies[workspace] = Some(policy);
         Ok(pid)
@@ -11777,6 +11823,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         overview_hovered: None,
         overview_hover_animation: None,
         workspace_resource_samples: vec![None; workspace_count],
+        resource_sampler: ResourceSampler::default(),
         overview_context_menu: None,
         workspace_close_confirmation: None,
         workspace_creation: None,
@@ -16706,7 +16753,6 @@ mod tests {
                 command: "app worker".to_owned(),
                 parent_pid: 7,
                 cpu_ticks: 24,
-                memory_kib: 0,
             })
         );
         assert_eq!(
@@ -16721,7 +16767,6 @@ mod tests {
                     command: "outpost-workspace-launcher".to_owned(),
                     parent_pid: 1,
                     cpu_ticks: 1,
-                    memory_kib: 10,
                 },
             ),
             (
@@ -16730,7 +16775,6 @@ mod tests {
                     command: "outpost-workspace-supervisor".to_owned(),
                     parent_pid: 100,
                     cpu_ticks: 2,
-                    memory_kib: 20,
                 },
             ),
             (
@@ -16739,7 +16783,6 @@ mod tests {
                     command: "ptyxis".to_owned(),
                     parent_pid: 101,
                     cpu_ticks: 3,
-                    memory_kib: 30,
                 },
             ),
             (
@@ -16748,7 +16791,6 @@ mod tests {
                     command: "shell".to_owned(),
                     parent_pid: 102,
                     cpu_ticks: 4,
-                    memory_kib: 40,
                 },
             ),
             (
@@ -16757,7 +16799,6 @@ mod tests {
                     command: "unrelated".to_owned(),
                     parent_pid: 1,
                     cpu_ticks: 99,
-                    memory_kib: 99,
                 },
             ),
         ]);
@@ -16785,9 +16826,7 @@ mod tests {
             HashSet::from([102, 103])
         );
 
-        let now = Instant::now();
         let previous = WorkspaceResourceSample {
-            captured_at: now,
             total_cpu_ticks: 1_000,
             workspace_cpu_ticks: 100,
             cpu_tenths_percent: None,
