@@ -4,6 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Preferences {
     card: Option<PathBuf>,
+    refresh: std::collections::BTreeMap<String, u32>,
     pub outputs: Vec<(String, bool)>,
 }
 
@@ -27,6 +28,19 @@ impl Preferences {
                     if settings.card.is_none() && Path::new(path).starts_with("/dev/dri") =>
                 {
                     settings.card = Some(path.into())
+                }
+                ["refresh", name, value] if !settings.refresh.contains_key(*name) => {
+                    let hz = value
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|v| (1..=1000).contains(v))
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("invalid refresh on displays.conf line {}", index + 1),
+                            )
+                        })?;
+                    settings.refresh.insert(name.to_string(), hz);
                 }
                 ["output", name, rotation @ ("normal" | "90")]
                     if !settings.outputs.iter().any(|(n, _)| n == name) =>
@@ -106,6 +120,19 @@ mod tests {
         fs::remove_file(connected.join("status")).unwrap();
         fs::remove_dir(connected).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn refresh_is_connector_specific_and_validated() {
+        let prefs = Preferences::parse("output DP-1 90\nrefresh DP-1 30").unwrap();
+        assert_eq!(prefs.refresh.get("DP-1"), Some(&30));
+        assert_eq!(prefs.refresh.get("DP-2"), None);
+        for bad in [
+            "refresh DP-1 0",
+            "refresh DP-1 60Hz",
+            "refresh DP-1 30\nrefresh DP-1 60",
+        ] {
+            assert!(Preferences::parse(bad).is_err());
+        }
     }
     #[test]
     fn ordered_outputs_and_unambiguous_pinning() {
@@ -348,6 +375,18 @@ fn probe(
             .iter()
             .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
             .unwrap_or(&c.modes()[0]);
+        // Keep the preferred resolution even if a replacement panel no longer
+        // advertises the requested timing.
+        let mode = prefs
+            .refresh
+            .get(&name)
+            .and_then(|hz| {
+                c.modes().iter().find(|candidate| {
+                    candidate.size() == mode.size() && candidate.vrefresh() == *hz
+                })
+            })
+            .copied()
+            .unwrap_or(mode);
         outputs.push((order, name, c.handle(), mode, rotate, routes));
     }
     outputs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));

@@ -152,6 +152,7 @@ card /dev/dri/by-path/pci-0000:00:02.0-card
 output HDMI-A-1 normal
 output DP-1 90
 output DP-2 90
+refresh DP-2 30
 ```
 
 Replace the sample PCI address and connector names with local values. Read
@@ -159,7 +160,10 @@ Replace the sample PCI address and connector names with local values. Read
 selection to that seat device. Output lines restrict the connector set and
 choose order and rotation (normal or Wayland 90). Missing outputs are skipped.
 If none match, the session cannot start. Remove the file from a TTY or SSH
-to restore automatic selection. Changes apply on compositor startup.
+to restore automatic selection. The optional refresh line selects an advertised
+integer rate in Hz at the preferred resolution. Unsupported rates fall back
+to the preferred mode. The compositor checks connector settings every two
+seconds. Restart the session to change GPUs.
 
 Each connected monitor has its own Wayland output and native scanout.
 The first listed connected output hosts the rail, greeter and Overview controls.
