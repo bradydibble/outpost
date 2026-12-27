@@ -158,7 +158,7 @@ refresh DP-2 30
 Replace the sample PCI address and connector names with local values. Read
 `/sys/class/drm/card*-*/status` for connection state. A card line restricts
 selection to that seat device. Output lines restrict the connector set and
-choose order and rotation (normal or Wayland 90). Missing outputs are skipped.
+choose order and rotation (normal, Wayland 90 or 270). Missing outputs are skipped.
 If none match, the session cannot start. Remove the file from a TTY or SSH
 to restore automatic selection. The optional refresh line selects an advertised
 integer rate in Hz at the preferred resolution. Unsupported rates fall back
@@ -167,7 +167,9 @@ seconds. Restart the session to change GPUs.
 
 Each connected monitor has its own Wayland output and native scanout.
 The first listed connected output hosts the rail, greeter and Overview controls.
-Displays are top-aligned with one zoom setting. A workspace spans the seat.
+Displays are top-aligned. Add `zoom DP-2 125` to magnify one output by 125%
+of the desktop scale (100–300, default 100). This scales the composited scene
+at scanout, so text can soften. A workspace spans the seat.
 New windows follow the pointer. Tiling, maximizing, snapping and fullscreen
 use individual monitor bounds. Drag windows between monitors to move them.
 Monitor changes preserve offsets by connector name and move orphaned windows

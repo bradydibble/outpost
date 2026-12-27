@@ -257,12 +257,7 @@ impl DesktopGpu {
         };
         let scene = &self.scene.as_ref().expect("multi-output scene")[scene_index];
         let mut target = self.renderer.bind(&mut self.scanouts[i][slot].dmabuf)?;
-        let size = head.tile.area.size;
-        let extent = if head.tile.rotated {
-            (size.h, size.w).into()
-        } else {
-            size
-        };
+        let extent = head.tile.extent();
         let mut frame = self
             .renderer
             .render(&mut target, extent, Transform::Normal)?;
@@ -339,16 +334,8 @@ fn blit_head(
         (a.loc.x as f64, a.loc.y as f64).into(),
         (a.size.w as f64, a.size.h as f64).into(),
     );
-    let dst = Rectangle::from_size(if tile.rotated {
-        (a.size.h, a.size.w).into()
-    } else {
-        a.size
-    });
-    let transform = if tile.rotated {
-        Transform::_90
-    } else {
-        Transform::Normal
-    };
+    let dst = Rectangle::from_size(tile.extent());
+    let transform = tile.transform();
     Frame::render_texture_from_to(frame, texture, src, dst, &[dst], &[dst], transform, 1.0)?;
     Ok(())
 }

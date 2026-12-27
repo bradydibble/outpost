@@ -4,6 +4,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Preferences {
     card: Option<PathBuf>,
+    reverse: std::collections::BTreeSet<String>,
+    zoom: std::collections::BTreeMap<String, u16>,
     refresh: std::collections::BTreeMap<String, u32>,
     pub outputs: Vec<(String, bool)>,
 }
@@ -42,10 +44,28 @@ impl Preferences {
                         })?;
                     settings.refresh.insert(name.to_string(), hz);
                 }
-                ["output", name, rotation @ ("normal" | "90")]
+                ["zoom", name, value] if !settings.zoom.contains_key(*name) => {
+                    let percent = value
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|v| (100..=300).contains(v))
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("invalid zoom on displays.conf line {}", index + 1),
+                            )
+                        })?;
+                    settings.zoom.insert(name.to_string(), percent);
+                }
+                ["output", name, rotation @ ("normal" | "90" | "270")]
                     if !settings.outputs.iter().any(|(n, _)| n == name) =>
                 {
-                    settings.outputs.push((name.to_string(), *rotation == "90"))
+                    if *rotation == "270" {
+                        settings.reverse.insert(name.to_string());
+                    }
+                    settings
+                        .outputs
+                        .push((name.to_string(), *rotation != "normal"))
                 }
                 _ => {
                     return Err(io::Error::new(
@@ -122,6 +142,24 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
     #[test]
+    fn opposite_portrait_and_zoom_preserve_native_scanout() {
+        let prefs = Preferences::parse("output DP-3 270\nzoom DP-1 150").unwrap();
+        assert!(Preferences::parse("zoom DP-1 0").is_err());
+        let (_, mut tiles) = layout(&[(3, 2, true), (3840, 2160, true)]).unwrap();
+        tiles[0].configure("DP-3", &prefs, 0);
+        tiles[1].configure("DP-1", &prefs, 2);
+        assert_eq!(tiles[1].area.size, (1440, 2560).into());
+        assert_eq!(tiles[1].extent(), (3840, 2160).into());
+        assert_eq!(tiles[0].transform(), Transform::_270);
+        let mut dst = [0; 24];
+        let src: Vec<_> = (1..=6).flat_map(|n| [n; 4]).collect();
+        tiles[0].copy(&src, 8, &mut dst, 12, &[tiles[0].area]);
+        assert_eq!(
+            dst.chunks(4).map(|c| c[0]).collect::<Vec<_>>(),
+            vec![2, 4, 6, 1, 3, 5]
+        );
+    }
+    #[test]
     fn refresh_is_connector_specific_and_validated() {
         let prefs = Preferences::parse("output DP-1 90\nrefresh DP-1 30").unwrap();
         assert_eq!(prefs.refresh.get("DP-1"), Some(&30));
@@ -191,6 +229,8 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
 pub(super) struct Tile {
     pub area: Rectangle<i32, Physical>,
     pub rotated: bool,
+    reverse: bool,
+    zoom: u16,
     width: i32,
     height: i32,
 }
@@ -221,6 +261,8 @@ pub(super) fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physic
         tiles.push(Tile {
             area: Rectangle::new((left, 0).into(), (span, down).into()),
             rotated,
+            reverse: false,
+            zoom: 100,
             width,
             height: h,
         });
@@ -230,6 +272,26 @@ pub(super) fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physic
 }
 
 impl Tile {
+    pub fn extent(self) -> Size<i32, Physical> {
+        (self.width, self.height).into()
+    }
+    pub fn transform(self) -> Transform {
+        if self.reverse {
+            Transform::_270
+        } else if self.rotated {
+            Transform::_90
+        } else {
+            Transform::Normal
+        }
+    }
+    fn configure(&mut self, name: &str, prefs: &Preferences, left: i32) {
+        self.reverse = prefs.reverse.contains(name);
+        self.zoom = prefs.zoom.get(name).copied().unwrap_or(100);
+        let scaled = |n: i32| (n * 100 / i32::from(self.zoom)).max(1);
+        self.area.loc.x = left;
+        self.area.size = (scaled(self.area.size.w), scaled(self.area.size.h)).into();
+    }
+
     fn copy(
         self,
         src: &[u8],
@@ -253,7 +315,12 @@ impl Tile {
                     for col in w - v.end..w - v.start {
                         let sy = (w - 1 - col) * area.size.h / down;
                         let a = sy as usize * pitch + sx as usize * 4;
-                        let b = row as usize * stride + col as usize * 4;
+                        let (dx, dy) = if self.reverse {
+                            (w - 1 - col, h - 1 - row)
+                        } else {
+                            (col, row)
+                        };
+                        let b = dy as usize * stride + dx as usize * 4;
                         dst[b..b + 4].copy_from_slice(&src[a..a + 4]);
                     }
                 }
@@ -289,7 +356,7 @@ pub(super) struct Head {
 }
 impl Head {
     pub fn direct(&self) -> bool {
-        !self.tile.rotated
+        !self.tile.rotated && self.tile.zoom == 100
     }
 
     pub fn present(
@@ -403,7 +470,13 @@ fn probe(
     if modes.is_empty() {
         return Ok(None);
     }
-    let (size, tiles) = layout(&modes)?;
+    let (_, mut tiles) = layout(&modes)?;
+    let mut size: Size<i32, Physical> = (0, 0).into();
+    for (tile, output) in tiles.iter_mut().zip(&outputs) {
+        tile.configure(&output.1, prefs, size.w);
+        size.w += tile.area.size.w;
+        size.h = size.h.max(tile.area.size.h);
+    }
     let routes = outputs
         .into_iter()
         .zip(crtcs)
@@ -584,12 +657,10 @@ pub(super) fn publish(
         let previous_mode = m.output.current_mode();
         m.output.change_current_state(
             Some(mode),
-            Some(if head.tile.rotated {
-                Transform::_90
-            } else {
-                Transform::Normal
-            }),
-            Some(OutputScale::Fractional(desktop.scale)),
+            Some(head.tile.transform()),
+            Some(OutputScale::Fractional(
+                desktop.scale * f64::from(head.tile.zoom) / 100.,
+            )),
             Some((bounds.x, bounds.y).into()),
         );
         m.output.set_preferred(mode);
@@ -711,7 +782,8 @@ impl State {
                         && h.mode == *mode
                         && h.crtc == *crtc
                         && h.tile.area == tile.area
-                        && h.tile.rotated == tile.rotated
+                        && h.tile.transform() == tile.transform()
+                        && h.tile.zoom == tile.zoom
                 })
         {
             return Ok(());
