@@ -31,14 +31,18 @@ mod applications;
 mod background_preview;
 mod file_client;
 mod idle_settings;
+mod monitors;
 mod overview;
 mod panel_state;
+mod printers;
 mod rail_settings;
+mod running_icons;
 mod shortcuts;
 mod system_settings;
 mod system_status;
 mod ui;
 mod wifi;
+mod wired;
 mod workflows;
 mod workspace_creation;
 
@@ -877,10 +881,16 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
         .collect()
 }
 
-fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
-    let entries = fs::read_to_string(path)
+fn update_running_windows(
+    workspace: usize,
+    container: &GtkBox,
+    path: &Path,
+    icons: &mut running_icons::Cache,
+) {
+    let mut entries = fs::read_to_string(path)
         .map(|contents| parse_running_windows(&contents))
         .unwrap_or_default();
+    icons.resolve(&mut entries);
     // Focus updates must not destroy a button during its pointer gesture.
     let mut existing = Vec::new();
     let mut child = container.first_child();
@@ -944,7 +954,8 @@ fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
 
 fn watch_running_windows(workspace: usize, container: &GtkBox) {
     let path = window_state_path(workspace);
-    refresh_running_windows(workspace, container, &path);
+    let mut icons = running_icons::Cache::default();
+    update_running_windows(workspace, container, &path, &mut icons);
     let file = gtk::gio::File::for_path(&path);
     let Ok(monitor) = file.monitor_file(
         gtk::gio::FileMonitorFlags::NONE,
@@ -954,10 +965,16 @@ fn watch_running_windows(workspace: usize, container: &GtkBox) {
     };
     let container = container.clone();
     let path_for_change = path.clone();
+    let icons = std::cell::RefCell::new(icons);
     let keep_alive = monitor.clone();
     monitor.connect_changed(move |_, _, _, _| {
         let _ = &keep_alive;
-        refresh_running_windows(workspace, &container, &path_for_change);
+        update_running_windows(
+            workspace,
+            &container,
+            &path_for_change,
+            &mut icons.borrow_mut(),
+        );
     });
 }
 
@@ -1190,15 +1207,7 @@ fn applications_panel(
             let query = search.text();
             let selected = category.borrow().clone();
             let catalog = workflows::application_catalog();
-            if let Some(display) = gdk::Display::default() {
-                let theme = gtk::IconTheme::for_display(&display);
-                for (_, root) in workflows::flatpak_installations() {
-                    let icons = root.join("exports/share/icons");
-                    if !theme.search_path().iter().any(|p| p == &icons) {
-                        theme.add_search_path(icons);
-                    }
-                }
-            }
+            running_icons::register_paths();
             let mut count = 0;
             for spec in catalog {
                 let matches = workflows::launcher_matches(&spec, &favorites, &selected, &query);
@@ -3460,6 +3469,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         "Display",
         "Display and interface scaling apply across the session.",
     );
+    if system {
+        display_page.append(&monitors::panel());
+    }
     display_page.append(&setting_dropdown_row(
         "Application text size",
         "Adjust text in supported applications. Use Desktop zoom to scale the entire interface.",
@@ -3655,7 +3667,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::new(|| {}) as Rc<dyn Fn()>,
         )
     } else {
-        wifi_panel()
+        wired::page()
     };
     let (power_page, refresh_power) = if !system {
         (
@@ -3683,6 +3695,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         stack.add_named(&display_page, Some("display"));
         stack.add_named(&audio_page, Some("audio"));
         stack.add_named(&network_page, Some("network"));
+        stack.add_named(&printers::page(), Some("printers"));
         stack.add_named(&date_time_page, Some("date-time"));
         stack.add_named(&input_page, Some("input"));
         stack.add_named(&power_page, Some("power"));
@@ -3842,9 +3855,29 @@ fn settings_page(title: &str, detail: &str) -> GtkBox {
     page
 }
 
-fn information_row(title: &str, detail: &str) -> GtkBox {
-    let row = GtkBox::new(Orientation::Vertical, 4);
+fn settings_action(label: &str) -> Button {
+    let b = Button::with_label(label);
+    b.add_css_class("outpost-setting-action");
+    b
+}
+
+fn device_row(title: &str, detail: &str) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
     row.add_css_class("outpost-setting-row");
+    let info = information_content(title, detail);
+    info.set_hexpand(true);
+    row.append(&info);
+    row
+}
+
+fn information_row(title: &str, detail: &str) -> GtkBox {
+    let row = information_content(title, detail);
+    row.add_css_class("outpost-setting-row");
+    row
+}
+
+fn information_content(title: &str, detail: &str) -> GtkBox {
+    let row = GtkBox::new(Orientation::Vertical, 4);
     let title = Label::new(Some(title));
     title.add_css_class("outpost-setting-title");
     title.set_halign(Align::Start);

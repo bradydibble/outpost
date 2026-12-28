@@ -2,6 +2,7 @@ use outpost_core::RailEdge;
 mod clipboard;
 mod cosmic;
 mod desktop_gpu;
+mod display_settings;
 mod displays;
 mod gestures;
 mod hardware_cursor;
@@ -305,20 +306,23 @@ fn window_icon_name(app_id: &str) -> &str {
         "org.resf.outpost.solitaire" => return "outpost-solitaire",
         "org.resf.outpost.pinball" => return "outpost-pinball",
         "org.resf.outpost.minesweeper" => return "outpost-minesweeper",
+        "org.resf.outpost.editor" | "outpost.editor" => return "outpost-editor",
+        "firefox" | "firefox-esr" => return "firefox",
+        "ptyxis" => return "org.gnome.Ptyxis",
+        "nautilus" => return "org.gnome.Nautilus",
+        "texteditor" | "text-editor" => return "org.gnome.TextEditor",
+        "software" => return "org.gnome.Software",
         _ => {}
     }
-    if normalized.contains("firefox") {
-        "firefox"
-    } else if normalized.contains("ptyxis") {
-        "org.gnome.Ptyxis"
-    } else if normalized.contains("nautilus") {
-        "org.gnome.Nautilus"
-    } else if normalized.contains("outpost.editor") {
-        "outpost-editor"
-    } else if normalized.contains("texteditor") || normalized.contains("text-editor") {
-        "org.gnome.TextEditor"
-    } else if normalized.contains("software") {
-        "org.gnome.Software"
+    if !app_id.is_empty()
+        && app_id.len() <= 255
+        && app_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_' | b' ' | b'+'))
+        && app_id.bytes().any(|c| c.is_ascii_alphanumeric())
+    {
+        // Keep the Wayland identity for the shell's desktop-entry lookup.
+        app_id
     } else {
         "application-x-executable-symbolic"
     }
@@ -464,6 +468,8 @@ impl SessionAction {
 }
 
 fn shell_command_capability(words: &[&str]) -> Option<WorkspaceCapability> {
+    // Zoom and application text sizing are personal accessibility preferences,
+    // not cosmetic theming; neither machine nor Workspace policy may block them.
     match words {
         [
             "v1",
@@ -473,9 +479,7 @@ fn shell_command_capability(words: &[&str]) -> Option<WorkspaceCapability> {
             | "rail-edge"
             | "rail-size"
             | "workspace-background"
-            | "overview-background"
-            | "application-scale"
-            | "zoom",
+            | "overview-background",
             ..,
         ] => Some(WorkspaceCapability::Theming),
         ["v1", "session-action", "restart" | "poweroff"]
@@ -3458,6 +3462,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
+            self.heads[0].tile.area.loc,
             self.overview_chrome_state.clone(),
         )?;
         self.overview_hover_overlay = None;
@@ -3484,6 +3489,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
+            self.heads[0].tile.area.loc,
             self.overview_chrome_state.clone(),
         )?;
         for pending in &mut self.pending_damage {
@@ -3712,6 +3718,7 @@ impl DirectOutput {
                 self.primary_size(),
                 self.scale,
                 &self.overview_wallpaper,
+                self.heads[0].tile.area.loc,
                 chrome_state.clone(),
             )?;
             self.overview_chrome_state = chrome_state;
@@ -3771,7 +3778,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3786,7 +3793,7 @@ impl DirectOutput {
             .map(|(bounds, buffer)| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    bounds.loc.to_f64(),
+                    (bounds.loc + self.heads[0].tile.area.loc).to_f64(),
                     buffer,
                     Some(hover_alpha),
                     None,
@@ -3816,7 +3823,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3831,7 +3838,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3846,7 +3853,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -4098,6 +4105,10 @@ struct State {
     output: DirectOutput,
     monitors: Vec<displays::Monitor>,
     force_probe: bool,
+    display_settings: display_settings::DisplaySettings,
+    draining_flips: bool,
+    rejected_layout: Option<displays::RejectedLayout>,
+    routes_uncertain: bool,
     next_probe: Instant,
     disconnected: bool,
     workspace_models: Vec<Workspace>,
@@ -5465,14 +5476,16 @@ impl State {
         self.snap_preview = None;
         self.cancel_touch();
         self.reconfigure_native_shell();
-        if self.session_lock.is_some()
-            && let Some((id, _)) = self.workspace_models[0].modal()
-        {
-            self.workspace_models[0].set_modal(Some((id, core_rect(self.output.primary_size()))));
-        }
         let output = core_rect(self.output.size);
         for workspace in &mut self.workspace_models {
             workspace.set_monitors(self.output.geometry());
+        }
+        // Monitor changes reflow ordinary modals into the work area. The lock
+        // surface must still cover the entire primary, including its rail.
+        if self.session_lock.is_some()
+            && let Some((id, _)) = self.workspace_models[0].modal()
+        {
+            self.workspace_models[0].set_modal(Some((id, self.output.primary_rect())));
         }
         let scale = self.output.scale;
         for record in &self.surfaces {
@@ -5626,6 +5639,7 @@ impl State {
         )
         .into_iter()
         .enumerate()
+        .map(|(i, r)| (i, self.output.on_primary(r)))
         .find(|(_, frame)| frame.contains(CorePoint::new(location.x, location.y)))
     }
 
@@ -5700,7 +5714,7 @@ impl State {
             &mut self.output.flip_deadline,
             Instant::now(),
             || {
-                heads.iter().enumerate().try_for_each(|(i, head)| {
+                restore_scanouts(heads, &mut self.routes_uncertain, |i, head| {
                     head.present(device, front, gpu.map(|gpu| gpu.framebuffer(i, front)))
                 })
             },
@@ -5785,6 +5799,7 @@ impl State {
                 .min(Duration::from_secs(1));
         }
         if self.output.flip_pending
+            || self.draining_flips
             || !compositor_frame_needed(
                 self.output_dirty,
                 self.scheduler.frame_needed(),
@@ -6266,7 +6281,7 @@ impl State {
             && self.session_lock.is_some()
             && self.lock_client.as_ref() == Some(&self.surfaces[record_index].client)
         {
-            let geometry = core_rect(self.output.primary_size());
+            let geometry = self.output.primary_rect();
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[0].set_modal(Some((id, geometry)));
@@ -6689,6 +6704,9 @@ impl State {
             }
         }
         match words.as_slice() {
+            ["v1", "monitors", args @ ..] if requesting_workspace.is_none() => {
+                self.monitor_command(args)
+            }
             ["v1", "shortcut-record", mode @ ("begin" | "end")] => {
                 if requesting_workspace.is_some() || !self.global_settings_visible() {
                     return Err("Open Global Settings to record a shortcut.".into());
@@ -7908,6 +7926,7 @@ impl State {
         }
         if !self.output.device.is_active()
             || self.output.flip_pending
+            || self.draining_flips
             || self.idle_runtime.display_asleep
         {
             return Ok(());
@@ -8005,7 +8024,10 @@ impl State {
             // Restore the old card as well as painting the new one. Both scanout
             // buffers receive these regions through the usual damage history.
             if let Some((bounds, _)) = &self.output.overview_hover_overlay {
-                output_damage.push(*bounds);
+                output_damage.push(Rectangle::new(
+                    bounds.loc + self.output.heads[0].tile.area.loc,
+                    bounds.size,
+                ));
             }
             if let Some(hover) = &overview_hover
                 && let Some((viewport, _)) =
@@ -8013,7 +8035,9 @@ impl State {
                         .into_iter()
                         .find(|(_, i)| *i == hover.summary.workspace)
             {
-                output_damage.push(hover_bounds(viewport, self.output.scale));
+                let mut damage = hover_bounds(viewport, self.output.scale);
+                damage.loc += self.output.heads[0].tile.area.loc;
+                output_damage.push(damage);
             }
         }
         let screensaver_cover = self.screensaver_preview.is_some()
@@ -8240,7 +8264,7 @@ impl State {
                 overview_card_hit(
                     self.output.primary_size(),
                     &self.workspace_active,
-                    self.pointer_location,
+                    self.output.primary_point(self.pointer_location),
                 ),
             );
             if self.view_mode == ViewMode::Overview {
@@ -8501,7 +8525,7 @@ impl State {
                         .into_iter()
                         .find(|(_, index)| *index == edit.workspace)
             {
-                let rect = overview_title_editor_rect(viewport);
+                let rect = self.output.on_primary(overview_title_editor_rect(viewport));
                 edit.caret = title_position_at(
                     &edit.input,
                     edit.caret,
@@ -8525,7 +8549,7 @@ impl State {
             overview_card_hit(
                 self.output.primary_size(),
                 &self.workspace_active,
-                self.pointer_location,
+                self.output.primary_point(self.pointer_location),
             )
         })
         .flatten();
@@ -9790,7 +9814,7 @@ impl State {
             let rect = overview_layout(self.output.primary_size(), &self.workspace_active)
                 .into_iter()
                 .find(|(_, index)| *index == edit.workspace)
-                .map(|(viewport, _)| overview_title_editor_rect(viewport));
+                .map(|(viewport, _)| self.output.on_primary(overview_title_editor_rect(viewport)));
             if let Some(rect) = rect
                 && rect.contains(CorePoint::new(
                     self.pointer_location.x,
@@ -9835,7 +9859,7 @@ impl State {
                     self.overview_click_intercepted = true;
                     match workspace_close_confirmation_action(
                         self.output.primary_size(),
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     ) {
                         Some(WorkspaceCloseAction::Cancel) => {
@@ -9855,7 +9879,7 @@ impl State {
                     && let Some(workspace) = overview_close_hit(
                         self.output.primary_size(),
                         &self.workspace_active,
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     )
                 {
@@ -9868,7 +9892,7 @@ impl State {
                         &self.workspace_models,
                         &self.workspace_active,
                         self.output.primary_size(),
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     )
                 {
@@ -9889,7 +9913,10 @@ impl State {
                     )
                     .map(|workspace| OverviewContextMenu {
                         workspace,
-                        origin: CorePoint::new(self.pointer_location.x, self.pointer_location.y),
+                        origin: {
+                            let p = self.output.primary_point(self.pointer_location);
+                            CorePoint::new(p.x, p.y)
+                        },
                     });
                     self.output_dirty = true;
                     self.full_output_damage = true;
@@ -9901,7 +9928,7 @@ impl State {
                     let action = overview_menu_action(
                         self.output.primary_size(),
                         menu,
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     );
                     self.overview_context_menu = None;
@@ -10783,19 +10810,24 @@ fn workspace_views(
             active,
         )
         .into_iter()
-        .map(|(viewport, index)| WorkspaceView {
-            index,
-            rect: smithay_rect(viewport),
-            alpha: 1.0,
-            view: View {
-                frame: FrameId {
-                    workspace: workspaces[index].id(),
-                    revision: workspaces[index].revision(),
+        .map(|(mut viewport, index)| {
+            let primary = workspaces[index].primary_output();
+            viewport.x += primary.x;
+            viewport.y += primary.y;
+            WorkspaceView {
+                index,
+                rect: smithay_rect(viewport),
+                alpha: 1.0,
+                view: View {
+                    frame: FrameId {
+                        workspace: workspaces[index].id(),
+                        revision: workspaces[index].revision(),
+                    },
+                    mode: CoreViewMode::Overview,
+                    viewport,
+                    source: workspaces[index].output(),
                 },
-                mode: CoreViewMode::Overview,
-                viewport,
-                source: workspaces[index].output(),
-            },
+            }
         })
         .collect(),
         ViewMode::Workspace(index) => workspaces
@@ -11662,8 +11694,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (mut session, session_notifier) = LibSeatSession::new()?;
 
-    let (output, output_notifier) =
-        create_direct_output(&mut session, &preferences.overview_background)?;
+    let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
+    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode);
+    let (output, output_notifier) = match create_direct_output(
+        &mut session,
+        &preferences.overview_background,
+        display_settings.selected(),
+    ) {
+        Err(error) if display_settings.selected().is_some() => {
+            tracing::warn!(%error, "retrying with the system display layout");
+            display_settings = Default::default();
+            create_direct_output(&mut session, &preferences.overview_background, None)?
+        }
+        result => result?,
+    };
     if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
         event_loop.handle().insert_source(udev, |_, _, state| {
             state.force_probe = true;
@@ -11771,6 +11815,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(cursor) = state.output.cursor.as_mut() {
                     cursor.invalidate();
                 }
+                state.rejected_layout = None;
                 state.force_probe = true;
                 state.next_probe = Instant::now();
                 state.output.flip_pending = true;
@@ -11911,7 +11956,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let output_geometry = core_rect(output.size);
-    let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
     let workspace_count = if greeter_mode {
         1
     } else {
@@ -11958,7 +12002,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scheduler.damage(workspace.id(), output_geometry, false);
         }
     }
-    let output_size = output.primary_size();
+    let primary = output.primary_rect();
     let physical_output_size = output.physical_size;
     let workspace_active = if greeter_mode {
         vec![true]
@@ -12020,8 +12064,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         seat_state,
         seat,
         pointer_location: (
-            f64::from(output_size.w) / 2.0,
-            f64::from(output_size.h) / 2.0,
+            f64::from(primary.x) + f64::from(primary.width) / 2.0,
+            f64::from(primary.y) + f64::from(primary.height) / 2.0,
         )
             .into(),
         touch: touch::Contacts::default(),
@@ -12058,6 +12102,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output,
         monitors,
         force_probe: false,
+        display_settings,
+        draining_flips: false,
+        rejected_layout: None,
+        routes_uncertain: false,
         next_probe: Instant::now(),
         disconnected: false,
         workspace_models,
@@ -12206,6 +12254,21 @@ fn transient_output_access_error(mut error: &(dyn std::error::Error + 'static)) 
             None => return false,
         }
     }
+}
+
+// One disconnected connector must not prevent restoration of the others.
+// Trust the cached route map again only after every retained head succeeded.
+fn restore_scanouts<T, E>(
+    heads: &[T],
+    uncertain: &mut bool,
+    mut present: impl FnMut(usize, &T) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut result = Ok(());
+    for (i, head) in heads.iter().enumerate() {
+        result = result.and(present(i, head));
+    }
+    *uncertain = result.is_err();
+    result
 }
 
 // Re-establish scanout before releasing either buffer for rendering. A failed
@@ -13025,6 +13088,7 @@ fn scene_entries_front_to_back(
 fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
     let prefs = displays::Preferences::load()?;
     let mut errors = Vec::new();
@@ -13044,7 +13108,7 @@ fn create_direct_output(
         let attempt = fd
             .try_clone()
             .map_err(Box::<dyn std::error::Error>::from)
-            .and_then(|dup| try_card(dup, overview_background, &prefs));
+            .and_then(|dup| try_card(dup, overview_background, &prefs, screens));
         match attempt {
             Ok((mut output, notifier)) => {
                 tracing::info!(device=%path.display(), "selected DRM device");
@@ -13070,9 +13134,10 @@ fn try_card(
     fd: OwnedFd,
     overview_background: &str,
     prefs: &displays::Preferences,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
     let (device, notifier) = drm::DrmDevice::new(DrmDeviceFd::new(DeviceFd::from(fd)), false)?;
-    let (output_size, mut heads) = displays::configure(&device, prefs)?;
+    let (output_size, mut heads) = displays::configure(&device, prefs, screens)?;
     let direct = heads.len() == 1 && heads[0].direct();
     let (width, height) = (output_size.w, output_size.h);
     let pitch = width as usize * 4;
@@ -13128,6 +13193,7 @@ fn try_card(
         heads[0].tile.area.size,
         1.0,
         &overview_wallpaper,
+        heads[0].tile.area.loc,
         overview_chrome_state.clone(),
     )?;
 
@@ -13220,6 +13286,7 @@ fn create_overview_chrome(
     size: Size<i32, Physical>,
     scale: f64,
     wallpaper: &cairo::ImageSurface,
+    origin: Point<i32, Physical>,
     state: OverviewChromeState,
 ) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
     let mut surface =
@@ -13230,6 +13297,7 @@ fn create_overview_chrome(
         // or background replacement, never during pointer hover transitions.
         context.set_source_surface(wallpaper, 0.0, 0.0)?;
         context.paint()?;
+        context.translate(origin.x.into(), origin.y.into());
         context.scale(scale, scale);
 
         let views = overview_layout(size, &state.active);
@@ -16223,13 +16291,38 @@ mod tests {
     }
 
     #[test]
+    fn accessibility_scaling_is_exempt_from_machine_and_workspace_theming_policy() {
+        // Both policy ceilings use this classification before dispatching commands.
+        for words in [
+            vec!["v1", "zoom", "150"],
+            vec!["v1", "application-scale", "115"],
+            vec!["v1", "monitors", "test", "DP-1,1920,1080,60,0,150,0,0"],
+            vec!["v1", "monitors", "keep"],
+            vec!["v1", "monitors", "revert"],
+        ] {
+            assert_eq!(shell_command_capability(&words), None, "{words:?}");
+        }
+        for command in [
+            "appearance",
+            "theme",
+            "accent",
+            "rail-edge",
+            "rail-size",
+            "workspace-background",
+            "overview-background",
+        ] {
+            assert_eq!(
+                shell_command_capability(&["v1", command, "value"]),
+                Some(WorkspaceCapability::Theming),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn privileged_shell_commands_name_their_enforcement_capability() {
         assert_eq!(
             shell_command_capability(&["v1", "appearance", "light"]),
-            Some(WorkspaceCapability::Theming)
-        );
-        assert_eq!(
-            shell_command_capability(&["v1", "application-scale", "100"]),
             Some(WorkspaceCapability::Theming)
         );
         assert_eq!(
@@ -16528,6 +16621,33 @@ mod tests {
     }
 
     #[test]
+    fn rail_preserves_application_identity_without_paths_or_state_delimiters() {
+        for id in [
+            "com.google.Chrome",
+            "google-chrome",
+            "Slack",
+            "Bambu Studio",
+            "obs",
+            "org.example.SoftwareLab",
+        ] {
+            assert_eq!(super::window_icon_name(id), id);
+        }
+        for id in [
+            "",
+            "../icon",
+            "/tmp/icon",
+            "bad\tfield",
+            "bad\nfield",
+            &"x".repeat(256),
+        ] {
+            assert_eq!(
+                super::window_icon_name(id),
+                "application-x-executable-symbolic"
+            );
+        }
+    }
+
+    #[test]
     fn running_games_use_their_launcher_icons() {
         for name in ["Solitaire", "Pinball", "Minesweeper"] {
             let id = format!("org.resf.Outpost.{name}");
@@ -16823,6 +16943,7 @@ mod tests {
                 size,
                 1.0,
                 &wallpaper,
+                (0, 0).into(),
                 OverviewChromeState {
                     tint: workspace_tint("ember-reach"),
                     captions: vec![
@@ -18904,6 +19025,40 @@ mod tests {
         assert_eq!(
             views[0].view.viewport,
             overview_viewports(core_rect(size), 1)[0]
+        );
+    }
+
+    #[test]
+    fn overview_input_tracks_a_primary_below_another_display() {
+        let size = Size::<i32, Physical>::from((1680, 1600));
+        let mut models = models(size);
+        for workspace in &mut models {
+            workspace.set_monitors(vec![
+                ("bottom".into(), CoreRect::new(400, 800, 1280, 800)),
+                ("top".into(), CoreRect::new(0, 0, 1280, 800)),
+            ]);
+        }
+        let cards = workspace_views(&models, &[true, true], size, ViewMode::Overview);
+        for card in cards {
+            let r = card.view.viewport;
+            assert!(r.x >= 400 && r.y >= 800);
+            let point = (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2)).into();
+            assert_eq!(
+                view_hit(&models, &[true, true], size, ViewMode::Overview, point)
+                    .unwrap()
+                    .0,
+                card.index
+            );
+        }
+        assert!(
+            view_hit(
+                &models,
+                &[true, true],
+                size,
+                ViewMode::Overview,
+                (500., 300.).into()
+            )
+            .is_none()
         );
     }
 

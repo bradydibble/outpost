@@ -194,7 +194,7 @@ type DisplayResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 // Preserve active routes when possible, but move a flexible connector if
 // another monitor needs its only compatible display controller.
-fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
+fn assign<T: Copy + Eq>(routes: &[Vec<T>], active: impl Fn(usize) -> bool) -> Option<Vec<T>> {
     fn route<T: Copy + Eq>(
         i: usize,
         routes: &[Vec<T>],
@@ -225,21 +225,39 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
         }
         false
     }
-    let mut assigned = vec![None; routes.len()];
-    for i in 0..routes.len() {
-        if !route(i, routes, &mut assigned, &mut Vec::new()) {
-            return None;
+    // A later augmenting path must not displace a working controller if
+    // the new outputs can be routed entirely through spare controllers.
+    let mut order: Vec<_> = (0..routes.len()).collect();
+    order.sort_by_key(|&i| !active(i));
+    let solve = |choices: &[Vec<T>]| {
+        let mut assigned = vec![None; choices.len()];
+        for &i in &order {
+            if !route(i, choices, &mut assigned, &mut Vec::new()) {
+                return None;
+            }
         }
-    }
-    assigned.into_iter().collect()
+        assigned.into_iter().collect()
+    };
+    let pinned: Vec<_> = routes
+        .iter()
+        .enumerate()
+        .map(|(i, options)| {
+            if active(i) {
+                options.iter().take(1).copied().collect()
+            } else {
+                options.clone()
+            }
+        })
+        .collect();
+    solve(&pinned).or_else(|| solve(routes))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Tile {
     pub area: Rectangle<i32, Physical>,
     pub rotated: bool,
     reverse: bool,
-    zoom: u16,
+    pub(super) zoom: u16,
     width: i32,
     height: i32,
 }
@@ -291,7 +309,9 @@ impl Tile {
         (self.width, self.height).into()
     }
     pub fn transform(self) -> Transform {
-        if self.reverse {
+        if self.reverse && !self.rotated {
+            Transform::_180
+        } else if self.reverse {
             Transform::_270
         } else if self.rotated {
             Transform::_90
@@ -321,14 +341,14 @@ impl Tile {
         let ceil = |x: i32, n: i32, d: i32| (x * n + d - 1) / d;
         for rect in damage.iter().filter_map(|r| r.intersection(area)) {
             let x = rect.loc.x - area.loc.x;
-            let y = rect.loc.y;
+            let y = rect.loc.y - area.loc.y;
             let u = ceil(x, across, area.size.w)..ceil(x + rect.size.w, across, area.size.w);
             let v = ceil(y, down, area.size.h)..ceil(y + rect.size.h, down, area.size.h);
             if self.rotated {
                 for row in u {
                     let sx = area.loc.x + row * area.size.w / across;
                     for col in w - v.end..w - v.start {
-                        let sy = (w - 1 - col) * area.size.h / down;
+                        let sy = area.loc.y + (w - 1 - col) * area.size.h / down;
                         let a = sy as usize * pitch + sx as usize * 4;
                         let (dx, dy) = if self.reverse {
                             (w - 1 - col, h - 1 - row)
@@ -341,17 +361,18 @@ impl Tile {
                 }
             } else {
                 for row in v {
-                    let start =
-                        (row * area.size.h / down) as usize * pitch + area.loc.x as usize * 4;
-                    let offset = row as usize * stride;
-                    if across == area.size.w {
+                    let start = (area.loc.y + row * area.size.h / down) as usize * pitch
+                        + area.loc.x as usize * 4;
+                    let offset = (if self.reverse { h - 1 - row } else { row }) as usize * stride;
+                    if across == area.size.w && !self.reverse {
                         let a = u.start as usize * 4;
                         let b = u.end as usize * 4;
                         dst[offset + a..offset + b].copy_from_slice(&src[start + a..start + b]);
                     } else {
                         for col in u.clone() {
                             let a = start + (col * area.size.w / across) as usize * 4;
-                            let b = offset + col as usize * 4;
+                            let b = offset
+                                + (if self.reverse { w - 1 - col } else { col }) as usize * 4;
                             dst[b..b + 4].copy_from_slice(&src[a..a + 4]);
                         }
                     }
@@ -366,12 +387,74 @@ pub(super) struct Head {
     pub connector: connector::Handle,
     pub mode: control::Mode,
     pub scanouts: [ScanoutBuffer; 2],
+    link_status: Option<control::property::Handle>,
+    link_retry: Option<RejectedLayout<()>>,
     pub tile: Tile,
     pub name: String,
 }
+
+fn link_status_property(
+    device: &drm::DrmDevice,
+    connector: connector::Handle,
+) -> Option<control::property::Handle> {
+    let props = device.get_properties(connector).ok()?;
+    props.as_props_and_values().0.iter().copied().find(|h| {
+        device
+            .get_property(*h)
+            .is_ok_and(|p| p.name().to_bytes() == b"link-status")
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum LinkAction {
+    Idle,
+    Drain,
+    Retry,
+    Revert,
+}
+
+fn link_action(
+    retry: &mut Option<RejectedLayout<()>>,
+    bad: Option<bool>,
+    now: Instant,
+    testing: bool,
+    pending: bool,
+) -> LinkAction {
+    if testing && bad == Some(true) {
+        return LinkAction::Revert;
+    }
+    // SETCRTC may briefly report GOOD even if training subsequently fails.
+    if retry.as_ref().is_some_and(|r| r.waiting(&(), now)) {
+        return LinkAction::Idle;
+    }
+    match bad {
+        None => LinkAction::Idle,
+        Some(false) => {
+            *retry = None;
+            LinkAction::Idle
+        }
+        Some(true) if pending => LinkAction::Drain,
+        Some(true) => {
+            *retry = Some(RejectedLayout::record(retry.take(), (), now, false));
+            LinkAction::Retry
+        }
+    }
+}
+
 impl Head {
+    pub(super) fn link_bad(&self, device: &drm::DrmDevice) -> Option<bool> {
+        let property = self.link_status?;
+        let props = device.get_properties(self.connector).ok()?;
+        let (handles, values) = props.as_props_and_values();
+        match *values.get(handles.iter().position(|h| *h == property)?)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn direct(&self) -> bool {
-        !self.tile.rotated && self.tile.zoom == 100
+        !self.tile.rotated && !self.tile.reverse && self.tile.zoom == 100
     }
 
     pub fn present(
@@ -400,6 +483,9 @@ impl Head {
         let stride = scanout.buffer.pitch() as usize;
         let mut mapping = device.map_dumb_buffer(&mut scanout.buffer)?;
         if !self.tile.rotated
+            && !self.tile.reverse
+            && self.tile.zoom == 100
+            && self.tile.area.loc.y == 0
             && self.tile.area.loc.x == 0
             && self.tile.width == self.tile.area.size.w
             && self.tile.height == self.tile.area.size.h
@@ -414,11 +500,96 @@ impl Head {
 }
 
 type Route = (String, connector::Handle, control::Mode, crtc::Handle, Tile);
+// Keep polling for actual topology changes. A failed modeset can itself
+// produce a udev event, which must not immediately restart the same attempt.
+pub(super) struct RejectedLayout<T = Vec<Route>> {
+    routes: T,
+    retry_at: Instant,
+    delay: Duration,
+}
+impl<T: PartialEq> RejectedLayout<T> {
+    fn record(previous: Option<Self>, routes: T, now: Instant, recovering: bool) -> Self {
+        let delay = if recovering {
+            Duration::from_secs(1)
+        } else {
+            previous
+                .filter(|old| old.routes == routes)
+                .map_or(Duration::from_secs(4), |old| {
+                    (old.delay * 2).clamp(Duration::from_secs(4), Duration::from_secs(60))
+                })
+        };
+        Self {
+            routes,
+            retry_at: now + delay,
+            delay,
+        }
+    }
+    fn waiting(&self, routes: &T, now: Instant) -> bool {
+        self.routes == *routes && now < self.retry_at
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    DisableOld(usize),
+    Enable(usize),
+    DisableNew(usize),
+    Restore(usize),
+}
+
+// Route pairs are (CRTC, connector). Keep the logical monitor order separate
+// from the order of hardware operations. Only undo successful operations.
+fn apply_routes<C: Eq, K: Eq>(
+    old: &[(C, K)],
+    new: &[(C, K)],
+    mut change: impl FnMut(Change) -> io::Result<()>,
+) -> Result<(), (io::Error, bool)> {
+    let mut rollback_failed = false;
+    let mut disabled = Vec::new();
+    let mut enabled = Vec::new();
+    let mut order: Vec<_> = (0..new.len()).collect();
+    order.sort_by_key(|&i| old.contains(&new[i]));
+    let result = (|| {
+        for (i, route) in old.iter().enumerate() {
+            if !new.contains(route) {
+                change(Change::DisableOld(i))?;
+                disabled.push(i);
+            }
+        }
+        for i in order {
+            change(Change::Enable(i))?;
+            enabled.push(i);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for &i in enabled.iter().rev() {
+            if !old.contains(&new[i])
+                && let Err(error) = change(Change::DisableNew(i))
+            {
+                rollback_failed = true;
+                tracing::warn!(%error,"could not release new display during rollback");
+            }
+        }
+        for (i, route) in old.iter().enumerate() {
+            if (disabled.contains(&i) || enabled.iter().any(|&j| new[j] == *route))
+                && let Err(error) = change(Change::Restore(i))
+            {
+                rollback_failed = true;
+                tracing::warn!(%error,"old output unavailable during rollback");
+            }
+        }
+    }
+    result.map_err(|e| (e, rollback_failed))
+}
+
 type OutputLayout = (Size<i32, Physical>, Vec<Route>);
 fn probe(
     device: &drm::DrmDevice,
     prefs: &Preferences,
     force: bool,
+    custom: Option<&[outpost_platform::monitors::Screen]>,
+    strict: bool,
 ) -> DisplayResult<Option<OutputLayout>> {
     let resources = device.resource_handles()?;
     let mut outputs = Vec::new();
@@ -441,6 +612,7 @@ fn probe(
         {
             routes.push(active)
         }
+        let active = !routes.is_empty();
         for encoder in c.encoders() {
             if let Ok(e) = device.get_encoder(*encoder) {
                 for crtc in resources.filter_crtcs(e.possible_crtcs()) {
@@ -470,11 +642,50 @@ fn probe(
             })
             .copied()
             .unwrap_or(mode);
-        outputs.push((order, name, c.handle(), mode, rotate, routes));
+        let selected = custom
+            .and_then(|screens| screens.iter().find(|s| s.name == name))
+            .and_then(|s| {
+                c.modes()
+                    .iter()
+                    .filter(|m| display_settings::mode_key(m) == s.mode)
+                    .min_by_key(|m| {
+                        (
+                            **m != mode,
+                            m.flags().contains(control::ModeFlags::INTERLACE),
+                            !m.mode_type().contains(ModeTypeFlags::PREFERRED),
+                        )
+                    })
+            })
+            .copied();
+        outputs.push((
+            order,
+            name,
+            c.handle(),
+            mode,
+            rotate,
+            routes,
+            selected,
+            active,
+        ));
+    }
+    let matched = custom
+        .filter(|screens| screens.len() == outputs.len() && outputs.iter().all(|o| o.6.is_some()));
+    if strict && matched.is_none() {
+        return Err(io::Error::other(
+            "Display list or available modes changed. Refresh and try again.",
+        )
+        .into());
+    }
+    if let Some(screens) = matched {
+        for output in &mut outputs {
+            output.0 = screens.iter().position(|s| s.name == output.1).unwrap();
+            output.3 = output.6.unwrap();
+            output.4 = matches!(screens[output.0].rotation, 90 | 270);
+        }
     }
     outputs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let routes: Vec<_> = outputs.iter().map(|o| o.5.clone()).collect();
-    let crtcs = assign(&routes)
+    let crtcs = assign(&routes, |i| outputs[i].7)
         .ok_or_else(|| io::Error::other("no independent CRTCs for selected outputs"))?;
     let modes: Vec<_> = outputs
         .iter()
@@ -485,6 +696,25 @@ fn probe(
         .collect();
     if modes.is_empty() {
         return Ok(None);
+    }
+    if let Some(screens) = matched {
+        let mut size: Size<i32, Physical> = (0, 0).into();
+        let mut routes = Vec::new();
+        for ((output, crtc), s) in outputs.into_iter().zip(crtcs).zip(screens) {
+            let (w, h) = s.extent();
+            let tile = Tile {
+                area: Rectangle::new((s.x, s.y).into(), (w, h).into()),
+                rotated: output.4,
+                reverse: matches!(s.rotation, 180 | 270),
+                zoom: s.zoom,
+                width: s.mode.0.into(),
+                height: s.mode.1.into(),
+            };
+            size.w = size.w.max(s.x + w);
+            size.h = size.h.max(s.y + h);
+            routes.push((output.1, output.2, output.3, crtc, tile));
+        }
+        return Ok(Some((size, routes)));
     }
     let (_, mut tiles) = layout(&modes)?;
     let mut size: Size<i32, Physical> = (0, 0).into();
@@ -497,16 +727,19 @@ fn probe(
         .into_iter()
         .zip(crtcs)
         .zip(tiles)
-        .map(|(((_, name, connector, mode, _, _), crtc), tile)| (name, connector, mode, crtc, tile))
+        .map(|(((_, name, connector, mode, _, _, _, _), crtc), tile)| {
+            (name, connector, mode, crtc, tile)
+        })
         .collect();
     Ok(Some((size, routes)))
 }
 pub(super) fn configure(
     device: &drm::DrmDevice,
     prefs: &Preferences,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> DisplayResult<(Size<i32, Physical>, Vec<Head>)> {
-    let (size, routes) =
-        probe(device, prefs, true)?.ok_or_else(|| io::Error::other("no connected DRM output"))?;
+    let (size, routes) = probe(device, prefs, true, screens, false)?
+        .ok_or_else(|| io::Error::other("no connected DRM output"))?;
     Ok((size, allocate(device, routes)?))
 }
 fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<Head>> {
@@ -519,6 +752,8 @@ fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<He
             create_scanout_buffer(device, w, h)?,
         ];
         heads.push(Head {
+            link_status: link_status_property(device, connector),
+            link_retry: None,
             crtc,
             connector,
             mode,
@@ -532,18 +767,69 @@ fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<He
 
 #[cfg(test)]
 mod layout_tests {
+    #[test]
+    fn failed_link_drains_then_retries_with_backoff_even_after_brief_good_status() {
+        use LinkAction::*;
+        let now = Instant::now();
+        let mut r = None;
+        assert_eq!(link_action(&mut r, None, now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, false, true), Drain);
+        assert_eq!(link_action(&mut r, Some(true), now, false, false), Retry);
+        assert_eq!(link_action(&mut r, Some(false), now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, true, true), Revert);
+        let later = now + Duration::from_secs(4);
+        assert_eq!(link_action(&mut r, Some(true), later, false, false), Retry);
+        assert_eq!(r.as_ref().unwrap().delay, Duration::from_secs(8));
+        assert_eq!(
+            link_action(
+                &mut r,
+                Some(false),
+                later + Duration::from_secs(8),
+                false,
+                false
+            ),
+            Idle
+        );
+        assert!(r.is_none());
+    }
+
     use super::*;
     #[test]
     fn reconnection_uses_a_free_controller_before_moving_other_heads() {
         assert_eq!(
-            assign(&[vec![2, 1, 3], vec![1, 2, 3], vec![1, 2, 3]]),
+            assign(&[vec![2, 1, 3], vec![1, 2, 3], vec![1, 2, 3]], |i| i < 2),
             Some(vec![2, 1, 3])
         );
     }
     #[test]
     fn constrained_routes_reassign_and_never_clone() {
-        assert_eq!(assign(&[vec![1, 2], vec![1], vec![3]]), Some(vec![2, 1, 3]));
-        assert_eq!(assign(&[vec![1], vec![1]]), None);
+        assert_eq!(
+            assign(&[vec![1, 2], vec![1], vec![3]], |i| i == 0),
+            Some(vec![2, 1, 3])
+        );
+        assert_eq!(assign(&[vec![1], vec![1]], |_| false), None);
+    }
+    #[test]
+    fn offset_scanout_reads_only_its_own_rows() {
+        for rotated in [false, true] {
+            let (_, mut tiles) = layout(&[(2, 2, rotated)]).unwrap();
+            let t = &mut tiles[0];
+            t.area.loc = (1, 1).into();
+            let src: Vec<u8> = (0..9).flat_map(|n| [n; 4]).collect();
+            for reverse in [false, true] {
+                t.reverse = reverse;
+                let mut dst = [0; 16];
+                t.copy(&src, 12, &mut dst, 8, &[t.area]);
+                let expected = match (rotated, reverse) {
+                    (false, false) => [4, 5, 7, 8],
+                    (false, true) => [8, 7, 5, 4],
+                    (true, false) => [7, 4, 8, 5],
+                    (true, true) => [5, 8, 4, 7],
+                };
+                assert_eq!([dst[0], dst[4], dst[8], dst[12]], expected);
+            }
+        }
     }
     #[test]
     fn landscape_and_two_portraits() {
@@ -630,13 +916,31 @@ impl DirectOutput {
                     h.name.clone(),
                     CoreRect::new(
                         left,
-                        0,
+                        logical(r.loc.y),
                         logical(r.loc.x + r.size.w) - left,
-                        logical(r.size.h),
+                        logical(r.loc.y + r.size.h) - logical(r.loc.y),
                     ),
                 )
             })
             .collect()
+    }
+    pub fn on_primary(&self, mut rect: CoreRect) -> CoreRect {
+        let origin = self.primary_point((0., 0.).into());
+        rect.x -= origin.x as i32;
+        rect.y -= origin.y as i32;
+        rect
+    }
+    pub fn primary_rect(&self) -> CoreRect {
+        self.geometry()[0].1
+    }
+    pub fn primary_point(&self, p: Point<f64, Logical>) -> Point<f64, Logical> {
+        let area = self.heads[0].tile.area;
+        let zoom = (self.scale * 100.).round() as u16;
+        (
+            p.x - f64::from(logical_coordinate(area.loc.x, zoom)),
+            p.y - f64::from(logical_coordinate(area.loc.y, zoom)),
+        )
+            .into()
     }
     pub fn primary_size(&self) -> Size<i32, Physical> {
         logical_output_size(
@@ -756,6 +1060,7 @@ impl State {
 impl State {
     pub(super) fn check_connectors(&mut self) {
         let now = Instant::now();
+        self.expire_display_trial(now);
         if !self.output.device.is_active()
             || self.idle_runtime.display_asleep
             || now < self.next_probe
@@ -764,25 +1069,124 @@ impl State {
         }
         // Avoid racing old page-flip events. A disconnected head might never
         // complete its last flip, so allow recovery at the normal deadline.
-        if self.output.flip_pending && self.output.flip_deadline.is_some_and(|d| now < d) {
+        if self.draining_flips && self.output.flip_deadline.is_some_and(|d| now < d) {
             return;
         }
+        self.draining_flips = false;
         self.next_probe = now + Duration::from_secs(2);
-        if let Err(error) = self.refresh_connectors() {
+        let result = self.refresh_connectors();
+        if self.draining_flips {
+            self.next_probe = now;
+            return;
+        }
+        self.finish_display_probe(result.as_ref().err().map(ToString::to_string));
+        if let Err(error) = result {
             tracing::warn!(%error,"display refresh deferred");
         }
+    }
+
+    // A driver can flag a failed link after a successful modeset without
+    // changing the advertised mode list. Reapply only the affected head.
+    fn recover_bad_links(&mut self, routes: &[Route]) -> DisplayResult<()> {
+        let now = Instant::now();
+        let testing = self.trial_active();
+        let out = &mut self.output;
+        // Expired flips already trigger full scanout recovery in the main loop.
+        if self.disconnected || self.routes_uncertain || out.flip_deadline.is_some_and(|d| now >= d)
+        {
+            return Ok(());
+        }
+        let pending = out.flip_deadline.is_some();
+        for (i, h) in out.heads.iter_mut().enumerate() {
+            // While another connector is backing off, skip removed outputs.
+            if !routes.iter().any(|route| route.1 == h.connector) {
+                continue;
+            }
+            let bad = h.link_bad(&out.device);
+            match link_action(&mut h.link_retry, bad, now, testing, pending) {
+                LinkAction::Idle => continue,
+                LinkAction::Drain => {
+                    self.draining_flips = true;
+                    return Ok(());
+                }
+                LinkAction::Revert => {
+                    return Err(io::Error::other(format!(
+                        "{} DRM link-status BAD during display trial",
+                        h.name
+                    ))
+                    .into());
+                }
+                LinkAction::Retry => {
+                    let fb = out.gpu.as_ref().map(|g| g.framebuffer(i, out.front));
+                    tracing::warn!(connector=%h.name,mode=?h.mode.size(),hz=h.mode.vrefresh(),"DRM link-status BAD, retrying scanout");
+                    if let Err(error) = h.present(&out.device, out.front, fb) {
+                        tracing::warn!(connector=%h.name,%error,"DRM link recovery failed");
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn refresh_connectors(&mut self) -> DisplayResult<()> {
         let prefs = Preferences::load()?;
         let device = &self.output.device;
         let force = std::mem::take(&mut self.force_probe);
-        let Some((size, routes)) = probe(device, &prefs, force)? else {
+        let layout = probe(
+            device,
+            &prefs,
+            force,
+            self.configured_screens(),
+            self.trial_active(),
+        )?;
+        if let Some((_, routes)) = &layout
+            && !self.disconnected
+            && !self.routes_uncertain
+            && routes.len() == self.output.heads.len()
+            && routes
+                .iter()
+                .zip(&self.output.heads)
+                .all(|((_, connector, mode, crtc, tile), h)| {
+                    h.connector == *connector
+                        && h.mode == *mode
+                        && h.crtc == *crtc
+                        && h.tile.area == tile.area
+                        && h.tile.transform() == tile.transform()
+                        && h.tile.zoom == tile.zoom
+                })
+        {
+            self.rejected_layout = None;
+            self.display_settings.restoring = false;
+            return self.recover_bad_links(routes);
+        }
+
+        if self.trial_active() || layout.is_none() {
+            self.rejected_layout = None;
+        } else if let (Some(failed), Some((_, routes))) = (&self.rejected_layout, &layout)
+            && failed.waiting(routes, Instant::now())
+        {
+            self.next_probe = self.next_probe.min(failed.retry_at);
+            return self.recover_bad_links(routes);
+        }
+
+        // A mixed-refresh GPU can still have one flip outstanding while
+        // accepting new frames on other heads. Stop submissions only for a
+        // real modeset, then retry once every head drains or times out.
+        if self
+            .output
+            .flip_deadline
+            .is_some_and(|d| Instant::now() < d)
+        {
+            self.draining_flips = true;
+            return Ok(());
+        }
+        let Some((size, routes)) = layout else {
             if !self.disconnected {
                 for h in &self.output.heads {
                     let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
                 }
                 self.disconnected = true;
+                self.routes_uncertain = false;
                 if let Some(gpu) = self.output.gpu.as_mut() {
                     gpu.reset_pending();
                 }
@@ -802,25 +1206,46 @@ impl State {
             }
             return Ok(());
         };
-        if !self.disconnected
-            && routes.len() == self.output.heads.len()
-            && routes
-                .iter()
-                .zip(&self.output.heads)
-                .all(|((_, connector, mode, crtc, tile), h)| {
-                    h.connector == *connector
-                        && h.mode == *mode
-                        && h.crtc == *crtc
-                        && h.tile.area == tile.area
-                        && h.tile.transform() == tile.transform()
-                        && h.tile.zoom == tile.zoom
-                })
-        {
-            return Ok(());
+        if let Err(error) = self.install_layout(size, &routes) {
+            if !self.trial_active() {
+                let recovering = self.disconnected
+                    || self.routes_uncertain
+                    || self.display_settings.restoring
+                    || transient_output_access_error(error.as_ref());
+                let failed = RejectedLayout::record(
+                    self.rejected_layout.take(),
+                    routes,
+                    Instant::now(),
+                    recovering,
+                );
+                self.next_probe = self.next_probe.min(failed.retry_at);
+                tracing::warn!(
+                    retry_seconds = failed.delay.as_secs(),
+                    "deferring identical display configuration"
+                );
+                self.rejected_layout = Some(failed);
+            }
+            return Err(error);
         }
+        self.rejected_layout = None;
+        self.routes_uncertain = false;
+        self.display_settings.restoring = false;
+        self.reconfigure_monitors().map_err(io::Error::other)?;
+        self.pointer_location = constrain(self.pointer_location, &self.monitors);
+        self.sync_membership();
+        tracing::info!(
+            ?size,
+            outputs = self.monitors.len(),
+            "display topology updated"
+        );
+        Ok(())
+    }
 
+    // Only errors before publishing the new output are eligible for retry.
+    fn install_layout(&mut self, size: Size<i32, Physical>, routes: &[Route]) -> DisplayResult<()> {
+        let device = &self.output.device;
         // Allocate all size-dependent resources before changing any CRTC.
-        let heads = allocate(device, routes)?;
+        let heads = allocate(device, routes.to_vec())?;
         let workspace_buffers = (0..self.workspace_models.len())
             .map(|index| {
                 create_workspace_buffers(
@@ -843,6 +1268,7 @@ impl State {
             logical_output_size(heads[0].tile.area.size, self.preferences.zoom_percent),
             self.output.scale,
             &wallpaper,
+            heads[0].tile.area.loc,
             self.output.overview_chrome_state.clone(),
         )?;
         let gpu = DesktopGpu::new(device, size, &heads)
@@ -850,31 +1276,44 @@ impl State {
             .ok();
         let canvas = std::array::from_fn(|_| vec![0; size.w as usize * size.h as usize * 4]);
         let old = &self.output;
-        let apply = || -> io::Result<()> {
-            for h in &old.heads {
-                if !heads
-                    .iter()
-                    .any(|n| n.crtc == h.crtc && n.connector == h.connector)
-                {
-                    device.set_crtc(h.crtc, None, (0, 0), &[], None)?;
-                }
-            }
-            for head in &heads {
-                head.present(device, 0, None)?
-            }
-            Ok(())
+        let routes_of = |heads: &[Head]| {
+            heads
+                .iter()
+                .map(|h| (h.crtc, h.connector))
+                .collect::<Vec<_>>()
         };
-        if let Err(error) = apply() {
-            for h in &heads {
-                if !old.heads.iter().any(|o| o.crtc == h.crtc) {
-                    let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
-                }
+        let previous = if self.disconnected {
+            Vec::new()
+        } else {
+            routes_of(&old.heads)
+        };
+        let result = apply_routes(&previous, &routes_of(&heads), |change| match change {
+            Change::DisableOld(i) => device.set_crtc(old.heads[i].crtc, None, (0, 0), &[], None),
+            Change::DisableNew(i) => device.set_crtc(heads[i].crtc, None, (0, 0), &[], None),
+            Change::Enable(i) => {
+                let head = &heads[i];
+                head.present(device, 0, None).inspect_err(|error| {
+                    tracing::warn!(
+                        %error, connector = %head.name, crtc = ?head.crtc,
+                        mode = ?head.mode.size(), hz = head.mode.vrefresh(),
+                        "DRM modeset rejected"
+                    );
+                })
             }
-            for (i, h) in old.heads.iter().enumerate() {
+            Change::Restore(i) => {
                 let fb = old.gpu.as_ref().map(|g| g.framebuffer(i, old.front));
-                if let Err(e) = h.present(device, old.front, fb) {
-                    tracing::warn!(%e,"old output unavailable during rollback")
-                }
+                old.heads[i].present(device, old.front, fb)
+            }
+        });
+        if let Err((error, rollback_failed)) = result {
+            if rollback_failed {
+                // A partial rollback invalidates the cached route comparison.
+                // Restore the retained scanout immediately, even if the failed
+                // external output remains connected.
+                self.routes_uncertain = true;
+                self.output.flip_pending = true;
+                self.output.flip_deadline = Some(Instant::now());
+                self.recover_stalled_output();
             }
             return Err(error.into());
         }
@@ -909,6 +1348,7 @@ impl State {
         out.overview_menu_buffer = None;
         out.workspace_close_confirmation_buffer = None;
         out.zoom_notice = None;
+        out.notification_toasts = None;
         out.front = 0;
         out.waiting.clear();
         out.flip_pending = false;
@@ -932,13 +1372,122 @@ impl State {
                 let _ = PopupManager::dismiss_popup(&root, &popup);
             }
         }
-        self.reconfigure_monitors().map_err(io::Error::other)?;
-        self.sync_membership();
-        tracing::info!(
-            ?size,
-            outputs = self.monitors.len(),
-            "display topology updated"
-        );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod modeset_tests {
+    use super::*;
+    use Change::*;
+
+    #[test]
+    fn external_first_does_not_steal_the_internal_panels_controller() {
+        let routes = [vec![1, 2], vec![1, 2]];
+        assert_eq!(assign(&routes, |i| i == 1), Some(vec![2, 1]));
+        assert_eq!(assign(&routes, |i| i == 0), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn reserve_active_route_across_augmenting_paths() {
+        let routes = [vec![1, 3], vec![2, 3], vec![1, 2]];
+        assert_eq!(assign(&routes, |i| i == 0), Some(vec![1, 3, 2]));
+    }
+
+    #[test]
+    fn replacement_rejection_reports_failed_rollback_without_touching_other_heads() {
+        let mut ops = vec![];
+        let (_, uncertain) = apply_routes(&[(1, 10), (2, 20)], &[(1, 10), (2, 30)], |op| {
+            ops.push(op);
+            match op {
+                Enable(1) => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                Restore(1) => Err(io::Error::from_raw_os_error(libc::EBUSY)),
+                _ => Ok(()),
+            }
+        })
+        .unwrap_err();
+        assert!(uncertain);
+        assert_eq!(ops, [DisableOld(1), Enable(1), Restore(1)]);
+    }
+
+    #[test]
+    fn successful_scanout_recovery_resumes_normal_backoff() {
+        let mut uncertain = true;
+        let mut visited = Vec::new();
+        let result = restore_scanouts(&[1, 2], &mut uncertain, |_, &head| {
+            visited.push(head);
+            if head == 1 { Err("unplugged") } else { Ok(()) }
+        });
+        assert!(result.is_err() && uncertain);
+        assert_eq!(visited, [1, 2]);
+        let now = Instant::now();
+        let retry = RejectedLayout::record(None, 5120, now, uncertain);
+        assert_eq!(retry.delay, Duration::from_secs(1));
+        restore_scanouts(&[1, 2], &mut uncertain, |_, _| Ok::<_, ()>(())).unwrap();
+        assert!(!uncertain);
+        let normal = RejectedLayout::record(Some(retry), 5120, now, uncertain);
+        assert_eq!(normal.delay, Duration::from_secs(4));
+    }
+
+    #[test]
+    fn recovery_shortens_a_previous_backoff_without_spinning() {
+        let now = Instant::now();
+        let failed = RejectedLayout::record(None, 5120, now, false);
+        let retry = RejectedLayout::record(Some(failed), 5120, now, true);
+        assert!(retry.waiting(&5120, now));
+        assert!(!retry.waiting(&5120, now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn rejected_external_mode_never_resets_the_working_panel() {
+        for (next, external) in [([(1, 10), (2, 20)], 1), ([(2, 20), (1, 10)], 0)] {
+            let mut ops = vec![];
+            let result = apply_routes(&[(1, 10)], &next, |op| {
+                ops.push(op);
+                Err(io::Error::from_raw_os_error(libc::EINVAL))
+            });
+            assert_eq!(result.unwrap_err().0.raw_os_error(), Some(libc::EINVAL));
+            assert_eq!(ops, [Enable(external)]);
+        }
+    }
+
+    #[test]
+    fn rollback_releases_moved_connectors_before_restoring_old_routes() {
+        let mut ops = vec![];
+        let result = apply_routes(&[(1, 10), (2, 20)], &[(1, 20), (2, 10)], |op| {
+            ops.push(op);
+            if op == Enable(1) {
+                Err(io::Error::other("rejected"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            ops,
+            [
+                DisableOld(0),
+                DisableOld(1),
+                Enable(0),
+                Enable(1),
+                DisableNew(0),
+                Restore(0),
+                Restore(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn unchanged_rejections_back_off_but_new_modes_are_tried_immediately() {
+        let now = Instant::now();
+        let mut failed = RejectedLayout::record(None, 5120, now, false);
+        assert!(failed.waiting(&5120, now + Duration::from_secs(2)));
+        assert!(!failed.waiting(&3840, now));
+        for delay in [8, 16, 32, 60, 60] {
+            let retry = failed.retry_at;
+            assert!(!failed.waiting(&5120, retry));
+            failed = RejectedLayout::record(Some(failed), 5120, retry, false);
+            assert_eq!(failed.delay, Duration::from_secs(delay));
+        }
     }
 }

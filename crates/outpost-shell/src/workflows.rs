@@ -21,6 +21,7 @@ pub struct CatalogApplication {
     pub id: String,
     pub title: String,
     pub icon: String,
+    pub startup_wm_class: Option<String>,
     pub categories: Vec<String>,
     pub keywords: Vec<String>,
     pub launch: ApplicationLaunch,
@@ -128,7 +129,7 @@ pub fn flatpak_installations() -> Vec<(String, PathBuf)> {
     roots
 }
 
-fn flatpak_catalog_from(scope: &str, root: &std::path::Path) -> Vec<CatalogApplication> {
+pub(super) fn flatpak_catalog_from(scope: &str, root: &std::path::Path) -> Vec<CatalogApplication> {
     let mut result = Vec::new();
     let Ok(entries) = fs::read_dir(root.join("exports/share/applications")) else {
         return result;
@@ -140,7 +141,7 @@ fn flatpak_catalog_from(scope: &str, root: &std::path::Path) -> Vec<CatalogAppli
         if !valid_desktop_id(&desktop_id) {
             continue;
         }
-        let Ok(contents) = fs::read_to_string(entry.path()) else {
+        let Ok(contents) = read_entry(&entry.path()) else {
             continue;
         };
         let fields = desktop_fields(&contents);
@@ -176,6 +177,21 @@ fn flatpak_catalog_from(scope: &str, root: &std::path::Path) -> Vec<CatalogAppli
         result.push(app);
     }
     result
+}
+
+pub(super) fn desktop_icon(key: &str) -> Option<String> {
+    let id = format!("{key}.desktop");
+    if !valid_desktop_id(&id) {
+        return None;
+    }
+    let contents = application_data_dirs()
+        .into_iter()
+        .find_map(|dir| read_entry(&dir.join(&id)).ok())?;
+    let fields = desktop_fields(&contents);
+    if fields.get("Type") != Some(&"Application") || fields.get("Hidden") == Some(&"true") {
+        return None;
+    }
+    Some(fields.get("Icon")?.trim().to_owned())
 }
 
 fn application_data_dirs() -> Vec<PathBuf> {
@@ -217,7 +233,7 @@ fn application_catalog_from_dirs(directories: Vec<PathBuf>) -> Vec<CatalogApplic
                 continue;
             }
             desktop_ids.push(desktop_id.clone());
-            let Ok(contents) = fs::read_to_string(path) else {
+            let Ok(contents) = read_entry(&path) else {
                 continue;
             };
             let Some(application) = parse_outpost_desktop_entry(&desktop_id, &contents) else {
@@ -236,6 +252,7 @@ fn catalog_from_static(spec: ApplicationSpec) -> CatalogApplication {
         id: spec.id.to_owned(),
         title: spec.title.to_owned(),
         icon: spec.icon.to_owned(),
+        startup_wm_class: None,
         categories: spec
             .categories
             .iter()
@@ -248,6 +265,28 @@ fn catalog_from_static(spec: ApplicationSpec) -> CatalogApplication {
             .collect(),
         launch: ApplicationLaunch::BuiltIn(spec.id),
     }
+}
+
+// Flatpak exports are symlinks. Check the opened target, not its pathname.
+fn read_entry(path: &std::path::Path) -> std::io::Result<String> {
+    use std::{
+        io::{Error, Read},
+        os::unix::fs::OpenOptionsExt,
+    };
+    const MAX: u64 = 256 * 1024;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(Error::other("Expected a regular desktop entry"));
+    }
+    let mut text = String::new();
+    file.take(MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX {
+        return Err(Error::other("Desktop entry is too large"));
+    }
+    Ok(text)
 }
 
 fn desktop_fields(contents: &str) -> BTreeMap<&str, &str> {
@@ -315,6 +354,7 @@ fn parse_outpost_desktop_entry_with_id(
         id: id.to_owned(),
         title: title.to_owned(),
         icon: icon.to_owned(),
+        startup_wm_class: fields.get("StartupWMClass").map(|v| v.trim().to_owned()),
         categories,
         keywords,
         launch,
@@ -503,13 +543,20 @@ mod tests {
         .unwrap();
         symlink("aarch64/stable", app.join("current")).unwrap();
         let desktop = exports.join("org.libsdl.Maelstrom.desktop");
-        let text = "[Desktop Entry]\nType=Application\nName=Maelstrom\nIcon=org.libsdl.Maelstrom\nCategories=Game;ArcadeGame;\nX-Flatpak=org.libsdl.Maelstrom\nExec=/arbitrary/command\n";
+        let text = "[Desktop Entry]\nType=Application\nName=Maelstrom\nIcon=org.libsdl.Maelstrom\nStartupWMClass=maelstrom-game\nCategories=Game;ArcadeGame;\nX-Flatpak=org.libsdl.Maelstrom\nExec=/arbitrary/command\n";
         assert!(super::flatpak_catalog_from("user", &root).is_empty());
+        assert!(super::read_entry(&exports).is_err());
+        fs::write(&desktop, "x".repeat(256 * 1024 + 1)).unwrap();
+        assert!(super::read_entry(&desktop).is_err());
         fs::write(&desktop, text).unwrap();
         let entries = super::flatpak_catalog_from("user", &root);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].title, "Maelstrom");
         assert_eq!(entries[0].icon, "org.libsdl.Maelstrom");
+        assert_eq!(
+            entries[0].startup_wm_class.as_deref(),
+            Some("maelstrom-game")
+        );
         assert!(super::matches_catalog_application(
             &entries[0],
             "Games",

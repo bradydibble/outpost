@@ -16,6 +16,7 @@ BuildRequires:  systemd-devel wayland-devel mesa-libgbm-devel
 BuildRequires:  glib2-devel cairo-devel libselinux-devel flatpak-devel
 BuildRequires:  coreutils findutils gawk grep tar gzip
 Requires:       systemd shadow-utils pam selinux-policy-devel policycoreutils-python-utils
+Requires:       cups-client /usr/bin/timeout
 Requires:       NetworkManager nftables wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
 Requires:       ptyxis firefox nautilus gnome-software hicolor-icon-theme
 # Commands and dynamically loaded services are not inferred from ELF linkage.

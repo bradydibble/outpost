@@ -11,6 +11,7 @@ pub const NAVIGATION: &[(&str, &str, &str)] = &[
     ("outpost-display-symbolic", "Display", "display"),
     ("outpost-audio-symbolic", "Audio", "audio"),
     ("outpost-network-symbolic", "Network", "network"),
+    ("printer-symbolic", "Printers", "printers"),
     ("outpost-time-symbolic", "Date & Time", "date-time"),
     ("outpost-keyboard-symbolic", "Keyboard & Input", "input"),
     ("outpost-battery-symbolic", "Power", "power"),
@@ -822,6 +823,22 @@ mod tests {
                 window.width()
             );
             let children = descendants(&page);
+            if matches!(name, "network" | "printers") {
+                let refresh = if name == "network" {
+                    "Refresh Ethernet"
+                } else {
+                    "Refresh printers"
+                };
+                assert!(
+                    children.iter().any(|w| {
+                        w.downcast_ref::<Button>().is_some_and(|b| {
+                            b.label().as_deref() == Some(refresh)
+                                && b.has_css_class("outpost-setting-action")
+                        })
+                    }),
+                    "{refresh} must use the Settings action style"
+                );
+            }
             for text in match name {
                 "input" => vec![
                     "Hot Corners",

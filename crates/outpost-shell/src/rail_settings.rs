@@ -217,6 +217,10 @@ mod tests {
     use super::*;
     use crate::overview::tests::{capture, descendants, settle, window};
 
+    fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
+        update_running_windows(workspace, container, path, &mut Default::default());
+    }
+
     #[test]
     fn small_rail_icons_remain_readable() {
         for size in RAIL_MIN_WIDTH..=RAIL_MAX_WIDTH {

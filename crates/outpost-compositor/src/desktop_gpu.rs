@@ -132,6 +132,9 @@ struct Flip {
     deadline: Option<Instant>,
     behind: bool,
 }
+fn pending_deadline(flips: &[Flip]) -> Option<Instant> {
+    flips.iter().filter_map(|f| f.deadline).min()
+}
 impl Flip {
     fn available(&mut self) -> Option<usize> {
         if self.deadline.is_some() {
@@ -240,7 +243,7 @@ impl DesktopGpu {
         }
     }
     pub fn deadline(&self) -> Option<Instant> {
-        self.flips.iter().filter_map(|f| f.deadline).min()
+        pending_deadline(&self.flips)
     }
     pub fn blocked(&self) -> bool {
         self.flips.iter().all(|f| f.deadline.is_some())
@@ -391,7 +394,7 @@ mod tests {
         let display = unsafe { EGLDisplay::new(gbm.clone()).unwrap() };
         let context = EGLContext::new(&display).unwrap();
         let mut renderer = unsafe { GlesRenderer::new(context).unwrap() };
-        for size in [(800, 500), (2880, 1800), (3840, 2160)] {
+        for size in [(800, 500), (2880, 1800), (3840, 2160), (5120, 2880)] {
             let size: Size<i32, Physical> = size.into();
             let buffer = allocate_scanout(&gbm, &display, size).unwrap();
             eprintln!("{size:?}: {:?}", Buffer::format(&buffer));
@@ -454,69 +457,88 @@ mod tests {
             .unwrap();
         eprintln!("GL renderer {name}");
         assert!(!name.contains("llvmpipe"));
-        let modes = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
-        let (size, tiles) = displays::layout(&modes).unwrap();
-        let mut scene: GlesTexture = renderer
-            .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
-            .unwrap();
-        let mut target = renderer.bind(&mut scene).unwrap();
-        let mut frame = renderer
-            .render(&mut target, size, Transform::Normal)
-            .unwrap();
-        frame
-            .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
-            .unwrap();
-        for tile in &tiles {
-            let mut r = tile.area;
-            r.size.w /= 2;
-            r.size.h /= 3;
-            frame.clear(Color32F::new(1., 0., 0., 1.), &[r]).unwrap();
-        }
-        frame.finish().unwrap().wait().unwrap();
-        drop(target);
-        for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
-            for reverse in 0..=usize::from(rotated) {
-                let tile = if reverse == 1 {
-                    tile.opposite_portrait()
-                } else {
-                    tile
-                };
-                let size = (i32::from(w), i32::from(h)).into();
-                let bo = allocate_scanout(&gbm, &display, size).unwrap();
-                let mut dmabuf = bo.export().unwrap();
-                let mut target = renderer.bind(&mut dmabuf).unwrap();
-                let mut frame = renderer
-                    .render(&mut target, size, Transform::Normal)
-                    .unwrap();
-                blit_head(&mut frame, &scene, tile).unwrap();
-                frame.finish().unwrap().wait().unwrap();
-                let data = renderer
-                    .copy_framebuffer(
-                        &target,
-                        Rectangle::from_size((size.w, size.h).into()),
-                        Fourcc::Argb8888,
-                    )
-                    .unwrap();
-                let pixels = renderer.map_texture(&data).unwrap();
-                let mut wrong = 0;
-                let (pixels, remainder) = pixels.as_chunks::<4>();
-                assert!(remainder.is_empty());
-                for (i, p) in pixels.iter().enumerate() {
-                    let (x, y) = (i as i32 % size.w, i as i32 / size.w);
-                    let (u, v) = if reverse == 1 {
-                        (size.h - 1 - y, x)
-                    } else if rotated {
-                        (y, size.w - 1 - x)
+        let portraits = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
+        let laptop = [(2880, 1800, false), (5120, 2880, false)];
+        let external = [(5120, 2880, false)];
+        for (modes, stacked) in [
+            (portraits.as_slice(), false),
+            (portraits.as_slice(), true),
+            (laptop.as_slice(), false),
+            ([laptop[1], laptop[0]].as_slice(), false),
+            (external.as_slice(), false),
+        ] {
+            let (mut size, mut tiles) = displays::layout(modes).unwrap();
+            if stacked {
+                // Offset the primary beneath both portrait screens. This also
+                // exercises a nonzero source Y in the final scanout shader.
+                tiles[0].area.loc = (160, 3840).into();
+                tiles[1].area.loc = (0, 1280).into();
+                tiles[2].area.loc = (1440, 0).into();
+                size = (3600, 5280).into();
+            }
+            let mut scene: GlesTexture = renderer
+                .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
+                .unwrap();
+            let mut target = renderer.bind(&mut scene).unwrap();
+            let mut frame = renderer
+                .render(&mut target, size, Transform::Normal)
+                .unwrap();
+            frame
+                .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
+                .unwrap();
+            for tile in &tiles {
+                let mut r = tile.area;
+                r.size.w /= 2;
+                r.size.h /= 3;
+                frame.clear(Color32F::new(1., 0., 0., 1.), &[r]).unwrap();
+            }
+            frame.finish().unwrap().wait().unwrap();
+            drop(target);
+            for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes.iter().copied()) {
+                for reverse in 0..=usize::from(rotated) {
+                    let tile = if reverse == 1 {
+                        tile.opposite_portrait()
                     } else {
-                        (x, y)
+                        tile
                     };
-                    let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
-                    if p[..3] != [0, 0, if red { 255 } else { 0 }] {
-                        wrong += 1;
+                    let size = (i32::from(w), i32::from(h)).into();
+                    let bo = allocate_scanout(&gbm, &display, size).unwrap();
+                    let mut dmabuf = bo.export().unwrap();
+                    let mut target = renderer.bind(&mut dmabuf).unwrap();
+                    let mut frame = renderer
+                        .render(&mut target, size, Transform::Normal)
+                        .unwrap();
+                    blit_head(&mut frame, &scene, tile).unwrap();
+                    frame.finish().unwrap().wait().unwrap();
+                    let data = renderer
+                        .copy_framebuffer(
+                            &target,
+                            Rectangle::from_size((size.w, size.h).into()),
+                            Fourcc::Argb8888,
+                        )
+                        .unwrap();
+                    let pixels = renderer.map_texture(&data).unwrap();
+                    let mut wrong = 0;
+                    let (pixels, remainder) = pixels.as_chunks::<4>();
+                    assert!(remainder.is_empty());
+                    assert_eq!(pixels.len(), size.w as usize * size.h as usize);
+                    for (i, p) in pixels.iter().enumerate() {
+                        let (x, y) = (i as i32 % size.w, i as i32 / size.w);
+                        let (u, v) = if reverse == 1 {
+                            (size.h - 1 - y, x)
+                        } else if rotated {
+                            (y, size.w - 1 - x)
+                        } else {
+                            (x, y)
+                        };
+                        let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
+                        if p[..3] != [0, 0, if red { 255 } else { 0 }] {
+                            wrong += 1;
+                        }
                     }
+                    eprintln!("{w}x{h} {:?} wrong={wrong}", tile.transform());
+                    assert_eq!(wrong, 0);
                 }
-                eprintln!("{w}x{h} {:?} wrong={wrong}", tile.transform());
-                assert_eq!(wrong, 0);
             }
         }
     }
@@ -616,6 +638,10 @@ mod tests {
             f.submitted(slot, now);
         }
         assert!(!fast.complete());
+        assert_eq!(
+            pending_deadline(&[fast, slow]),
+            Some(now + Duration::from_secs(1))
+        );
         assert_eq!(fast.available(), Some(0));
         fast.submitted(0, now);
         assert_eq!(slow.available(), None);

@@ -44,7 +44,10 @@ impl State {
             popup.send_popup_done();
         }
         for (window, rect) in &mut self.native_shell.windows {
-            *rect = native_shell_geometry(self.output.primary_size(), native_role(window));
+            *rect = self.output.on_primary(native_shell_geometry(
+                self.output.primary_size(),
+                native_role(window),
+            ));
             with_states(window.wl_surface(), |states| {
                 fractional_scale::with_fractional_scale(states, |fractional_scale| {
                     fractional_scale.set_preferred_scale(self.output.scale);
@@ -172,7 +175,10 @@ impl State {
         {
             return false;
         }
-        let geometry = native_shell_geometry(self.output.primary_size(), native_role(surface));
+        let geometry = self.output.on_primary(native_shell_geometry(
+            self.output.primary_size(),
+            native_role(surface),
+        ));
         surface.with_pending_state(|state| {
             state.states.set(xdg_toplevel::State::Activated);
             state.size = Some((geometry.width, geometry.height).into());
@@ -208,7 +214,7 @@ impl State {
         let (geometry, configured_local) = constrain_popup_geometry(
             CorePoint::new(f64::from(parent_origin.0), f64::from(parent_origin.1)),
             positioner.get_geometry(),
-            core_rect(self.output.primary_size()),
+            self.output.primary_rect(),
         );
         self.native_shell.popups.retain(|(p, _)| p != popup);
         self.native_shell.popups.push((popup.clone(), geometry));
