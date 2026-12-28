@@ -36,15 +36,21 @@ fn main() {
 struct HostPortal {
     pid: Option<u32>,
     attempts: std::collections::VecDeque<Instant>,
+    retry_at: Option<Instant>,
 }
 
 impl HostPortal {
     fn allow_start(&mut self, now: Instant) -> bool {
         self.attempts
             .retain(|t| now.duration_since(*t) < Duration::from_secs(30));
-        if self.pid.is_some() || self.attempts.len() >= 3 {
+        if self.pid.is_some() {
             return false;
         }
+        if self.attempts.len() >= 3 {
+            self.retry_at = Some(self.attempts[0] + Duration::from_secs(30));
+            return false;
+        }
+        self.retry_at = None;
         self.attempts.push_back(now);
         true
     }
@@ -61,7 +67,9 @@ impl HostPortal {
                 self.pid = Some(child.id());
                 children.push(child);
             }
-            Err(error) => eprintln!("could not launch host GTK portal: {error}"),
+            // A failed exec generates no child exit event. Schedule a retry
+            // without filling the supervisor's unread stderr pipe.
+            Err(_) => self.retry_at = Some(Instant::now() + Duration::from_secs(30)),
         }
     }
 }
@@ -88,9 +96,20 @@ fn host_portal_command(display: &OsStr) -> io::Result<Command> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    // SAFETY: the child only restores the signal mask before exec.
+    let supervisor = std::process::id();
+    // SAFETY: the child uses only signal-mask and process-control syscalls.
     unsafe {
-        cmd.pre_exec(unblock_child_exit_signal);
+        cmd.pre_exec(move || {
+            unblock_child_exit_signal()?;
+            #[cfg(target_os = "linux")]
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() as u32 != supervisor {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
     }
     Ok(cmd)
 }
@@ -106,7 +125,13 @@ fn host_portal_has_one_owner_and_bounded_restarts() {
     assert!(portal.allow_start(now));
     assert!(portal.allow_start(now));
     assert!(!portal.allow_start(now));
+    assert_eq!(portal.retry_at, Some(now + Duration::from_secs(30)));
+    assert_eq!(
+        wait_for_event(-1, None, -1, Some(now)).unwrap(),
+        SupervisorEvent::RetryPortal
+    );
     assert!(portal.allow_start(now + Duration::from_secs(30)));
+    assert_eq!(portal.retry_at, None);
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -159,7 +184,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             channel.as_raw_fd(),
             network_lease.as_ref().map(AsRawFd::as_raw_fd),
             child_events.as_raw_fd(),
+            host_portal.retry_at,
         )? {
+            SupervisorEvent::RetryPortal => {
+                host_portal.start(wayland_display.as_deref(), &mut children);
+                continue;
+            }
             SupervisorEvent::ChildExited => {
                 drain_child_exit_events(child_events.as_raw_fd())?;
                 continue;
@@ -358,12 +388,14 @@ enum SupervisorEvent {
     Control,
     LeaseLost,
     ChildExited,
+    RetryPortal,
 }
 
 fn wait_for_event(
     control: i32,
     lease: Option<i32>,
     child_events: i32,
+    retry_at: Option<Instant>,
 ) -> io::Result<SupervisorEvent> {
     let mut descriptors = [
         libc::pollfd {
@@ -383,8 +415,19 @@ fn wait_for_event(
         },
     ];
     loop {
+        let timeout = retry_at.map_or(-1, |deadline| {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            remaining
+                .as_nanos()
+                .div_ceil(1_000_000)
+                .min(i32::MAX as u128) as i32
+        });
         // SAFETY: descriptors is initialized and writable for the duration of poll.
-        let result = unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as _, -1) };
+        let result =
+            unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as _, timeout) };
+        if result == 0 {
+            return Ok(SupervisorEvent::RetryPortal);
+        }
         if result > 0 {
             if lease.is_some() && descriptors[1].revents != 0 {
                 return Ok(SupervisorEvent::LeaseLost);
@@ -1560,7 +1603,7 @@ Recommended applications:\n\
         // SAFETY: SIGCHLD is blocked on this test thread, so raise queues it for signalfd.
         assert_eq!(unsafe { libc::raise(libc::SIGCHLD) }, 0);
         assert_eq!(
-            wait_for_event(control[0], None, child_events.as_raw_fd())
+            wait_for_event(control[0], None, child_events.as_raw_fd(), None)
                 .expect("SIGCHLD should wake poll"),
             SupervisorEvent::ChildExited
         );

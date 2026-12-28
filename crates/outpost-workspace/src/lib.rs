@@ -1109,6 +1109,18 @@ mod tests {
         let received = receiver.receive().unwrap();
         assert_eq!(received.request, SupervisorRequest::StartHostPortal);
         assert!(received.wayland_socket.is_none() && received.response_socket.is_none());
+        send_record(
+            sender.as_raw_fd(),
+            SupervisorRequest::StartHostPortal,
+            Some(sender.as_raw_fd()),
+        )
+        .unwrap();
+        assert!(matches!(
+            receiver.receive(),
+            Err(ReceiveError::Protocol(
+                ProtocolError::UnexpectedWaylandSocket
+            ))
+        ));
         let record = SupervisorRequest::StartHostPortal.encode();
         assert!(SupervisorRequest::parse(&format!("{record} extra")).is_err());
     }
