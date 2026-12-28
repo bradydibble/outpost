@@ -1,0 +1,99 @@
+could not load cursor 'dnd-move'
+could not load cursor 'dnd-move'
+could not load cursor 'dnd-copy'
+could not load cursor 'dnd-copy'
+could not load cursor 'dnd-none'
+could not load cursor 'dnd-none'
+
+running 1 test
+background page construction: 10.375691ms
+test system_settings::tests::background_page_restores_selection_and_decodes_previews_off_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.05s
+
+
+running 1 test
+test system_settings::tests::saves_remain_responsive_and_restore_rejected_values ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 1.83s
+
+
+running 1 test
+test shortcuts::tests::recorder_captures_saves_clears_and_restores ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 1.39s
+
+
+running 1 test
+Outpost shell command failed: No such file or directory (os error 2)
+Outpost shell command failed: No such file or directory (os error 2)
+test system_settings::tests::audio_refreshes_without_reopening ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 1.44s
+
+
+running 1 test
+test wifi::tests::native_wifi_journey ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 2.79s
+
+
+running 1 test
+test panel_tests::settings_restore_page_and_scroll_after_reconstruction ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 5.05s
+
+
+running 1 test
+test panel_tests::files_restore_folder_sort_selection_and_scroll ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 4.64s
+
+
+running 1 test
+test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 2.14s
+
+
+running 1 test
+test panel_tests::rail_buttons_open_and_switch_popovers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 1.43s
+
+
+running 1 test
+test panel_tests::hot_corner_controls_follow_screen_positions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.73s
+
+
+running 1 test
+test panel_tests::global_panel_refits_when_logical_output_changes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.72s
+
+
+running 1 test
+test system_settings::tests::native_settings_widget_review ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 5.02s
+
+
+running 1 test
+test system_settings::tests::native_settings_widget_review ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 5.01s
+
+
+running 1 test
+test system_settings::tests::native_settings_widget_review ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 5.02s
+
+
+running 1 test
+test system_settings::tests::native_settings_widget_review ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 5.02s
+

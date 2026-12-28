@@ -149,3 +149,39 @@ system's authorization. Existing sources are preserved.
 This is the first functional management checkpoint. Automatic update scheduling,
 explicit Workspace-data deletion, authenticated enterprise-source qualification,
 and the full portal compatibility matrix remain under development.
+
+## Wi-Fi connections
+
+Open the Wi-Fi icon in the rail or Overview, or **Global Settings → Network**.
+Nearby networks show signal strength and security; the connected network appears
+first. Select **Connect**, enter the password if requested, and press Enter or
+**Connect**. Outpost waits for NetworkManager to confirm the connection. Successful
+connections are saved by NetworkManager and can reconnect automatically.
+
+**Refresh** scans for networks. **Join hidden network…** accepts the exact network
+name, security type and adapter. Open, WPA personal and WPA3 personal connections
+are supported. Enterprise/certificate setup still uses administrator network tools;
+existing compatible saved profiles can be activated.
+
+Expand **Saved networks** to reconnect or forget a profile. Forgetting requires
+confirmation and removes its saved credentials. Use **Disconnect** to leave the
+active network without forgetting it. If a saved password has changed, forget the
+profile and connect again with the new password. Cancelling a new connection removes
+its newly created profile when NetworkManager remains available.
+
+Network changes follow NetworkManager/Polkit authorization, Outpost's administrator
+`network-configuration` restriction and the Workspace's existing bus access. A
+hardware radio block must be released with the device's switch or airplane-mode
+control. Network configuration affects the host connection, not just one Workspace.
+
+For manual shared-password setup in a Host Access terminal:
+
+```sh
+sudo nmcli radio wifi on
+nmcli device wifi list
+sudo nmcli --ask device wifi connect "Office Wi-Fi"
+```
+
+Use `sudo nmtui` for a terminal menu if it is installed. The `--ask` option prompts
+for the password without placing it in shell history. Wi-Fi association does not
+necessarily mean Internet access; captive portals may still require browser sign-in.

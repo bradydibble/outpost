@@ -22,13 +22,6 @@ impl AudioState {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkState {
-    pub enabled: bool,
-    pub connected: bool,
-    pub name: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BatteryState {
     Present { percent: u8, status: String },
     NotPresent,
@@ -67,28 +60,6 @@ pub fn parse_audio_state(output: &str) -> Option<AudioState> {
     Some(AudioState {
         percent: (fraction.clamp(0.0, 1.5) * 100.0).round() as u8,
         muted: line.contains("[MUTED]"),
-    })
-}
-
-pub fn parse_network_state(output: &str) -> Option<NetworkState> {
-    let mut lines = output.lines();
-    let enabled = match lines.next()?.trim() {
-        "enabled" => true,
-        "disabled" => false,
-        _ => return None,
-    };
-    let name = lines.find_map(|line| {
-        let mut fields = line.splitn(3, ':');
-        let kind = fields.next()?;
-        let state = fields.next()?;
-        let connection = fields.next()?.trim();
-        (kind == "wifi" && state == "connected" && !connection.is_empty() && connection != "--")
-            .then(|| connection.to_owned())
-    });
-    Some(NetworkState {
-        enabled,
-        connected: name.is_some(),
-        name,
     })
 }
 
@@ -208,26 +179,6 @@ mod tests {
             })
         );
         assert_eq!(parse_audio_state("not a volume"), None);
-    }
-
-    #[test]
-    fn network_output_distinguishes_disabled_disconnected_and_connected() {
-        assert_eq!(
-            parse_network_state("disabled\n--\n"),
-            Some(NetworkState {
-                enabled: false,
-                connected: false,
-                name: None
-            })
-        );
-        assert_eq!(
-            parse_network_state("enabled\nethernet:connected:Wired\nwifi:connected:Outpost Lab\n"),
-            Some(NetworkState {
-                enabled: true,
-                connected: true,
-                name: Some("Outpost Lab".into())
-            })
-        );
     }
 
     #[test]

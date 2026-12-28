@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires isolated GTK and private system-control fixtures"]
-    fn audio_and_wifi_refresh_without_reopening() {
+    fn audio_refreshes_without_reopening() {
         let directory = PathBuf::from(env::var("OUTPOST_SYSTEM_TEST_DIR").unwrap());
         assert!(
             env::var("PATH")
@@ -768,23 +768,6 @@ mod tests {
         settle();
         assert_eq!(volume.value(), 65.0);
         fs::remove_file(directory.join("reject")).unwrap();
-        let (wifi, _) = wifi_panel();
-        settle();
-        let toggle = descendants(wifi.upcast_ref())
-            .into_iter()
-            .find_map(|w| {
-                w.downcast::<Button>()
-                    .ok()
-                    .filter(|b| b.label().as_deref() == Some("Turn Wi-Fi off"))
-            })
-            .unwrap();
-        assert!(toggle.is_sensitive());
-        toggle.emit_clicked();
-        settle();
-        assert_eq!(toggle.label().as_deref(), Some("Turn Wi-Fi on"));
-        toggle.emit_clicked();
-        settle();
-        assert_eq!(toggle.label().as_deref(), Some("Turn Wi-Fi off"));
     }
 
     #[test]

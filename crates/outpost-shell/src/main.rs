@@ -25,7 +25,7 @@ use gtk::{
     ToggleButton, gdk, gio, glib, pango, prelude::*,
 };
 use outpost_tokens::{Appearance, RAIL_WIDTH};
-use system_status::{BatteryState, parse_audio_state, parse_network_state, read_battery_state};
+use system_status::{BatteryState, parse_audio_state, read_battery_state};
 
 mod applications;
 mod background_preview;
@@ -38,6 +38,7 @@ mod shortcuts;
 mod system_settings;
 mod system_status;
 mod ui;
+mod wifi;
 mod workflows;
 mod workspace_creation;
 
@@ -3668,7 +3669,6 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         for page in [&audio_page, &network_page, &power_page] {
             page.add_css_class("outpost-settings-status");
         }
-        network_page.append(&information_row("Connections", "Connection setup is not available here yet. Manage saved connections with the system network tools."));
         power_page.append(&idle_settings::power_settings());
     }
     let date_time_page = if system {
@@ -5342,122 +5342,7 @@ fn request_clipboard_image(workspace: usize, id: &str) -> Result<Vec<u8>, String
 }
 
 fn wifi_panel() -> (GtkBox, Rc<dyn Fn()>) {
-    let panel = ui::small_panel("Wi-Fi", "NetworkManager connection");
-    let network = Label::new(Some("Checking…"));
-    network.add_css_class("outpost-status-value");
-    network.set_halign(Align::Start);
-    network.set_wrap(true);
-    panel.append(&network);
-    let detail = Label::new(Some("Reading the current connection"));
-    detail.add_css_class("outpost-card-detail");
-    detail.set_halign(Align::Start);
-    detail.set_wrap(true);
-    panel.append(&detail);
-    let toggle = Button::with_label("Turn Wi-Fi off");
-    toggle.add_css_class("outpost-status-action");
-    toggle.set_sensitive(false);
-    let enabled = Rc::new(Cell::new(false));
-    panel.append(&toggle);
-    let busy = Rc::new(Cell::new(false));
-    let refresh: Rc<dyn Fn()> = Rc::new({
-        let network = network.clone();
-        let detail = detail.clone();
-        let toggle = toggle.clone();
-        let enabled = enabled.clone();
-        let busy = busy.clone();
-        move || {
-            if busy.replace(true) {
-                return;
-            }
-            network.set_text("Checking…");
-            detail.set_text("Reading the current connection");
-            toggle.set_sensitive(false);
-            run_system_command(&["nmcli", "-t", "-f", "WIFI", "general"], {
-                let network = network.clone();
-                let detail = detail.clone();
-                let toggle = toggle.clone();
-                let enabled = Rc::clone(&enabled);
-                let busy = busy.clone();
-                move |radio| match radio {
-                    Ok(radio) => run_system_command(
-                        &["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"],
-                        move |devices| {
-                            busy.set(false);
-                            let Ok(devices) = devices else {
-                                network.set_text("Network state unavailable");
-                                detail.set_text("Could not read network devices. Try Refresh.");
-                                return;
-                            };
-                            let combined = format!("{}\n{}", radio.trim(), devices);
-                            if let Some(state) = parse_network_state(&combined) {
-                                enabled.set(state.enabled);
-                                toggle.set_label(if state.enabled {
-                                    "Turn Wi-Fi off"
-                                } else {
-                                    "Turn Wi-Fi on"
-                                });
-                                toggle.set_sensitive(true);
-                                if state.connected {
-                                    network.set_text(state.name.as_deref().unwrap_or("Connected"));
-                                    detail.set_text("Connected through NetworkManager");
-                                } else if state.enabled {
-                                    network.set_text("Not connected");
-                                    detail.set_text("Wi-Fi is on, with no active connection");
-                                } else {
-                                    network.set_text("Wi-Fi off");
-                                    detail.set_text("Wireless networking is disabled");
-                                }
-                            } else {
-                                network.set_text("Network state unavailable");
-                                detail.set_text("NetworkManager returned an unreadable response");
-                            }
-                        },
-                    ),
-                    Err(_) => {
-                        busy.set(false);
-                        network.set_text("Network service unavailable");
-                        detail.set_text("NetworkManager is not available in this session");
-                    }
-                }
-            });
-        }
-    });
-    toggle.connect_clicked({
-        let refresh = refresh.clone();
-        let busy = busy.clone();
-        move |button| {
-            if busy.replace(true) {
-                return;
-            }
-            let action = if enabled.get() { "off" } else { "on" };
-            button.set_sensitive(false);
-            detail.set_text("Updating Wi-Fi…");
-            let button = button.clone();
-            let detail = detail.clone();
-            let busy = busy.clone();
-            let refresh = refresh.clone();
-            run_system_command(&["nmcli", "radio", "wifi", action], move |result| {
-                busy.set(false);
-                match result {
-                    Ok(_) => refresh(),
-                    Err(error) => {
-                        detail.set_text(&format!("Wi-Fi could not be changed · {error}"));
-                        button.set_sensitive(true);
-                    }
-                }
-            });
-        }
-    });
-    let retry = Button::with_label("Refresh network status");
-    retry.add_css_class("outpost-setting-action");
-    retry.set_halign(Align::Start);
-    retry.connect_clicked({
-        let refresh = refresh.clone();
-        move |_| refresh()
-    });
-    panel.append(&retry);
-    refresh();
-    (panel, refresh)
+    wifi::panel()
 }
 
 fn refresh_battery_icon(button: &Button, root: &Path) {

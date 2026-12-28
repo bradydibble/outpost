@@ -1,3 +1,21 @@
+# Wi-Fi configuration ready for review
+
+Active gate: [Native Wi-Fi configuration](gates-todo/6.99-wifi-configuration/GATE.md).
+Owner approved implementation and confirmed shared-password networks. Worktree
+outpost-wifi, branch hdae/wifi-configuration from main 240169d; original checkout
+preserved. Implementation commit 0dfa7e6 plus follow-up verification/documentation.
+Native Rocky build, strict Clippy, 68 portable tests and isolated GTK Wi-Fi/Settings
+journeys pass. Read-only real NetworkManager inventory succeeds (zero Wi-Fi adapters).
+See the gate evidence for the themed native capture, commands and limitations.
+Gate is partial: physical association, restart persistence, pointer/keyboard and
+owner visual acceptance remain pending. Owner-authorized RTX deployment of
+`f1e63db` completed at `10.10.1.201`; clean mock build and RPM integrity passed,
+OLM is active with zero restarts, and Wi-Fi remains connected. See the gate
+deployment evidence. No push or PR performed.
+Exact next action: owner logs in and reviews physical Wi-Fi UI and association.
+No live network configuration was changed during deployment.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
 # Full Flatpak branch authorized for pull request
 
 Owner confirmed the deployed LTris fullscreen correction and requested a PR,

@@ -1,0 +1,101 @@
+   Compiling outpost-shell v0.1.0 (/tmp/outpost-wifi-review/crates/outpost-shell)
+    Finished `test` profile [unoptimized] target(s) in 2.59s
+     Running unittests src/main.rs (crates/outpost-shell/target/debug/build/outpost-shell/065ac1773389522e/out/outpost_shell-065ac1773389522e)
+
+running 93 tests
+test applications::tests::native_storefront_navigation_and_full_catalog_search ... ignored, requires isolated native GTK display
+test applications::tests::categories_use_metadata_not_names ... ok
+test overview::tests::native_overview_controls ... ignored, requires tools/test-overview-ui.sh: private Wayland display and real pointer/key input
+test overview::tests::native_overview_status_popovers ... ignored, requires isolated native GTK display
+test file_client::tests::parses_bounded_errors_and_rejects_malformed_records ... ok
+test file_client::tests::parses_locations_and_non_utf8_entries_without_path_loss ... ok
+test panel_state::tests::malformed_state_is_ignored ... ok
+test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites ... ignored, requires isolated native GTK display
+test panel_tests::files_restore_folder_sort_selection_and_scroll ... ignored, requires isolated native GTK display and mock file service
+test panel_tests::global_panel_refits_when_logical_output_changes ... ignored, requires isolated native GTK display and config
+test panel_tests::hot_corner_controls_follow_screen_positions ... ignored, requires isolated native GTK display and config
+test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags ... ignored, requires isolated native GTK display and config
+test panel_tests::rail_buttons_open_and_switch_popovers ... ignored, requires isolated native GTK display and config
+test panel_tests::settings_restore_page_and_scroll_after_reconstruction ... ignored, requires isolated native GTK display and config
+test rail_settings::tests::native_battery_icon_tracks_capacity_charging_and_removal ... ignored, requires isolated GTK display
+test rail_settings::tests::native_rail_edges_and_sizes ... ignored, requires private tools/test-overview-ui.sh
+test rail_settings::tests::native_rail_shrinks_with_settings_open ... ignored, requires private tools/test-overview-ui.sh
+test rail_settings::tests::native_running_window_focus_updates_without_replacing_buttons ... ignored, requires private tools/test-overview-ui.sh
+test rail_settings::tests::native_running_window_hover_commands_preserve_click_activation ... ignored, requires isolated GTK display
+test rail_settings::tests::native_size_choices ... ignored, requires private tools/test-overview-ui.sh
+test rail_settings::tests::native_volume_icon_tracks_published_sink_state ... ignored, requires isolated GTK display
+test shortcuts::tests::recorder_captures_saves_clears_and_restores ... ignored, requires an isolated GTK display and OUTPOST_SHORTCUT_TEST=1
+test panel_state::tests::navigation_round_trip_and_scope_are_independent ... ok
+test rail_settings::tests::small_rail_icons_remain_readable ... ok
+test system_settings::tests::audio_refreshes_without_reopening ... ignored, requires isolated GTK and private system-control fixtures
+test system_settings::tests::background_page_restores_selection_and_decodes_previews_off_thread ... ignored, requires isolated native GTK display
+test system_settings::tests::native_settings_widget_review ... ignored, requires a native GTK display; exports review images when requested
+test system_settings::tests::saves_remain_responsive_and_restore_rejected_values ... ignored, requires isolated GTK display and OUTPOST_SETTINGS_TEST=1
+test shortcuts::tests::shortcut_names_are_readable_without_a_display ... ok
+test system_settings::tests::system_navigation_contains_only_session_settings ... ok
+test system_status::tests::audio_output_normalizes_volume_and_mute ... ok
+test system_status::tests::battery_icons_follow_charge_level_and_power_state ... ok
+test system_status::tests::volume_icons_follow_level_and_mute_overrides_level ... ok
+test tests::application_notifications_use_bounded_versioned_commands ... ok
+test system_status::tests::battery_reader_excludes_peripherals_before_reading_their_charge ... ok
+test system_status::tests::battery_reader_reports_real_or_absent_hardware ... ok
+test tests::background_import_rejects_links_corruption_and_oversized_sources ... ok
+test tests::binary_preference_defaults_share_the_right_hand_position ... ok
+test tests::clipboard_previews_decode_bounded_utf8_hex ... ok
+test tests::clock_formats_use_the_selected_hour_cycle_without_meridiem_labels ... ok
+test tests::compact_status_controls_are_smaller_and_never_request_a_backdrop ... ok
+test tests::desktop_zoom_snaps_and_synchronizes_only_supported_steps ... ok
+test tests::failed_file_copy_and_move_operations_prepare_visible_notifications ... ok
+test tests::background_imports_are_bounded_deduplicated_and_source_independent ... ok
+test tests::file_list_columns_are_sortable_resizable_and_reorderable ... ok
+test tests::file_open_debounce_blocks_only_the_same_gesture ... ok
+test tests::files_and_settings_use_outpost_precision_outline_icons ... ok
+test tests::first_party_application_icons_share_the_outpost_family_contract ... ok
+test tests::path_suggestions_exclude_exact_matches_and_remain_bounded ... ok
+test tests::path_suggestions_query_the_directory_being_completed ... ok
+test tests::precision_outline_icons_share_the_embedded_geometry_contract ... ok
+test tests::preference_controls_emit_the_versioned_shell_protocol ... ok
+test tests::application_scale_uses_the_three_named_density_presets ... ok
+test tests::rail_icons_are_embedded_symbolic_svg_resources ... ok
+test tests::rail_panel_popovers_do_not_add_a_pointer_offset ... ok
+test tests::rail_panels_share_stable_crossfade_contract_without_close_controls ... ok
+test tests::running_window_state_keeps_each_window_as_a_distinct_rail_item ... ok
+test tests::saved_background_choices_take_precedence_over_launch_environment ... ok
+test tests::shell_accepts_every_positive_workspace_number ... ok
+test tests::shell_preferences_resolve_only_the_current_workspace ... ok
+test tests::shell_response_distinguishes_success_failure_and_invalid_data ... ok
+test tests::standard_desktop_color_scheme_selects_the_shell_palette ... ok
+test tests::file_drags_publish_a_standard_escaped_uri_list ... ok
+test tests::standard_file_clipboards_preserve_copy_and_move_intent ... ok
+test tests::settings_stack_sizes_to_each_visible_page ... ok
+test tests::workspace_settings_exclude_global_controls ... ok
+test tests::workspace_background_catalog_is_a_nested_page_with_import ... ok
+test tests::workspace_rail_ends_with_status_tray_then_clock_and_has_no_power_control ... ok
+test ui::resize_tests::resize_hits_only_edges_and_corners ... ok
+test wifi::tests::native_wifi_journey ... ignored, requires isolated GTK display and dbus-daemon; never uses the system network
+test wifi::tests::inventory_handles_missing_service_device_and_hardware_block ... ok
+test wifi::tests::open_and_enhanced_open_do_not_include_secrets ... ok
+test wifi::tests::real_networkmanager_inventory_read_only ... ignored, read-only verification against the Linux system NetworkManager
+test wifi::tests::inventory_prefers_connected_bssid_and_deduplicates_per_adapter ... ok
+test wifi::tests::rejects_invalid_credentials_and_ssids_without_echoing_secret ... ok
+test wifi::tests::personal_settings_preserve_ssid_and_secrets_in_typed_dbus_payload ... ok
+test wifi::tests::security_flags_never_downgrade_enterprise_or_wep_to_open ... ok
+test wifi::tests::saved_network_security_matches_without_reading_secrets ... ok
+test workflows::tests::application_filter_combines_category_and_query ... ok
+test workflows::tests::every_search_result_has_an_explicit_action ... ok
+test workflows::tests::editor_uses_the_concise_launcher_name ... ok
+test workflows::tests::files_catalog_entry_targets_the_outpost_files_panel ... ok
+test workflows::tests::favorites_follow_display_order_after_starring_and_unstarring ... ok
+test workflows::tests::first_party_launchers_use_the_outpost_application_icon_family ... ok
+test workflows::tests::games_filter_includes_builtin_and_installed_games ... ok
+test workflows::tests::installed_outpost_catalog_is_reloaded_from_desktop_configuration ... ok
+test workflows::tests::installed_search_includes_apps_outside_favorites ... ok
+test workflows::tests::only_browser_and_editor_accept_file_drops ... ok
+test workflows::tests::flatpak_exports_refresh_and_keep_scoped_launch_identity ... ok
+test workflows::tests::workspace_search_matches_titles_and_keywords ... ok
+test workspace_creation::tests::native_workspace_wizard ... ignored, requires private tools/test-overview-ui.sh with OUTPOST_UI_TEST_FILTER
+test workspace_creation::tests::malformed_workspace_offers_are_rejected ... ok
+test background_preview::tests::previews_are_bounded_and_preserve_aspect_ratio ... ok
+
+test result: ok. 68 passed; 0 failed; 25 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
