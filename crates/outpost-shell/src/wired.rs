@@ -20,7 +20,8 @@ struct Port {
     available: bool,
 }
 fn ports(text: &str) -> Vec<Port> {
-    text.split("GENERAL.DEVICE:")
+    format!("\n{text}")
+        .split("\nGENERAL.DEVICE:")
         .skip(1)
         .filter_map(|chunk| {
             let name = chunk.lines().next()?;
@@ -77,6 +78,9 @@ fn ports(text: &str) -> Vec<Port> {
         .collect()
 }
 fn refresh(list: &GtkBox, action: Option<(String, bool)>) {
+    if !list.is_sensitive() {
+        return;
+    }
     let weak = list.downgrade();
     settings_work(
         list,
@@ -146,6 +150,9 @@ pub fn page() -> (GtkBox, Rc<dyn Fn()>) {
     let (wifi, update) = wifi_panel();
     let list = GtkBox::new(Orientation::Vertical, 6);
     let button = settings_action("Refresh Ethernet");
+    list.bind_property("sensitive", &button, "sensitive")
+        .sync_create()
+        .build();
     button.set_halign(Align::Start);
     let weak = list.downgrade();
     button.connect_clicked(move |_| {
@@ -167,9 +174,10 @@ pub fn page() -> (GtkBox, Rc<dyn Fn()>) {
 #[test]
 fn filters_unmanaged_and_wireless_adapters() {
     let rows = ports(
-        "GENERAL.DEVICE:eno1\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nWIRED-PROPERTIES.CARRIER:on\nIP6.ADDRESS[1]:fe80::1/64\nGENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.STATE:30\nGENERAL.DEVICE:veth0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:10\n",
+        "GENERAL.DEVICE:eno1\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:GENERAL.DEVICE:lab\nWIRED-PROPERTIES.CARRIER:on\nIP6.ADDRESS[1]:fe80::1/64\nGENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.STATE:30\nGENERAL.DEVICE:veth0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:10\n",
     );
     assert_eq!(rows.len(), 1);
+    assert!(rows[0].detail.contains("GENERAL.DEVICE:lab"));
     assert!(rows[0].active && rows[0].available && rows[0].detail.contains("fe80::1"));
 }
 

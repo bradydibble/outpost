@@ -9,7 +9,8 @@ struct Printer {
     default: bool,
 }
 fn cups(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new(program)
+    let output = std::process::Command::new("/usr/bin/timeout")
+        .args(["--kill-after=1s", "5s", program])
         .args(args)
         .env("LC_ALL", "C")
         .output()
@@ -17,8 +18,20 @@ fn cups(program: &str, args: &[&str]) -> Result<String, String> {
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         Ok(text)
+    } else if matches!(output.status.code(), Some(124 | 137)) {
+        Err("The print service did not respond in time.".into())
     } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        let error = String::from_utf8_lossy(&output.stderr);
+        let detail = if error.trim().is_empty() {
+            text.trim()
+        } else {
+            error.trim()
+        };
+        Err(if detail.is_empty() {
+            format!("CUPS client failed ({})", output.status)
+        } else {
+            detail.to_owned()
+        })
     }
 }
 fn queues(status: &str, default: &str, jobs: &str) -> Vec<Printer> {
@@ -54,6 +67,9 @@ fn queues(status: &str, default: &str, jobs: &str) -> Vec<Printer> {
         .collect()
 }
 fn refresh(list: &GtkBox, select: Option<String>) {
+    if !list.is_sensitive() {
+        return;
+    }
     let weak = list.downgrade();
     settings_work(
         list,
@@ -118,6 +134,9 @@ pub fn page() -> GtkBox {
     let list = GtkBox::new(Orientation::Vertical, 8);
     page.append(&list);
     let button = settings_action("Refresh printers");
+    list.bind_property("sensitive", &button, "sensitive")
+        .sync_create()
+        .build();
     button.set_halign(Align::Start);
     button.connect_clicked(move |_| refresh(&list, None));
     page.append(&button);
@@ -145,7 +164,7 @@ fn inventory() -> Result<Vec<Printer>, String> {
             Err(e)
         }
     })?;
-    let default = cups("/usr/bin/lpstat", &["-d"]).unwrap_or_default();
+    let default = cups("/usr/bin/lpstat", &["-d"]).or_else(no_default)?;
     let jobs = cups("/usr/bin/lpstat", &["-o"])?;
     Ok(queues(&status, &default, &jobs))
 }
@@ -156,4 +175,21 @@ fn real_printers_inventory() {
     for item in rows {
         println!("{}", item.name);
     }
+}
+
+fn no_default(error: String) -> Result<String, String> {
+    match error.trim() {
+        "no system default destination" | "lpstat: No system default destination." => {
+            Ok(String::new())
+        }
+        _ => Err(error),
+    }
+}
+#[test]
+fn default_lookup_preserves_service_errors() {
+    assert_eq!(
+        no_default("no system default destination".into()),
+        Ok(String::new())
+    );
+    assert!(no_default("Scheduler is not running".into()).is_err());
 }
