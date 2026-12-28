@@ -182,6 +182,20 @@ impl Workspace {
     pub fn work_area(&self) -> Rect {
         self.monitor_work(0)
     }
+    pub(crate) fn modal_scrims(&self) -> impl Iterator<Item = Rect> + '_ {
+        // Only a visible fullscreen window on the primary covers the rail.
+        let cover_rail = self.windows.values().any(|window| {
+            window.fullscreen == Some(0) && !window.minimized && self.on_desktop(window)
+        });
+        (0..self.monitors.len()).map(move |index| {
+            if index == 0 && cover_rail {
+                self.primary_output()
+            } else {
+                self.monitor_work(index)
+            }
+        })
+    }
+
     fn monitor_work(&self, index: usize) -> Rect {
         let o = self.monitors[index].1;
         if index != 0 {

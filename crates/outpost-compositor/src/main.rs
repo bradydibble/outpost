@@ -12674,8 +12674,14 @@ where
     }
     if modal_present {
         let scrim_color = outpost_tokens::Color(4, 5, 6, 184).as_srgba_f32();
-        let scrim = solid_color_rect_element(workspace.work_area(), scale, scrim_color);
-        draw_render_elements::<R, _, _>(&mut frame, scale, &[scrim], &[damage])?;
+        for entry in scene
+            .entries()
+            .iter()
+            .filter(|entry| entry.target == SceneTarget::Scrim)
+        {
+            let scrim = solid_color_rect_element(entry.geometry, scale, scrim_color);
+            draw_render_elements::<R, _, _>(&mut frame, scale, &[scrim], &[damage])?;
+        }
         draw_render_elements(&mut frame, scale, &modal_elements, &[damage])?;
     }
     frame.finish()?.wait()?;

@@ -98,19 +98,11 @@ impl Workspace {
                 }),
         );
         if let Some((surface, geometry)) = self.modal() {
-            entries.push(SceneEntry {
+            entries.extend(self.modal_scrims().map(|geometry| SceneEntry {
                 target: SceneTarget::Scrim,
-                geometry: if self
-                    .stack()
-                    .iter()
-                    .any(|id| self.is_fullscreen(*id) && self.is_minimized(*id) == Some(false))
-                {
-                    self.output()
-                } else {
-                    self.work_area()
-                },
+                geometry,
                 accepts_pointer: true,
-            });
+            }));
             entries.push(SceneEntry {
                 target: SceneTarget::Modal(surface),
                 geometry,
