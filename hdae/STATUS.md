@@ -1,3 +1,15 @@
+# Workspace GUI regressions — implementation authorized
+
+Active gate: [Workspace creation and GUI regression suite](gates-todo/6.995-gui-workspace-regressions/GATE.md).
+Owner approved workspace correction followed by actual GUI lifecycle tests, on
+hdae/gui-workspace-regressions from main 15398ab. Existing wizard tests fake the
+backend response and do not prove a real Workspace starts. Diagnosis is pending;
+the retained VM runs 0c182e3 and the last known laptop SSH address is unreachable.
+Next: reproduce with the production launch path in a disposable desktop, fix the
+confirmed cause, then implement the approved GUI suite. Stop for owner review;
+no laptop deployment, push, merge or gate closure authorized.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
 # Wi-Fi configuration ready for review
 
 Active gate: [Native Wi-Fi configuration](gates-todo/6.99-wifi-configuration/GATE.md).
