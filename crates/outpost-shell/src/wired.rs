@@ -112,12 +112,9 @@ fn refresh(list: &GtkBox, action: Option<(String, bool)>) {
                 ));
             }
             for port in ports {
-                let row = GtkBox::new(Orientation::Horizontal, 8);
-                let info = information_row(&port.name, &port.detail);
-                info.set_hexpand(true);
-                row.append(&info);
+                let row = device_row(&port.name, &port.detail);
                 if port.available && wifi::configuration_allowed() {
-                    let button = Button::with_label(if port.active {
+                    let button = settings_action(if port.active {
                         "Disconnect…"
                     } else {
                         "Connect"
@@ -148,7 +145,7 @@ pub fn page() -> (GtkBox, Rc<dyn Fn()>) {
     );
     let (wifi, update) = wifi_panel();
     let list = GtkBox::new(Orientation::Vertical, 6);
-    let button = Button::with_label("Refresh Ethernet");
+    let button = settings_action("Refresh Ethernet");
     button.set_halign(Align::Start);
     let weak = list.downgrade();
     button.connect_clicked(move |_| {

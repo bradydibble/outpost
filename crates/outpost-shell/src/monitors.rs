@@ -101,11 +101,6 @@ fn snap(displays: &[Display], index: usize, x: i32, y: i32) -> (i32, i32) {
     }
     (best.1, best.2)
 }
-fn action(label: &str) -> Button {
-    let b = Button::with_label(label);
-    b.add_css_class("outpost-setting-action");
-    b
-}
 fn dropdown(items: Vec<String>, current: usize, change: impl Fn(usize) + 'static) -> gtk::DropDown {
     let d = gtk::DropDown::from_strings(&items.iter().map(String::as_str).collect::<Vec<_>>());
     d.set_selected(current as u32);
@@ -150,7 +145,7 @@ fn load(root: &GtkBox) {
     );
 }
 fn reload_button(root: &GtkBox, bar: &GtkBox) {
-    let b = action("Refresh");
+    let b = settings_action("Refresh");
     let weak = root.downgrade();
     b.connect_clicked(move |_| {
         if let Some(root) = weak.upgrade() {
@@ -163,9 +158,9 @@ fn confirmation(root: &GtkBox) {
     root_status(root, "Applying display settings…");
     let label = root.first_child().unwrap().downcast::<Label>().unwrap();
     let bar = row();
-    let keep = action("Keep changes");
+    let keep = settings_action("Keep changes");
     keep.set_sensitive(false);
-    let revert = action("Revert");
+    let revert = settings_action("Revert");
     bar.append(&keep);
     bar.append(&revert);
     root.append(&bar);
@@ -276,7 +271,7 @@ impl Editor {
                 }
             },
         ));
-        let primary = action(if i == 0 { "Primary" } else { "Make primary" });
+        let primary = settings_action(if i == 0 { "Primary" } else { "Make primary" });
         primary.set_sensitive(i != 0);
         let weak = Rc::downgrade(self);
         primary.connect_clicked(move |_| {
@@ -362,7 +357,7 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
         area: area.clone(),
         fields: GtkBox::new(Orientation::Vertical, 6),
         status: Label::new(None),
-        apply: action("Test layout"),
+        apply: settings_action("Test layout"),
         drag: Cell::new(None),
     });
     e.status.set_wrap(true);
@@ -451,7 +446,7 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
     root.append(&e.fields);
     root.append(&e.status);
     let bar = row();
-    let arrange = action("Arrange in row");
+    let arrange = settings_action("Arrange in row");
     let weak = Rc::downgrade(&e);
     arrange.connect_clicked(move |_| {
         if let Some(e) = weak.upgrade() {

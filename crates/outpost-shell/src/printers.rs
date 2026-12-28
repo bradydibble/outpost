@@ -87,14 +87,11 @@ fn refresh(list: &GtkBox, select: Option<String>) {
                 ));
             }
             for printer in printers {
-                let row = GtkBox::new(Orientation::Horizontal, 10);
-                let info = information_row(
+                let row = device_row(
                     &printer.name,
                     &format!("{} · {} pending jobs", printer.state, printer.jobs),
                 );
-                info.set_hexpand(true);
-                row.append(&info);
-                let button = Button::with_label(if printer.default {
+                let button = settings_action(if printer.default {
                     "Default"
                 } else {
                     "Set default"
@@ -120,7 +117,7 @@ pub fn page() -> GtkBox {
     );
     let list = GtkBox::new(Orientation::Vertical, 8);
     page.append(&list);
-    let button = Button::with_label("Refresh printers");
+    let button = settings_action("Refresh printers");
     button.set_halign(Align::Start);
     button.connect_clicked(move |_| refresh(&list, None));
     page.append(&button);

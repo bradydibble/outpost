@@ -3849,9 +3849,29 @@ fn settings_page(title: &str, detail: &str) -> GtkBox {
     page
 }
 
-fn information_row(title: &str, detail: &str) -> GtkBox {
-    let row = GtkBox::new(Orientation::Vertical, 4);
+fn settings_action(label: &str) -> Button {
+    let b = Button::with_label(label);
+    b.add_css_class("outpost-setting-action");
+    b
+}
+
+fn device_row(title: &str, detail: &str) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
     row.add_css_class("outpost-setting-row");
+    let info = information_content(title, detail);
+    info.set_hexpand(true);
+    row.append(&info);
+    row
+}
+
+fn information_row(title: &str, detail: &str) -> GtkBox {
+    let row = information_content(title, detail);
+    row.add_css_class("outpost-setting-row");
+    row
+}
+
+fn information_content(title: &str, detail: &str) -> GtkBox {
+    let row = GtkBox::new(Orientation::Vertical, 4);
     let title = Label::new(Some(title));
     title.add_css_class("outpost-setting-title");
     title.set_halign(Align::Start);
