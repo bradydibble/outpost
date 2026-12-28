@@ -75,25 +75,43 @@ fn resolve_name(
     FALLBACK.into()
 }
 
-// Keep only the identities in this Workspace. A focus/title update never scans exports.
+// Cache exports independently of client-supplied IDs. Rotating an ID must
+// not trigger repeated directory scans. Keep resolved names only while in use.
 #[derive(Default)]
-pub(super) struct Cache(HashMap<String, String>);
+pub(super) struct Cache {
+    names: HashMap<String, String>,
+    catalog: Vec<CatalogApplication>,
+    loaded: Option<std::time::Instant>,
+}
 impl Cache {
     pub(super) fn resolve(&mut self, entries: &mut [RunningWindow]) {
-        self.0.retain(|id, _| entries.iter().any(|e| &e.icon == id));
-        let mut apps = None;
+        let active: std::collections::HashSet<_> =
+            entries.iter().map(|e| e.icon.as_str()).collect();
+        self.names.retain(|id, _| active.contains(id.as_str()));
+        let expired = self
+            .loaded
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+        if expired {
+            // Retry unresolved aliases after an app is installed or updated.
+            self.names
+                .retain(|id, icon| icon != FALLBACK || id == FALLBACK);
+        }
+        if expired && self.names.len() < active.len() {
+            register_paths();
+            self.catalog = workflows::flatpak_installations()
+                .into_iter()
+                .flat_map(|(scope, root)| workflows::flatpak_catalog_from(&scope, &root))
+                .collect();
+            self.loaded = Some(std::time::Instant::now());
+        }
         for entry in entries {
-            let icon = self.0.entry(entry.icon.clone()).or_insert_with_key(|id| {
-                let apps = apps.get_or_insert_with(|| {
-                    register_paths();
-                    workflows::flatpak_installations()
-                        .into_iter()
-                        .flat_map(|(scope, root)| workflows::flatpak_catalog_from(&scope, &root))
-                        .collect::<Vec<_>>()
+            let icon = self
+                .names
+                .entry(entry.icon.clone())
+                .or_insert_with_key(|id| {
+                    let theme = gtk::IconTheme::for_display(&gdk::Display::default().unwrap());
+                    resolve_name(id, &self.catalog, |name| theme.has_icon(name))
                 });
-                let theme = gtk::IconTheme::for_display(&gdk::Display::default().unwrap());
-                resolve_name(id, apps, |name| theme.has_icon(name))
-            });
             entry.icon.clone_from(icon);
         }
     }
@@ -159,6 +177,7 @@ mod tests {
         let path = dir.join("windows");
         let mut cache = Cache::default();
         let mut count = 0;
+        let mut first_load = None;
         for (scope, root) in workflows::flatpak_installations() {
             for app in workflows::flatpak_catalog_from(&scope, &root) {
                 let ApplicationLaunch::Flatpak { reference, .. } = &app.launch else {
@@ -182,10 +201,16 @@ mod tests {
                         Some(app.icon.as_str()),
                         "{key}"
                     );
+                    assert_eq!(*first_load.get_or_insert(cache.loaded), cache.loaded);
                     count += 1;
                 }
             }
         }
+        let key = cache.names.keys().next().unwrap().clone();
+        cache.names.insert(key, FALLBACK.to_owned());
+        cache.loaded = Some(std::time::Instant::now() - Duration::from_secs(6));
+        update_running_windows(1, &list, &path, &mut cache);
+        assert!(cache.names.values().all(|icon| icon != FALLBACK));
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
         println!("Validated {count} rail icons");

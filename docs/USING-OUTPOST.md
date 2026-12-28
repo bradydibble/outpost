@@ -150,11 +150,17 @@ This is the first functional management checkpoint. Automatic update scheduling,
 explicit Workspace-data deletion, authenticated enterprise-source qualification,
 and the full portal compatibility matrix remain under development.
 
+## Running applications
+
+The rail shows one button per window. It matches the Wayland application ID
+to installed Flatpak IDs, desktop window classes and themed icons. Windows
+without a matching icon use the generic application symbol.
+
 ## Arrange displays
 
 Open **Global Settings → Display**. Select a numbered display, choose its resolution
 and refresh rate, rotation and zoom, then drag it into place or enter X and Y
-offsets. Positions use desktop pixels after rotation and per-display zoom.
+offsets. Refresh rates are grouped by whole Hz. Positions use desktop pixels after rotation and per-display zoom.
 Displays must touch along an edge. **Arrange in row** resets the positions.
 **Make primary** moves Overview, Settings and the Workspace rail.
 
