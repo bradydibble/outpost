@@ -148,25 +148,31 @@ mod linux {
                     Ok(())
                 });
             }
-            let bus = command.spawn()?;
+            let bus = command
+                .spawn()
+                .map_err(|e| io::Error::other(format!("start private bus: {e}")))?;
             session.children.push(bus);
             let bus_path = session.runtime.join("bus");
             session.wait_for(|| bus_path.exists())?;
 
             if plan.fuse_access {
-                let device = FuseDevice::prepare(plan.host_filesystem_read_only)?;
+                let device = FuseDevice::prepare(plan.host_filesystem_read_only)
+                    .map_err(|e| io::Error::other(format!("prepare portal FUSE device: {e}")))?;
                 for program in [
                     "/usr/libexec/xdg-permission-store",
                     "/usr/libexec/xdg-document-portal",
                 ] {
                     let child = session
                         .command(program, program.ends_with("xdg-document-portal"))?
-                        .spawn()?;
+                        .spawn()
+                        .map_err(|e| io::Error::other(format!("start {program}: {e}")))?;
                     session.children.push(child);
                 }
                 let doc_path = session.runtime.join("doc");
                 session.wait_for(|| is_fuse_mount(&doc_path))?;
-                device.close()?;
+                device
+                    .close()
+                    .map_err(|e| io::Error::other(format!("seal portal FUSE device: {e}")))?;
             }
             // Start accessibility before GTK initializes its bus connection.
             let accessibility = session
@@ -354,7 +360,8 @@ mod linux {
         fn prepare(read_only: bool) -> io::Result<Self> {
             let guard = Self { read_only };
             if read_only {
-                remount_devices(false)?;
+                remount_devices(false)
+                    .map_err(|e| io::Error::other(format!("make private devices writable: {e}")))?;
             }
             if unsafe {
                 libc::mknod(

@@ -4,6 +4,7 @@ gen_require(`
 	type sysadm_t;
 	type xdm_var_run_t;
 	type xdm_t;
+	type ifconfig_var_run_t;
 ')
 
 ########################################
@@ -35,11 +36,25 @@ allow outpost_network_broker_t xdm_var_run_t:sock_file {
 	unlink
 };
 
+# Hold only the authenticated network namespace lease and configure its veth.
+fs_read_nsfs_files(outpost_network_broker_t)
+fs_mount_nsfs(outpost_network_broker_t)
+fs_unmount_nsfs(outpost_network_broker_t)
+sysnet_filetrans_named_content_ifconfig(outpost_network_broker_t)
+sysnet_manage_ifconfig_run(outpost_network_broker_t)
+allow outpost_network_broker_t ifconfig_var_run_t:file mounton;
+sysnet_run_ifconfig(outpost_network_broker_t, system_r)
+sysnet_read_config(outpost_network_broker_t)
+kernel_read_network_state(outpost_network_broker_t)
+kernel_rw_net_sysctls(outpost_network_broker_t)
 dev_list_sysfs(outpost_network_broker_t)
 files_read_etc_files(outpost_network_broker_t)
 iptables_exec(outpost_network_broker_t)
 iptables_run(outpost_network_broker_t, system_r)
 miscfiles_read_localization(outpost_network_broker_t)
+# Authenticate the launcher against its compositor parent before accepting a lease.
+userdom_read_all_users_state(outpost_network_broker_t)
+allow outpost_network_broker_t xdm_var_run_t:file read_file_perms;
 userdom_use_inherited_user_ttys(outpost_network_broker_t)
 
 # A graphical administrator session receives the DRM descriptor from logind.

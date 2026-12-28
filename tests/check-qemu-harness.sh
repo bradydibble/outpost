@@ -105,6 +105,8 @@ grep -Fq 'CAP_AUDIT_CONTROL' platform/login-manager/outpost-login-manager.servic
     fail 'OLM cannot establish authenticated PAM login identities'
 grep -Fq 'CAP_DAC_READ_SEARCH' platform/login-manager/outpost-login-manager.service ||
     fail 'OLM cannot use the standard confined password-check helper'
+grep -Fq 'CAP_MKNOD' platform/login-manager/outpost-login-manager.service ||
+    fail 'trusted private portal setup cannot create its temporary FUSE device'
 grep -Fq 'CAP_SETPCAP' platform/login-manager/outpost-login-manager.service ||
     fail 'OLM cannot let the Workspace launcher close its capability boundary'
 test "$(grep -n 'pam_selinux.so close' platform/login-manager/outpost.service | cut -d: -f1)" -lt \

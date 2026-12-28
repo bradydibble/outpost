@@ -15,6 +15,7 @@ mod linux {
             ffi::OsStrExt,
             fs::PermissionsExt,
             net::{UnixListener, UnixStream},
+            process::CommandExt,
         },
         path::{Path, PathBuf},
         process::{Command, Stdio},
@@ -421,14 +422,31 @@ mod linux {
         }
 
         fn netns_ip(&self, arguments: &[&str]) -> io::Result<()> {
-            let mut all = vec![
-                "netns",
-                "exec",
-                self.namespace_name.as_str(),
-                "/usr/sbin/ip",
-            ];
-            all.extend_from_slice(arguments);
-            run("/usr/sbin/ip", &all)
+            // Only the network namespace is needed for these netlink operations.
+            // `ip netns exec` also remounts /sys and /etc in a mount namespace.
+            let namespace = fs::File::open(&self.namespace_path)?;
+            let mut command = Command::new("/usr/sbin/ip");
+            command.args(arguments).stdin(Stdio::null());
+            // SAFETY: the child performs only setns before exec; the open namespace
+            // descriptor remains alive until output() has spawned and waited.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::setns(namespace.as_raw_fd(), libc::CLONE_NEWNET) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let output = command.output()?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "Workspace ip {} failed: {}",
+                    arguments.join(" "),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )))
+            }
         }
 
         fn configure_nft(&self) -> io::Result<()> {

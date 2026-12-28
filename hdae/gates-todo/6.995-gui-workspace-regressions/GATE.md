@@ -34,9 +34,24 @@ mutation or hardware qualification.
 - Confirmed current wizard test uses GTK input but a fake success backend.
 - Existing QEMU harness supplies virtual input and runtime state observations.
 - Review VM remains on 0c182e3; owner's last known laptop address is unreachable.
+- Clean RPM 549139c built and installed in disposable VM 2224, SELinux enforcing.
+  Existing VM 2222 is preserved. QMP hardware input reproduced GUI creation failure.
+- First confirmed cause: broker SELinux policy cannot read launcher process state,
+  receive the namespace FD or read resolver configuration. Packaged policy correction now permits the existing authenticated setup path;
+  SELinux stays enforcing. Network-only ip children avoid unnecessary /sys remounts.
+- OLM omitted CAP_MKNOD needed by trusted private FUSE startup. Restored only
+  to the service ceiling; private applications still drop MKNOD/SYS_ADMIN/NET_ADMIN.
+- Sandboxed and Ephemeral creation, real Editor launch and descendant cleanup
+  succeeded through QMP hardware input. Portal readiness ordering is unchanged.
+- Native Workspace tests: 59 passed, two root-only tests ignored; strict Clippy
+  and QEMU harness contract passed. Log: /tmp/outpost-gui-native-tests.log.
+- Portable workspace library baseline: 32 tests passed.
+- GUI driver foundation captures the real QEMU scanout, emits hardware input,
+  records bounded diagnostics and refuses an unmarked VM. Five runner checks pass.
+  Lifecycle journeys and native accessibility calibration are not implemented yet.
 
 ## Remaining work
-- Reproduce on a disposable current-main desktop; locate failure stage.
+- Finish broker policy correction and identify any later startup failure.
 - Implement narrow correction and regression evidence.
 - Implement and run complete GUI lifecycle suite, including deliberate failure.
 
@@ -47,6 +62,13 @@ GUI runner and documentation; final evidence/checkpoint. PR intended, publicatio
 requires owner direction. Gate remains open for final human review.
 
 ## Checkpoint
-Status: implementation authorized; diagnosis in progress. Cause unconfirmed.
+Status: partial; workspace correction verified interactively; suite integration in progress.
 Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
-Next: reproduce actual creation against the current package in an isolated VM.
+Next: complete root-blocked retry and run the whole GUI suite from a fresh login;
+then package the exact committed source and repeat the suite.
+Evidence: .cache/gui-regression-baseline/sandboxed-failure.png and accessibility.json;
+AVCs show broker denial reading launcher /proc state, nsfs FD and net_conf_t.
+VM: .cache/gui-baseline-vm/test.qcow2, QMP qmp.sock, SSH 2224, session 25071.
+Build log: /tmp/outpost-gui-baseline-vm.log. Worktree: outpost-gui-tests.
+Graphical portal readiness wait was not the cause and remains unchanged.
+GUI runner is unfinished and must not be reported passed.
