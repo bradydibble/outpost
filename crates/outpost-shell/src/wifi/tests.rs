@@ -162,12 +162,14 @@ fn saved_network_security_matches_without_reading_secrets() {
 }
 
 thread_local! {pub(super) static CONNECTION:RefCell<Option<gio::DBusConnection>>=const {RefCell::new(None)};}
+thread_local! {pub(super) static ACTIVATION_TIMEOUT:Cell<Duration>=const {Cell::new(Duration::from_secs(45))};}
 #[derive(Default)]
 struct FakeState {
     saved: bool,
     enabled: bool,
     connected: bool,
     pending: bool,
+    failed: bool,
     reject: bool,
     calls: Vec<String>,
     settings: Option<Settings>,
@@ -293,16 +295,22 @@ impl FakeBus {
                         "AddAndActivateConnection" => {
                             state.settings = parameters.child_value(0).get();
                             state.saved = true;
-                            state.connected = !state.pending;
+                            state.connected = !state.pending && !state.failed;
                             (path("/profile/1"), path("/active/1")).to_variant()
                         }
                         "ActivateConnection" => {
-                            state.connected = !state.pending;
+                            state.connected = !state.pending && !state.failed;
                             (path("/active/1"),).to_variant()
                         }
-                        "Get" => {
-                            ((if state.pending { 1u32 } else { 2u32 }).to_variant(),).to_variant()
-                        }
+                        "Get" => ((if state.failed {
+                            4u32
+                        } else if state.pending {
+                            1u32
+                        } else {
+                            2u32
+                        })
+                        .to_variant(),)
+                            .to_variant(),
                         "Set" => {
                             state.enabled = parameters
                                 .child_value(2)
@@ -362,6 +370,13 @@ fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
     out
 }
 fn click(root: &GtkBox, text: &str) {
+    if matches!(text, "Reconnect" | "Forget") {
+        for w in widgets(root.upcast_ref()) {
+            if let Ok(expander) = w.downcast::<gtk::Expander>() {
+                expander.set_expanded(true);
+            }
+        }
+    }
     let button = widgets(root.upcast_ref())
         .into_iter()
         .filter_map(|w| w.downcast::<Button>().ok())
@@ -381,6 +396,21 @@ fn has_text(root: &GtkBox, text: &str) -> bool {
 #[ignore = "requires isolated GTK display and dbus-daemon; never uses the system network"]
 fn native_wifi_journey() {
     gtk::init().unwrap();
+    let provider = gtk::CssProvider::new();
+    apply_shell_appearance(
+        &gtk::Settings::default().unwrap(),
+        &provider,
+        Appearance::Dark,
+        false,
+        outpost_tokens::Theme::default(),
+        outpost_tokens::Accent::default(),
+        None,
+    );
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().unwrap(),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
     let bus = FakeBus::new();
     let (root, refresh) = panel();
     let window = gtk::Window::builder()
@@ -389,6 +419,7 @@ fn native_wifi_journey() {
         .default_height(560)
         .child(&root)
         .build();
+    root.add_css_class("outpost-status-surface");
     window.present();
     settle_until(|| has_text(&root, "Select a network"));
     click(&root, "Connect");
@@ -401,7 +432,7 @@ fn native_wifi_journey() {
     assert!(has_text(&root, "8–63"));
     assert!(!bus.state.borrow().saved);
     password.set_text("test password");
-    click(&root, "Connect");
+    password.emit_activate();
     settle_until(|| has_text(&root, "Connected to Office"));
     assert!(bus.state.borrow().saved);
     assert!(password.text().is_empty());
@@ -448,25 +479,74 @@ fn native_wifi_journey() {
     assert!(!bus.state.borrow().saved);
     assert!(!bus.state.borrow().connected);
     bus.state.borrow_mut().pending = false;
+    bus.state.borrow_mut().failed = true;
+    click(&root, "Connect");
+    let password = widgets(root.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::PasswordEntry>().ok())
+        .unwrap();
+    password.set_text("wrong password");
+    click(&root, "Connect");
+    settle_until(|| has_text(&root, "Could not connect"));
+    assert!(!bus.state.borrow().saved);
+    bus.state.borrow_mut().failed = false;
+    bus.state.borrow_mut().pending = true;
+    ACTIVATION_TIMEOUT.with(|t| t.set(Duration::from_millis(50)));
+    click(&root, "Connect");
+    let password = widgets(root.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::PasswordEntry>().ok())
+        .unwrap();
+    password.set_text("test password");
+    click(&root, "Connect");
+    settle_until(|| has_text(&root, "timed out"));
+    assert!(!bus.state.borrow().saved);
+    ACTIVATION_TIMEOUT.with(|t| t.set(Duration::from_secs(45)));
+    bus.state.borrow_mut().pending = false;
     refresh();
     settle_until(|| has_text(&root, "Select a network"));
+    click(&root, "Refresh");
+    settle_until(|| has_text(&root, "Select a network"));
+    assert!(bus.state.borrow().calls.iter().any(|c| c == "RequestScan"));
     if let Ok(directory) = env::var("OUTPOST_UI_REVIEW_DIR") {
         fs::create_dir_all(&directory).unwrap();
         let paintable = gtk::WidgetPaintable::new(Some(&window));
-        let snapshot = gtk::Snapshot::new();
-        paintable.snapshot(
-            &snapshot,
-            f64::from(window.width()),
-            f64::from(window.height()),
-        );
-        if let Some(node) = snapshot.to_node() {
-            window
-                .renderer()
-                .unwrap()
-                .render_texture(node, None)
-                .save_to_png(Path::new(&directory).join("wifi.png"))
-                .unwrap();
-        }
+        let mut node = None;
+        settle_until(|| {
+            let snapshot = gtk::Snapshot::new();
+            paintable.snapshot(
+                &snapshot,
+                f64::from(window.width()),
+                f64::from(window.height()),
+            );
+            node = snapshot.to_node();
+            node.is_some()
+        });
+        window
+            .renderer()
+            .unwrap()
+            .render_texture(node.unwrap(), None)
+            .save_to_png(Path::new(&directory).join("wifi.png"))
+            .unwrap();
     }
     window.close();
+}
+
+#[test]
+#[ignore = "read-only verification against the Linux system NetworkManager"]
+fn real_networkmanager_inventory_read_only() {
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            context.block_on(async {
+                let manager = Manager::connect().await.unwrap();
+                let snapshot = manager.snapshot().await.unwrap();
+                println!(
+                    "NetworkManager inventory: {} wireless adapters, {} saved Wi-Fi profiles",
+                    snapshot.devices.len(),
+                    snapshot.saved.len()
+                );
+            })
+        })
+        .unwrap();
 }

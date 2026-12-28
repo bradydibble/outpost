@@ -128,7 +128,9 @@ impl Manager {
             gio::DBusCallFlags::NONE, 5000).await.map_err(|error| {
                 // Do not display raw service errors: settings calls contain credentials.
                 let message = error.to_string().to_lowercase();
-                if message.contains("denied") || message.contains("authorized") || message.contains("permission") {
+                if message.contains("serviceunknown") || message.contains("namehasnoowner") {
+                    "NetworkManager is unavailable. Check the system network service.".into()
+                } else if message.contains("denied") || message.contains("authorized") || message.contains("permission") {
                     "Network changes are not permitted for this session. Check administrator permissions.".into()
                 } else { "NetworkManager could not complete the request. Check the adapter and try again.".into() }
             })
@@ -154,6 +156,7 @@ impl Manager {
             .ok_or_else(|| "Unexpected network service response.".into())
     }
     async fn snapshot(&self) -> Result<Snapshot> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let reply = self
             .call(
                 "/org/freedesktop",
@@ -162,13 +165,22 @@ impl Manager {
                 None,
             )
             .await?;
+        if reply.size() > 8 * 1024 * 1024 {
+            return Err("Network inventory is too large to display.".into());
+        }
         let (objects,): (Objects,) = reply.get().ok_or("Unreadable network inventory.")?;
         let mut state = snapshot_objects(&objects)?;
         for (object, interfaces) in &objects {
+            if std::time::Instant::now() > deadline {
+                return Err("Network list timed out. Try Refresh.".into());
+            }
             if !interfaces.contains_key(PROFILE) {
                 continue;
             }
-            let reply = self.call(object, PROFILE, "GetSettings", None).await?;
+            // Other users' private profiles may be listed but unreadable.
+            let Ok(reply) = self.call(object, PROFILE, "GetSettings", None).await else {
+                continue;
+            };
             let (settings,): (Settings,) = reply.get().ok_or("Unreadable saved network.")?;
             if let (Some(connection), Some(wifi)) =
                 (settings.get("connection"), settings.get("802-11-wireless"))
@@ -225,7 +237,7 @@ impl Manager {
         drop(password);
         let mut result =
             Err("Connection timed out. Check the password and signal, then try again.".into());
-        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        let deadline = std::time::Instant::now() + activation_timeout();
         while std::time::Instant::now() < deadline {
             if cancel.get() {
                 result = Err("Connection cancelled.".into());
@@ -246,16 +258,22 @@ impl Manager {
             }
         }
         if result.is_err() {
-            let _ = self
+            if self
                 .call(
                     ROOT,
                     NM,
                     "DeactivateConnection",
                     Some(&(active,).to_variant()),
                 )
-                .await;
-            if let Some(profile) = created {
-                let _ = self.call(&profile, PROFILE, "Delete", None).await;
+                .await
+                .is_err()
+            {
+                result=Err("Connection cleanup could not be confirmed. Refresh to check its current state.".into());
+            }
+            if let Some(profile) = created
+                && self.call(&profile, PROFILE, "Delete", None).await.is_err()
+            {
+                result=Err("The connection did not complete and its saved profile could not be removed. Refresh, then use Saved networks to forget it.".into());
             }
         }
         result
@@ -281,7 +299,8 @@ fn snapshot_objects(objects: &Objects) -> Result<Snapshot> {
         let iface = value::<String>(props, "Interface").unwrap_or_else(|| "Wi-Fi".into());
         state.devices.push((device.clone(), iface));
         let active: Option<ObjectPath> = value(wifi, "ActiveAccessPoint");
-        let connected = value::<u32>(props, "State") == Some(100);
+        let connected =
+            state.enabled && state.hardware && value::<u32>(props, "State") == Some(100);
         for ap in value::<Vec<ObjectPath>>(wifi, "AccessPoints").unwrap_or_default() {
             let Some(props) = objects.get(&ap).and_then(|i| i.get(AP)) else {
                 continue;
@@ -376,6 +395,16 @@ fn connection_settings(network: &Network, password: &str, hidden: bool) -> Resul
     Ok(settings)
 }
 
+fn activation_timeout() -> Duration {
+    #[cfg(test)]
+    {
+        tests::ACTIVATION_TIMEOUT.with(Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        Duration::from_secs(45)
+    }
+}
 fn configuration_allowed() -> bool {
     match outpost_platform::load_machine_policy(Path::new("/etc/outpost/policy.conf"), 0) {
         Ok(policy) => {
@@ -552,12 +581,23 @@ impl Panel {
                 let name = label(&saved.name);
                 name.set_hexpand(true);
                 row.append(&name);
-                if let Some(n) = state
+                let visible = state
                     .networks
                     .iter()
-                    .find(|n| n.ssid == saved.ssid && n.security == saved.security && !n.connected)
+                    .find(|n| n.ssid == saved.ssid && n.security == saved.security);
+                let candidate = visible.cloned().or_else(|| {
+                    state.devices.first().map(|(device, _)| Network {
+                        path: path("/"),
+                        device: device.clone(),
+                        ssid: saved.ssid.clone(),
+                        strength: 0,
+                        security: saved.security,
+                        connected: false,
+                    })
+                });
+                if let Some(n) =
+                    candidate.filter(|n| !n.connected && state.enabled && state.hardware)
                 {
-                    let n = n.clone();
                     let s = saved.path.clone();
                     self.button("Reconnect", &row, move |p| {
                         p.start(Action::Connect(
@@ -725,7 +765,14 @@ impl Panel {
                 match action {
                     Action::Refresh => {}
                     Action::Scan => {
-                        let devices = panel.snapshot.borrow().devices.clone();
+                        let devices = {
+                            let state = panel.snapshot.borrow();
+                            if state.enabled && state.hardware {
+                                state.devices.clone()
+                            } else {
+                                Vec::new()
+                            }
+                        };
                         for (device, _) in &devices {
                             manager
                                 .call(
@@ -763,6 +810,12 @@ impl Panel {
                 manager.snapshot().await
             }
             .await;
+            if result.is_err()
+                && let Ok(manager) = Manager::connect().await
+                && let Ok(snapshot) = manager.snapshot().await
+            {
+                *panel.snapshot.borrow_mut() = snapshot;
+            }
             panel.busy.set(false);
             panel.controls.set_sensitive(true);
             panel.list.set_sensitive(true);

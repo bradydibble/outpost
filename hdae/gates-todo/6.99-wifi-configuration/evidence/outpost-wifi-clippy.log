@@ -1,0 +1,37 @@
+    Checking libc v0.2.191
+    Checking glib-sys v0.22.11
+    Checking gobject-sys v0.22.9
+    Checking gio-sys v0.22.11
+    Checking futures-core v0.3.34
+    Checking pin-project-lite v0.2.19
+    Checking slab v0.4.12
+    Checking futures-task v0.3.34
+    Checking futures-util v0.3.34
+    Checking futures-executor v0.3.34
+    Checking futures-channel v0.3.34
+    Checking memchr v2.8.4
+    Checking bitflags v2.13.2
+    Checking smallvec v1.16.6
+    Checking glib v0.22.11
+    Checking cairo-sys-rs v0.22.9
+    Checking pango-sys v0.22.11
+    Checking gdk-pixbuf-sys v0.22.9
+    Checking futures-io v0.3.34
+    Checking gio v0.22.11
+    Checking gdk4-sys v0.11.5
+    Checking graphene-sys v0.22.9
+    Checking gsk4-sys v0.11.5
+    Checking pango v0.22.9
+    Checking gdk-pixbuf v0.22.11
+    Checking cairo-rs v0.22.11
+    Checking gdk4 v0.11.5
+    Checking memoffset v0.9.1
+    Checking graphene-rs v0.22.8
+    Checking gsk4 v0.11.5
+    Checking field-offset v0.3.6
+    Checking gtk4-sys v0.11.5
+   Compiling outpost-shell v0.1.0 (/tmp/outpost-wifi-review/crates/outpost-shell)
+    Checking gtk4 v0.11.5
+    Checking outpost-platform v0.1.0 (/tmp/outpost-wifi-review/crates/outpost-platform)
+    Checking outpost-tokens v0.1.0 (/tmp/outpost-wifi-review/crates/outpost-tokens)
+    Finished `dev` profile [unoptimized] target(s) in 12.06s

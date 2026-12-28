@@ -25,9 +25,9 @@ services, policy bypasses, deployment, publication and gate closure.
   QEMU has no physical wireless adapter. Do not report fixtures as hardware proof.
 
 ## Tasks
-- [ ] NetworkManager adapter and deterministic tests
-- [ ] Shared native UI and regression tests
-- [ ] Linux verification, docs and review evidence
+- [x] NetworkManager adapter and deterministic tests
+- [x] Shared native UI and regression tests
+- [x] Linux verification, docs and review evidence
 - [ ] Owner physical Wi-Fi and UI acceptance
 
 ## Delivery strategy
@@ -37,7 +37,7 @@ validation/documentation. Preserve existing branches and live network state.
 
 ## Review policy and outcome
 One human checkpoint after implementation and automated verification. Open;
-implementation in progress. User said "Now, let's build the wifi configuration."
+implementation and automated verification complete; physical and visual acceptance pending. User said "Now, let's build the wifi configuration."
 
 ## Architecture and operational constraints
 Use GTK/GIO already in the shell, the NetworkManager system-bus API and existing
@@ -46,4 +46,23 @@ Asynchronous bounded operations keep the GTK event loop responsive. NetworkManag
 owns saved profiles and secrets. Only explicit UI actions mutate connectivity.
 
 ## Evidence and limitations
-Pending. Shared password confirmed; enterprise configuration excluded.
+See [verification evidence](evidence/verification.md) and [native GTK capture](evidence/wifi.png).
+- A: GTK fixture passes rescan, radio, connection, reconnect, disconnect, forget
+  confirmation, hidden form and cancellation. Password Enter activation is tested
+  through the GTK signal; physical pointer/keyboard acceptance remains pending.
+- B: Seven adapter tests and native Linux build/strict Clippy pass. Real system-bus
+  read-only inventory succeeds; the VM reports no wireless devices.
+- C: Fixture denial, failed activation, timeout and cancellation cleanup pass;
+  portable tests cover absent devices/service and hardware blocking. Existing
+  Settings interaction regressions pass. Actual hardware failures remain unverified.
+- D: User and architecture documentation complete. Physical association, restart
+  persistence and owner visual review are not run; gate remains partial.
+
+Shared password confirmed; enterprise credential editing excluded. A D-Bus timeout
+before AddAndActivateConnection returns can leave its outcome unknown; Outpost
+reports failure, but cannot identify a new profile for cleanup without that reply.
+No performance qualification or live Workspace policy-denial test is claimed.
+
+Actual commits: `0dfa7e6` contains the tightly coupled adapter/UI and initial tests;
+the follow-up verification/documentation commit adds failure recovery and evidence.
+No deployment, push, PR or gate closure performed.

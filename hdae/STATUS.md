@@ -1,11 +1,16 @@
-# Wi-Fi configuration implementation
+# Wi-Fi configuration ready for review
 
 Active gate: [Native Wi-Fi configuration](gates-todo/6.99-wifi-configuration/GATE.md).
 Owner approved implementation and confirmed shared-password networks. Worktree
-outpost-wifi, branch hdae/wifi-configuration from main 240169d. Existing checkout
-preserved. Next: implement typed NetworkManager adapter and shared native panel,
-then deterministic tests/native Linux validation. No deployment or push authorized.
-Physical Wi-Fi and visual acceptance remain required; gate is open.
+outpost-wifi, branch hdae/wifi-configuration from main 240169d; original checkout
+preserved. Implementation commit 0dfa7e6 plus follow-up verification/documentation.
+Native Rocky build, strict Clippy, 68 portable tests and isolated GTK Wi-Fi/Settings
+journeys pass. Read-only real NetworkManager inventory succeeds (zero Wi-Fi adapters).
+See the gate evidence for the themed native capture, commands and limitations.
+Gate is partial: physical association, restart persistence, pointer/keyboard and
+owner visual acceptance remain pending. No deployment, push or PR performed.
+Exact next action: owner reviews the UI; deploy for physical Wi-Fi testing when
+requested. No live network configuration was changed during fixture testing.
 Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
 
 # Full Flatpak branch authorized for pull request

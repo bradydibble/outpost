@@ -451,3 +451,19 @@ attribution still requires the connecting process's supervisor ancestry. The
 session user creates the empty account store before private Workspace setup,
 allowing later installs to appear through the existing read-only mount. No
 host-launch fallback or document-portal privilege change is introduced here.
+
+## Wi-Fi configuration
+
+The rail, Overview and Global Settings share one native GTK Wi-Fi panel. Existing
+GIO performs asynchronous calls to NetworkManager on the system bus, preserving
+Workspace D-Bus filtering and Polkit authority. No privileged service, new runtime
+dependency, permissive authorization rule or command-line secret is introduced.
+NetworkManager owns profiles and credentials. Requests have five-second D-Bus
+limits; inventory collection and activation have separate deadlines. Activation
+is successful only after the active connection reports the activated state.
+Cancellation/failure deactivates the requested connection and deletes a newly
+created profile; existing saved profiles remain. Service loss can prevent cleanup
+and must remain visible as an error rather than a confirmed cancellation.
+The shell checks root-owned machine policy again before each mutating request.
+Tests inject a private D-Bus connection only in test builds; production has no
+alternate bus endpoint configuration.
