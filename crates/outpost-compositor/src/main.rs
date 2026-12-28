@@ -306,20 +306,23 @@ fn window_icon_name(app_id: &str) -> &str {
         "org.resf.outpost.solitaire" => return "outpost-solitaire",
         "org.resf.outpost.pinball" => return "outpost-pinball",
         "org.resf.outpost.minesweeper" => return "outpost-minesweeper",
+        "org.resf.outpost.editor" | "outpost.editor" => return "outpost-editor",
+        "firefox" | "firefox-esr" => return "firefox",
+        "ptyxis" => return "org.gnome.Ptyxis",
+        "nautilus" => return "org.gnome.Nautilus",
+        "texteditor" | "text-editor" => return "org.gnome.TextEditor",
+        "software" => return "org.gnome.Software",
         _ => {}
     }
-    if normalized.contains("firefox") {
-        "firefox"
-    } else if normalized.contains("ptyxis") {
-        "org.gnome.Ptyxis"
-    } else if normalized.contains("nautilus") {
-        "org.gnome.Nautilus"
-    } else if normalized.contains("outpost.editor") {
-        "outpost-editor"
-    } else if normalized.contains("texteditor") || normalized.contains("text-editor") {
-        "org.gnome.TextEditor"
-    } else if normalized.contains("software") {
-        "org.gnome.Software"
+    if !app_id.is_empty()
+        && app_id.len() <= 255
+        && app_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_' | b' ' | b'+'))
+        && app_id.bytes().any(|c| c.is_ascii_alphanumeric())
+    {
+        // Keep the Wayland identity for the shell's desktop-entry lookup.
+        app_id
     } else {
         "application-x-executable-symbolic"
     }
@@ -16553,6 +16556,33 @@ mod tests {
             outpost_tokens::PANEL_WIDTH + 2,
             outpost_tokens::PANEL_HEIGHT + 2,
         ));
+    }
+
+    #[test]
+    fn rail_preserves_application_identity_without_paths_or_state_delimiters() {
+        for id in [
+            "com.google.Chrome",
+            "google-chrome",
+            "Slack",
+            "Bambu Studio",
+            "obs",
+            "org.example.SoftwareLab",
+        ] {
+            assert_eq!(super::window_icon_name(id), id);
+        }
+        for id in [
+            "",
+            "../icon",
+            "/tmp/icon",
+            "bad\tfield",
+            "bad\nfield",
+            &"x".repeat(256),
+        ] {
+            assert_eq!(
+                super::window_icon_name(id),
+                "application-x-executable-symbolic"
+            );
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod overview;
 mod panel_state;
 mod printers;
 mod rail_settings;
+mod running_icons;
 mod shortcuts;
 mod system_settings;
 mod system_status;
@@ -880,10 +881,16 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
         .collect()
 }
 
-fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
-    let entries = fs::read_to_string(path)
+fn update_running_windows(
+    workspace: usize,
+    container: &GtkBox,
+    path: &Path,
+    icons: &mut running_icons::Cache,
+) {
+    let mut entries = fs::read_to_string(path)
         .map(|contents| parse_running_windows(&contents))
         .unwrap_or_default();
+    icons.resolve(&mut entries);
     // Focus updates must not destroy a button during its pointer gesture.
     let mut existing = Vec::new();
     let mut child = container.first_child();
@@ -947,7 +954,8 @@ fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
 
 fn watch_running_windows(workspace: usize, container: &GtkBox) {
     let path = window_state_path(workspace);
-    refresh_running_windows(workspace, container, &path);
+    let mut icons = running_icons::Cache::default();
+    update_running_windows(workspace, container, &path, &mut icons);
     let file = gtk::gio::File::for_path(&path);
     let Ok(monitor) = file.monitor_file(
         gtk::gio::FileMonitorFlags::NONE,
@@ -957,10 +965,16 @@ fn watch_running_windows(workspace: usize, container: &GtkBox) {
     };
     let container = container.clone();
     let path_for_change = path.clone();
+    let icons = std::cell::RefCell::new(icons);
     let keep_alive = monitor.clone();
     monitor.connect_changed(move |_, _, _, _| {
         let _ = &keep_alive;
-        refresh_running_windows(workspace, &container, &path_for_change);
+        update_running_windows(
+            workspace,
+            &container,
+            &path_for_change,
+            &mut icons.borrow_mut(),
+        );
     });
 }
 
@@ -1193,15 +1207,7 @@ fn applications_panel(
             let query = search.text();
             let selected = category.borrow().clone();
             let catalog = workflows::application_catalog();
-            if let Some(display) = gdk::Display::default() {
-                let theme = gtk::IconTheme::for_display(&display);
-                for (_, root) in workflows::flatpak_installations() {
-                    let icons = root.join("exports/share/icons");
-                    if !theme.search_path().iter().any(|p| p == &icons) {
-                        theme.add_search_path(icons);
-                    }
-                }
-            }
+            running_icons::register_paths();
             let mut count = 0;
             for spec in catalog {
                 let matches = workflows::launcher_matches(&spec, &favorites, &selected, &query);
