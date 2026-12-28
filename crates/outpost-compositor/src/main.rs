@@ -4108,6 +4108,7 @@ struct State {
     display_settings: display_settings::DisplaySettings,
     draining_flips: bool,
     rejected_layout: Option<displays::RejectedLayout>,
+    routes_uncertain: bool,
     next_probe: Instant,
     disconnected: bool,
     workspace_models: Vec<Workspace>,
@@ -5713,7 +5714,7 @@ impl State {
             &mut self.output.flip_deadline,
             Instant::now(),
             || {
-                heads.iter().enumerate().try_for_each(|(i, head)| {
+                restore_scanouts(heads, &mut self.routes_uncertain, |i, head| {
                     head.present(device, front, gpu.map(|gpu| gpu.framebuffer(i, front)))
                 })
             },
@@ -11814,6 +11815,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(cursor) = state.output.cursor.as_mut() {
                     cursor.invalidate();
                 }
+                state.rejected_layout = None;
                 state.force_probe = true;
                 state.next_probe = Instant::now();
                 state.output.flip_pending = true;
@@ -12103,6 +12105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         display_settings,
         draining_flips: false,
         rejected_layout: None,
+        routes_uncertain: false,
         next_probe: Instant::now(),
         disconnected: false,
         workspace_models,
@@ -12251,6 +12254,21 @@ fn transient_output_access_error(mut error: &(dyn std::error::Error + 'static)) 
             None => return false,
         }
     }
+}
+
+// One disconnected connector must not prevent restoration of the others.
+// Trust the cached route map again only after every retained head succeeded.
+fn restore_scanouts<T, E>(
+    heads: &[T],
+    uncertain: &mut bool,
+    mut present: impl FnMut(usize, &T) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut result = Ok(());
+    for (i, head) in heads.iter().enumerate() {
+        result = result.and(present(i, head));
+    }
+    *uncertain = result.is_err();
+    result
 }
 
 // Re-establish scanout before releasing either buffer for rendering. A failed

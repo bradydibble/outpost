@@ -464,6 +464,7 @@ mod tests {
             (portraits.as_slice(), false),
             (portraits.as_slice(), true),
             (laptop.as_slice(), false),
+            ([laptop[1], laptop[0]].as_slice(), false),
             (external.as_slice(), false),
         ] {
             let (mut size, mut tiles) = displays::layout(modes).unwrap();
@@ -520,6 +521,7 @@ mod tests {
                     let mut wrong = 0;
                     let (pixels, remainder) = pixels.as_chunks::<4>();
                     assert!(remainder.is_empty());
+                    assert_eq!(pixels.len(), size.w as usize * size.h as usize);
                     for (i, p) in pixels.iter().enumerate() {
                         let (x, y) = (i as i32 % size.w, i as i32 / size.w);
                         let (u, v) = if reverse == 1 {

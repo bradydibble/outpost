@@ -225,17 +225,31 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>], active: impl Fn(usize) -> bool) -> Op
         }
         false
     }
-    let mut assigned = vec![None; routes.len()];
-    // DP-1 sorts before eDP-1. Reserve existing routes first even if the
-    // just-connected external panel comes first in the logical layout.
+    // A later augmenting path must not displace a working controller if
+    // the new outputs can be routed entirely through spare controllers.
     let mut order: Vec<_> = (0..routes.len()).collect();
     order.sort_by_key(|&i| !active(i));
-    for i in order {
-        if !route(i, routes, &mut assigned, &mut Vec::new()) {
-            return None;
+    let solve = |choices: &[Vec<T>]| {
+        let mut assigned = vec![None; choices.len()];
+        for &i in &order {
+            if !route(i, choices, &mut assigned, &mut Vec::new()) {
+                return None;
+            }
         }
-    }
-    assigned.into_iter().collect()
+        assigned.into_iter().collect()
+    };
+    let pinned: Vec<_> = routes
+        .iter()
+        .enumerate()
+        .map(|(i, options)| {
+            if active(i) {
+                options.iter().take(1).copied().collect()
+            } else {
+                options.clone()
+            }
+        })
+        .collect();
+    solve(&pinned).or_else(|| solve(routes))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -432,12 +446,16 @@ pub(super) struct RejectedLayout<T = Vec<Route>> {
     delay: Duration,
 }
 impl<T: PartialEq> RejectedLayout<T> {
-    fn record(previous: Option<Self>, routes: T, now: Instant) -> Self {
-        let delay = previous
-            .filter(|old| old.routes == routes)
-            .map_or(Duration::from_secs(4), |old| {
-                (old.delay * 2).min(Duration::from_secs(60))
-            });
+    fn record(previous: Option<Self>, routes: T, now: Instant, recovering: bool) -> Self {
+        let delay = if recovering {
+            Duration::from_secs(1)
+        } else {
+            previous
+                .filter(|old| old.routes == routes)
+                .map_or(Duration::from_secs(4), |old| {
+                    (old.delay * 2).clamp(Duration::from_secs(4), Duration::from_secs(60))
+                })
+        };
         Self {
             routes,
             retry_at: now + delay,
@@ -459,15 +477,16 @@ enum Change {
 
 // Route pairs are (CRTC, connector). Keep the logical monitor order separate
 // from the order of hardware operations. Only undo successful operations.
-fn apply_routes<C: Copy + Eq, K: Copy + Eq>(
+fn apply_routes<C: Eq, K: Eq>(
     old: &[(C, K)],
     new: &[(C, K)],
     mut change: impl FnMut(Change) -> io::Result<()>,
-) -> io::Result<()> {
+) -> Result<(), (io::Error, bool)> {
+    let mut rollback_failed = false;
     let mut disabled = Vec::new();
     let mut enabled = Vec::new();
     let mut order: Vec<_> = (0..new.len()).collect();
-    order.sort_by_key(|&i| old.iter().any(|r| r.0 == new[i].0));
+    order.sort_by_key(|&i| old.contains(&new[i]));
     let result = (|| {
         for (i, route) in old.iter().enumerate() {
             if !new.contains(route) {
@@ -486,6 +505,7 @@ fn apply_routes<C: Copy + Eq, K: Copy + Eq>(
             if !old.contains(&new[i])
                 && let Err(error) = change(Change::DisableNew(i))
             {
+                rollback_failed = true;
                 tracing::warn!(%error,"could not release new display during rollback");
             }
         }
@@ -493,11 +513,12 @@ fn apply_routes<C: Copy + Eq, K: Copy + Eq>(
             if (disabled.contains(&i) || enabled.iter().any(|&j| new[j] == *route))
                 && let Err(error) = change(Change::Restore(i))
             {
+                rollback_failed = true;
                 tracing::warn!(%error,"old output unavailable during rollback");
             }
         }
     }
-    result
+    result.map_err(|e| (e, rollback_failed))
 }
 
 type OutputLayout = (Size<i32, Physical>, Vec<Route>);
@@ -986,6 +1007,7 @@ impl State {
         )?;
         if let Some((_, routes)) = &layout
             && !self.disconnected
+            && !self.routes_uncertain
             && routes.len() == self.output.heads.len()
             && routes
                 .iter()
@@ -1000,6 +1022,7 @@ impl State {
                 })
         {
             self.rejected_layout = None;
+            self.display_settings.restoring = false;
             return Ok(());
         }
 
@@ -1008,6 +1031,7 @@ impl State {
         } else if let (Some(failed), Some((_, routes))) = (&self.rejected_layout, &layout)
             && failed.waiting(routes, Instant::now())
         {
+            self.next_probe = self.next_probe.min(failed.retry_at);
             return Ok(());
         }
 
@@ -1028,6 +1052,7 @@ impl State {
                     let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
                 }
                 self.disconnected = true;
+                self.routes_uncertain = false;
                 if let Some(gpu) = self.output.gpu.as_mut() {
                     gpu.reset_pending();
                 }
@@ -1047,8 +1072,46 @@ impl State {
             }
             return Ok(());
         };
+        if let Err(error) = self.install_layout(size, &routes) {
+            if !self.trial_active() {
+                let recovering = self.disconnected
+                    || self.routes_uncertain
+                    || self.display_settings.restoring
+                    || transient_output_access_error(error.as_ref());
+                let failed = RejectedLayout::record(
+                    self.rejected_layout.take(),
+                    routes,
+                    Instant::now(),
+                    recovering,
+                );
+                self.next_probe = self.next_probe.min(failed.retry_at);
+                tracing::warn!(
+                    retry_seconds = failed.delay.as_secs(),
+                    "deferring identical display configuration"
+                );
+                self.rejected_layout = Some(failed);
+            }
+            return Err(error);
+        }
+        self.rejected_layout = None;
+        self.routes_uncertain = false;
+        self.display_settings.restoring = false;
+        self.reconfigure_monitors().map_err(io::Error::other)?;
+        self.pointer_location = constrain(self.pointer_location, &self.monitors);
+        self.sync_membership();
+        tracing::info!(
+            ?size,
+            outputs = self.monitors.len(),
+            "display topology updated"
+        );
+        Ok(())
+    }
+
+    // Only errors before publishing the new output are eligible for retry.
+    fn install_layout(&mut self, size: Size<i32, Physical>, routes: &[Route]) -> DisplayResult<()> {
+        let device = &self.output.device;
         // Allocate all size-dependent resources before changing any CRTC.
-        let heads = allocate(device, routes.clone())?;
+        let heads = allocate(device, routes.to_vec())?;
         let workspace_buffers = (0..self.workspace_models.len())
             .map(|index| {
                 create_workspace_buffers(
@@ -1108,19 +1171,18 @@ impl State {
                 old.heads[i].present(device, old.front, fb)
             }
         });
-        if let Err(error) = result {
-            if !self.trial_active() && !self.disconnected {
-                let failed =
-                    RejectedLayout::record(self.rejected_layout.take(), routes, Instant::now());
-                tracing::warn!(
-                    retry_seconds = failed.delay.as_secs(),
-                    "deferring identical display configuration"
-                );
-                self.rejected_layout = Some(failed);
+        if let Err((error, rollback_failed)) = result {
+            if rollback_failed {
+                // A partial rollback invalidates the cached route comparison.
+                // Restore the retained scanout immediately, even if the failed
+                // external output remains connected.
+                self.routes_uncertain = true;
+                self.output.flip_pending = true;
+                self.output.flip_deadline = Some(Instant::now());
+                self.recover_stalled_output();
             }
             return Err(error.into());
         }
-        self.rejected_layout = None;
         for m in &self.monitors {
             if !heads.iter().any(|head| m.output.name() == head.name) {
                 for surface in &self.surfaces {
@@ -1176,14 +1238,6 @@ impl State {
                 let _ = PopupManager::dismiss_popup(&root, &popup);
             }
         }
-        self.reconfigure_monitors().map_err(io::Error::other)?;
-        self.pointer_location = constrain(self.pointer_location, &self.monitors);
-        self.sync_membership();
-        tracing::info!(
-            ?size,
-            outputs = self.monitors.len(),
-            "display topology updated"
-        );
         Ok(())
     }
 }
@@ -1201,6 +1255,56 @@ mod modeset_tests {
     }
 
     #[test]
+    fn reserve_active_route_across_augmenting_paths() {
+        let routes = [vec![1, 3], vec![2, 3], vec![1, 2]];
+        assert_eq!(assign(&routes, |i| i == 0), Some(vec![1, 3, 2]));
+    }
+
+    #[test]
+    fn replacement_rejection_reports_failed_rollback_without_touching_other_heads() {
+        let mut ops = vec![];
+        let (_, uncertain) = apply_routes(&[(1, 10), (2, 20)], &[(1, 10), (2, 30)], |op| {
+            ops.push(op);
+            match op {
+                Enable(1) => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                Restore(1) => Err(io::Error::from_raw_os_error(libc::EBUSY)),
+                _ => Ok(()),
+            }
+        })
+        .unwrap_err();
+        assert!(uncertain);
+        assert_eq!(ops, [DisableOld(1), Enable(1), Restore(1)]);
+    }
+
+    #[test]
+    fn successful_scanout_recovery_resumes_normal_backoff() {
+        let mut uncertain = true;
+        let mut visited = Vec::new();
+        let result = restore_scanouts(&[1, 2], &mut uncertain, |_, &head| {
+            visited.push(head);
+            if head == 1 { Err("unplugged") } else { Ok(()) }
+        });
+        assert!(result.is_err() && uncertain);
+        assert_eq!(visited, [1, 2]);
+        let now = Instant::now();
+        let retry = RejectedLayout::record(None, 5120, now, uncertain);
+        assert_eq!(retry.delay, Duration::from_secs(1));
+        restore_scanouts(&[1, 2], &mut uncertain, |_, _| Ok::<_, ()>(())).unwrap();
+        assert!(!uncertain);
+        let normal = RejectedLayout::record(Some(retry), 5120, now, uncertain);
+        assert_eq!(normal.delay, Duration::from_secs(4));
+    }
+
+    #[test]
+    fn recovery_shortens_a_previous_backoff_without_spinning() {
+        let now = Instant::now();
+        let failed = RejectedLayout::record(None, 5120, now, false);
+        let retry = RejectedLayout::record(Some(failed), 5120, now, true);
+        assert!(retry.waiting(&5120, now));
+        assert!(!retry.waiting(&5120, now + Duration::from_secs(1)));
+    }
+
+    #[test]
     fn rejected_external_mode_never_resets_the_working_panel() {
         for (next, external) in [([(1, 10), (2, 20)], 1), ([(2, 20), (1, 10)], 0)] {
             let mut ops = vec![];
@@ -1208,7 +1312,7 @@ mod modeset_tests {
                 ops.push(op);
                 Err(io::Error::from_raw_os_error(libc::EINVAL))
             });
-            assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EINVAL));
+            assert_eq!(result.unwrap_err().0.raw_os_error(), Some(libc::EINVAL));
             assert_eq!(ops, [Enable(external)]);
         }
     }
@@ -1242,13 +1346,13 @@ mod modeset_tests {
     #[test]
     fn unchanged_rejections_back_off_but_new_modes_are_tried_immediately() {
         let now = Instant::now();
-        let mut failed = RejectedLayout::record(None, 5120, now);
+        let mut failed = RejectedLayout::record(None, 5120, now, false);
         assert!(failed.waiting(&5120, now + Duration::from_secs(2)));
         assert!(!failed.waiting(&3840, now));
         for delay in [8, 16, 32, 60, 60] {
             let retry = failed.retry_at;
             assert!(!failed.waiting(&5120, retry));
-            failed = RejectedLayout::record(Some(failed), 5120, retry);
+            failed = RejectedLayout::record(Some(failed), 5120, retry, false);
             assert_eq!(failed.delay, Duration::from_secs(delay));
         }
     }

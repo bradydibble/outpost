@@ -168,10 +168,11 @@ seconds. Restart the session to change GPUs.
 When attaching a display, Outpost reserves active controllers before assigning
 spares. If the driver rejects a new mode, check the compositor journal for
 `DRM modeset rejected` and the connector, mode, refresh rate and driver error.
-While a session still has active outputs, identical failed automatic modesets
-back off from four seconds to a maximum of one minute. Connector detection
-continues during this interval. A changed layout or a manual display test
-bypasses the delay.
+Repeated failures preparing or applying the same automatic layout back off
+from four seconds to one minute. Recovery after a failed rollback, reconnect
+after all outputs disconnected, and temporary DRM access errors use a shorter
+one-second delay. Connector detection continues during these intervals.
+A changed layout or a manual display test bypasses the delay.
 
 Each connected monitor has its own Wayland output and native scanout.
 The first listed connected output hosts the rail, greeter and Overview controls.

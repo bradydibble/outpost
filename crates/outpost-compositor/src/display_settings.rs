@@ -7,6 +7,7 @@ pub(super) struct DisplaySettings {
     confirmed: Option<Vec<Screen>>,
     trial: Option<Trial>,
     error: Option<String>,
+    pub(super) restoring: bool,
 }
 struct Trial {
     layout: Vec<Screen>,
@@ -71,9 +72,12 @@ impl DisplaySettings {
             .as_ref()
             .is_some_and(|t| now >= t.deadline || !visible);
         if expired {
-            self.trial = None;
+            self.cancel_trial();
         }
         expired
+    }
+    fn cancel_trial(&mut self) {
+        self.restoring |= self.trial.take().is_some_and(|t| t.applied);
     }
     pub(super) fn selected(&self) -> Option<&[Screen]> {
         self.trial
@@ -102,7 +106,7 @@ impl State {
     pub(super) fn finish_display_probe(&mut self, error: Option<String>) {
         if let Some(t) = self.display_settings.trial.as_mut() {
             if self.disconnected || error.is_some() {
-                self.display_settings.trial = None;
+                self.display_settings.cancel_trial();
                 self.display_settings.error =
                     Some(error.unwrap_or_else(|| "Displays disconnected.".into()));
                 self.next_probe = Instant::now();
@@ -226,7 +230,7 @@ impl State {
                 Ok(())
             }
             ["revert"] => {
-                self.display_settings.trial = None;
+                self.display_settings.cancel_trial();
                 self.next_probe = Instant::now();
                 Ok(())
             }
@@ -248,6 +252,7 @@ fn expired_or_hidden_trial_restores_the_last_confirmed_layout() {
                 applied: true,
             }),
             error: None,
+            restoring: false,
         };
         assert!(!settings.expire(now, true));
         assert_ne!(settings.selected(), Some(saved.as_slice()));
@@ -259,6 +264,7 @@ fn expired_or_hidden_trial_restores_the_last_confirmed_layout() {
             },
             visible
         ));
+        assert!(settings.restoring);
         assert_eq!(settings.selected(), Some(saved.as_slice()));
     }
 }
