@@ -8,9 +8,9 @@ sealed when the Workspace starts. Administrator restrictions remain authoritativ
 | Control | Enforcement | Verification |
 | --- | --- | --- |
 | Allow root access | Dropped capability bounding set and `PR_SET_NO_NEW_PRIVS` when blocked; authenticated elevation when allowed | Live isolated no-new-privileges probe; existing launcher tests |
-| Account database writes | Read-only account file mounts; AccountsService system-bus filtering | Live read-only opens of passwd/group; proxy allowlist tests |
-| System package changes | Read-only system software/package database mounts; PackageKit filtering | Live read-only open in /usr; sealed-policy install/update coupling tests |
-| System configuration writes | Read-only /etc; hostname/locale/time service filtering | Live read-only open of /etc/hostname; proxy allowlist tests |
+| Change user accounts | Read-only account file mounts; AccountsService system-bus filtering | Live read-only opens of passwd/group; proxy allowlist tests |
+| Install system software | Read-only system software/package database mounts; PackageKit filtering | Live read-only open in /usr; sealed-policy install/update coupling tests |
+| Change system configuration | Read-only /etc; hostname/locale/time service filtering | Live read-only open of /etc/hostname; proxy allowlist tests |
 | Allow FUSE mounts | Default-on, administrator-restrictable trusted document-mount setup in isolated Workspaces; device removed before application launch | Production-launcher Open/Save, denial and service-failure checks in Sandboxed and Ephemeral profiles |
 | Camera devices | Private /dev with video nodes excluded | Live private-device tree probe; plan tests |
 | Audio devices and services | Sound devices excluded; PipeWire/PulseAudio sockets masked | Live private-device tree probe and plan tests; capture hardware absent from VM |
@@ -22,7 +22,7 @@ baseline opens those paths successfully; restrictions return EROFS. These are
 functional enforcement checks, not a claim of a comprehensive security audit.
 
 Installation and updates share one boundary and one checkbox. This restricts
-system package changes, not executing scripts or software in writable home/share
+installing system software, not executing scripts or software in writable home/share
 folders. Disabling audio also blocks playback; it is not a microphone-only filter.
 
 The FUSE switch controls Outpost-managed document mounts. It does not grant root

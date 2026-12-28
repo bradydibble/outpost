@@ -835,7 +835,7 @@ pub const fn workspace_os_capability_control(
 ) -> Option<(&'static str, &'static str)> {
     match capability {
         WorkspaceCapability::AccountManagement => Some((
-            "Account database writes",
+            "Change user accounts",
             "Access to account database files and AccountsService. Still requires OS authorization.",
         )),
         WorkspaceCapability::Camera => Some((
@@ -855,11 +855,11 @@ pub const fn workspace_os_capability_control(
             "Expose USB device nodes. Normal device permissions still apply.",
         )),
         WorkspaceCapability::SoftwareInstall => Some((
-            "System package changes",
+            "Install system software",
             "Installation and updates share one boundary for system software paths and PackageKit. Does not block software in writable user folders.",
         )),
         WorkspaceCapability::SystemConfiguration => Some((
-            "System configuration writes",
+            "Change system configuration",
             "Write access to /etc and the hostname, locale and time services. Still requires OS authorization.",
         )),
         _ => None,
@@ -1830,6 +1830,51 @@ mod tests {
                 .with_share(share)
                 .seal(),
             Err(ContractError::ReadWriteSharesProhibited)
+        );
+    }
+
+    #[test]
+    fn workspace_capability_controls_name_the_action_and_keep_the_boundary() {
+        assert_eq!(
+            workspace_os_capability_control(WorkspaceCapability::AccountManagement),
+            Some((
+                "Change user accounts",
+                "Access to account database files and AccountsService. Still requires OS authorization.",
+            ))
+        );
+        assert_eq!(
+            workspace_os_capability_control(WorkspaceCapability::SoftwareInstall),
+            Some((
+                "Install system software",
+                "Installation and updates share one boundary for system software paths and PackageKit. Does not block software in writable user folders.",
+            ))
+        );
+        assert_eq!(
+            workspace_os_capability_control(WorkspaceCapability::SoftwareUpdate),
+            None
+        );
+        assert_eq!(
+            workspace_os_capability_control(WorkspaceCapability::SystemConfiguration),
+            Some((
+                "Change system configuration",
+                "Write access to /etc and the hostname, locale and time services. Still requires OS authorization.",
+            ))
+        );
+        assert_eq!(
+            WorkspaceCapability::ALL
+                .into_iter()
+                .filter(|capability| workspace_os_capability_control(*capability).is_some())
+                .map(WorkspaceCapability::label)
+                .collect::<Vec<_>>(),
+            [
+                "account-management",
+                "camera",
+                "fuse",
+                "microphone",
+                "software-install",
+                "system-configuration",
+                "usb",
+            ]
         );
     }
 
