@@ -3529,7 +3529,7 @@ impl DirectOutput {
         overview_context_menu: Option<OverviewContextMenu>,
         workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
         native_shell: &[(WlSurface, CoreRect)],
-        screensaver: Option<&MemoryRenderBuffer>,
+        screensaver: Option<&[Option<MemoryRenderBuffer>]>,
         session_fade_alpha: f32,
         sleep_fade_alpha: f32,
         damage: &[Rectangle<i32, Physical>],
@@ -3670,7 +3670,7 @@ impl DirectOutput {
         overview_context_menu: Option<OverviewContextMenu>,
         workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
         native_shell: &[(WlSurface, CoreRect)],
-        screensaver: Option<&MemoryRenderBuffer>,
+        screensaver: Option<&[Option<MemoryRenderBuffer>]>,
         session_fade_alpha: f32,
         sleep_fade_alpha: f32,
         damage: &[Rectangle<i32, Physical>],
@@ -3845,19 +3845,25 @@ impl DirectOutput {
                 )
             })
             .transpose()?;
-        let screensaver = screensaver
-            .map(|buffer| {
-                MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    (0.0, 0.0),
-                    buffer,
-                    None,
-                    Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
-                    Some(self.size.to_logical(1)),
-                    Kind::Unspecified,
-                )
-            })
-            .transpose()?;
+        // Tile coordinates already include rotation. Draw at physical scale so
+        // fractional desktop zoom cannot leave a strip of the previous frame.
+        let mut saver_elements = Vec::new();
+        if let Some(buffers) = screensaver {
+            for (head, buffer) in self.heads.iter().zip(buffers) {
+                if let Some(buffer) = buffer {
+                    let area = head.tile.area;
+                    saver_elements.push(MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        area.loc.to_f64(),
+                        buffer,
+                        None,
+                        None,
+                        Some(area.size.to_logical(1)),
+                        Kind::Unspecified,
+                    )?);
+                }
+            }
+        }
         let sleep_transition = (sleep_fade_alpha > 0.0)
             .then(|| {
                 MemoryRenderBufferRenderElement::from_buffer(
@@ -3993,8 +3999,10 @@ impl DirectOutput {
                 draw_render_elements(&mut frame, self.scale, &dnd_icon, &damage)?;
                 draw_render_elements(&mut frame, self.scale, &surface_cursor, &damage)?;
             }
-            if let Some(screensaver) = screensaver {
-                draw_render_elements(&mut frame, self.scale, &[screensaver], &damage)?;
+            if screensaver.is_some() {
+                // Missing, failed or warming-up frames must never reveal a Workspace.
+                frame.clear(Color32F::BLACK, &damage)?;
+                draw_render_elements(&mut frame, 1.0, &saver_elements, &damage)?;
             }
             if let Some(transition) = session_transition {
                 draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
@@ -7812,17 +7820,20 @@ impl State {
                 .map(|p| p.started_at)
                 .or_else(|| self.screensaver.active_started_at())
         {
-            let _ = screensaver_pixels(
-                self.output.physical_size,
-                self.screensaver_preview
-                    .map_or(self.active_screensaver, |p| p.kind),
-                Instant::now().saturating_duration_since(started),
-                self.preferences.reduced_motion,
-            );
+            let elapsed = Instant::now().saturating_duration_since(started);
+            for head in &self.output.heads {
+                let _ = screensaver_pixels(
+                    saver_frame_size(head.tile.area.size, self.output.heads.len()),
+                    self.screensaver_preview
+                        .map_or(self.active_screensaver, |p| p.kind),
+                    elapsed,
+                    self.preferences.reduced_motion,
+                );
+            }
         }
         if self.screensaver_preview.is_none() && !self.screensaver.is_covering() {
             screensaver_worker::reset();
-            SCREENSAVER_UPLOAD.with(|cache| *cache.borrow_mut() = None);
+            SCREENSAVER_UPLOAD.with(|cache| cache.borrow_mut().clear());
         } else if screensaver_worker::poll() {
             // A completed animation frame is not urgent input. Present it on the
             // animation cadence; the screensaver cover already damages the output.
@@ -7984,26 +7995,41 @@ impl State {
         if screensaver_cover {
             output_damage.push(Rectangle::from_size(self.output.physical_size));
         }
-        let screensaver_buffer = screensaver_cover
-            .then(|| {
-                create_screensaver_buffer(
-                    self.output.physical_size,
-                    self.screensaver_preview
-                        .map_or(self.active_screensaver, |preview| preview.kind),
-                    self.screensaver_preview.map_or_else(
-                        || {
-                            self.screensaver
-                                .active_started_at()
-                                .map_or(Duration::ZERO, |started_at| {
-                                    animation_now.saturating_duration_since(started_at)
-                                })
-                        },
-                        |preview| animation_now.saturating_duration_since(preview.started_at),
-                    ),
-                    self.preferences.reduced_motion,
-                )
-            })
-            .transpose()?;
+        let screensaver_buffer = screensaver_cover.then(|| {
+            let sizes: Vec<_> = self
+                .output
+                .heads
+                .iter()
+                .map(|head| saver_frame_size(head.tile.area.size, self.output.heads.len()))
+                .collect();
+            SCREENSAVER_UPLOAD.with(|cache| {
+                cache
+                    .borrow_mut()
+                    .retain(|entry| sizes.contains(&entry.size))
+            });
+            sizes
+                .into_iter()
+                .map(|size| {
+                    create_screensaver_buffer(
+                        size,
+                        self.screensaver_preview
+                            .map_or(self.active_screensaver, |preview| preview.kind),
+                        self.screensaver_preview.map_or_else(
+                            || {
+                                self.screensaver.active_started_at().map_or(
+                                    Duration::ZERO,
+                                    |started_at| {
+                                        animation_now.saturating_duration_since(started_at)
+                                    },
+                                )
+                            },
+                            |preview| animation_now.saturating_duration_since(preview.started_at),
+                        ),
+                        self.preferences.reduced_motion,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
         if !output_damage.is_empty() || self.output.has_pending_damage() {
             let output_render_started = Instant::now();
             let native_surfaces = if self.native_shell_visible() {
@@ -8041,7 +8067,7 @@ impl State {
                 self.overview_context_menu,
                 self.workspace_close_confirmation,
                 &native_surfaces,
-                screensaver_buffer.as_ref(),
+                screensaver_buffer.as_deref(),
                 if self.session_fade_pending {
                     1.0
                 } else {
@@ -13391,7 +13417,7 @@ fn screensaver_pixels(
         reduced,
     })
 }
-// Keep one renderer-owned upload allocation. Cloning MemoryRenderBuffer shares
+// Keep one upload allocation per distinct active render size. Cloning MemoryRenderBuffer shares
 // its texture cache; repeated presentation of the same frame requires no upload.
 struct ScreensaverUpload {
     size: Size<i32, Physical>,
@@ -13432,7 +13458,44 @@ impl ScreensaverUpload {
     }
 }
 thread_local! {
-    static SCREENSAVER_UPLOAD: std::cell::RefCell<Option<ScreensaverUpload>> = const { std::cell::RefCell::new(None) };
+    static SCREENSAVER_UPLOAD: std::cell::RefCell<Vec<ScreensaverUpload>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+// Share one frame between matching aspect ratios on large displays. Keep
+// single-head native resolution whenever it fits the worker protocol.
+fn saver_frame_size(size: Size<i32, Physical>, count: usize) -> Size<i32, Physical> {
+    let longest = size.w.max(size.h);
+    if count == 1 && screensaver_worker::fits_frame(size.w as u32, size.h as u32) {
+        return size;
+    }
+    if longest <= 1920 {
+        return size;
+    }
+    let scaled =
+        |length: i32| ((length as i64 * 1920 + longest as i64 / 2) / longest as i64).max(1) as i32;
+    (scaled(size.w), scaled(size.h)).into()
+}
+
+#[test]
+fn saver_frames_fit_mixed_rotated_heads_and_share_portrait_frames() {
+    assert!(!screensaver_worker::fits_frame(7040, 3840));
+    for (size, expected) in [
+        ((3440, 1440), (1920, 804)),
+        ((1440, 2560), (1080, 1920)),
+        ((2160, 3840), (1080, 1920)),
+    ] {
+        let frame = saver_frame_size(size.into(), 3);
+        assert_eq!(frame, expected.into());
+        assert!(screensaver_worker::fits_frame(
+            frame.w as u32,
+            frame.h as u32
+        ));
+        assert_eq!(saver_frame_size(size.into(), 1), size.into());
+    }
+    assert_eq!(
+        saver_frame_size((7680, 4320).into(), 1),
+        (1920, 1080).into()
+    );
 }
 
 fn create_screensaver_buffer(
@@ -13440,19 +13503,20 @@ fn create_screensaver_buffer(
     kind: ScreensaverKind,
     elapsed: Duration,
     reduced: bool,
-) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
-    if let Some(pixels) = screensaver_pixels(size, kind, elapsed, reduced) {
-        return Ok(SCREENSAVER_UPLOAD.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            match cache.as_mut() {
-                Some(upload) => upload.update(size, pixels),
-                None => *cache = Some(ScreensaverUpload::new(size, pixels)),
-            }
-            cache.as_ref().unwrap().buffer.clone()
-        }));
-    }
-    // This cover is compositor-owned: renderer failure never exposes a locked Workspace.
-    create_session_transition_overlay(size)
+) -> Option<MemoryRenderBuffer> {
+    let pixels = screensaver_pixels(size, kind, elapsed, reduced)?;
+    Some(SCREENSAVER_UPLOAD.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(upload) = cache.iter_mut().find(|entry| entry.size == size) {
+            upload.update(size, pixels);
+            upload.buffer.clone()
+        } else {
+            let upload = ScreensaverUpload::new(size, pixels);
+            let buffer = upload.buffer.clone();
+            cache.push(upload);
+            buffer
+        }
+    }))
 }
 #[cfg(test)]
 fn create_screensaver_buffer_local(

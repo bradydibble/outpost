@@ -24,6 +24,18 @@ pub struct Request {
     pub millis: u64,
     pub reduced: bool,
 }
+pub fn fits_frame(width: u32, height: u32) -> bool {
+    Request {
+        width,
+        height,
+        kind: 0,
+        millis: 0,
+        reduced: false,
+    }
+    .size()
+    .is_ok()
+}
+
 impl Request {
     fn size(self) -> io::Result<usize> {
         let bytes = (self.width as usize)
@@ -324,8 +336,10 @@ impl Client {
             .filter(|old| old.key() == r.key())
             .or_else(|| cached.as_ref().map(|(old, _)| *old));
         if !self.failed && request_due(latest, r) {
-            self.queue.retain(|old| old.key() != r.key());
-            if self.queue.len() < 7 {
+            // Updating a waiting output must not move it behind faster outputs.
+            if let Some(waiting) = self.queue.iter_mut().find(|old| old.key() == r.key()) {
+                *waiting = r;
+            } else if self.queue.len() < 7 {
                 self.queue.push_back(r);
             }
         }
@@ -518,6 +532,39 @@ mod tests {
                         .any(|p| p[0] > 10 || p[1] > 10 || p[2] > 10)
                 );
                 eprintln!("scene {kind}, {millis}ms: {:?}", start.elapsed());
+            }
+        }
+        // A mixed desktop alternates between ultrawide and portrait frames
+        // without restarting the renderer or exceeding the warm-frame timeout.
+        for millis in [0, 1000] {
+            for (width, height) in [(1920, 804), (1080, 1920)] {
+                let request = Request {
+                    width,
+                    height,
+                    kind: 5,
+                    millis,
+                    reduced: false,
+                };
+                let start = Instant::now();
+                worker.submit(request).unwrap();
+                loop {
+                    if let Some((reply, pixels)) = worker.poll().unwrap() {
+                        assert_eq!(reply, request);
+                        assert!(
+                            pixels
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .any(|p| p[0] > 10 || p[1] > 10 || p[2] > 10)
+                        );
+                        eprintln!(
+                            "Solar Journey {width}x{height} at {millis}ms: {:?}",
+                            start.elapsed()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
             }
         }
         worker.child.kill().unwrap();
