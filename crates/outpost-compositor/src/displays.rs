@@ -483,7 +483,14 @@ fn probe(
             .and_then(|s| {
                 c.modes()
                     .iter()
-                    .find(|m| display_settings::mode_key(m) == s.mode)
+                    .filter(|m| display_settings::mode_key(m) == s.mode)
+                    .min_by_key(|m| {
+                        (
+                            **m != mode,
+                            m.flags().contains(control::ModeFlags::INTERLACE),
+                            !m.mode_type().contains(ModeTypeFlags::PREFERRED),
+                        )
+                    })
             })
             .copied();
         outputs.push((order, name, c.handle(), mode, rotate, routes, selected));
@@ -556,8 +563,9 @@ fn probe(
 pub(super) fn configure(
     device: &drm::DrmDevice,
     prefs: &Preferences,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> DisplayResult<(Size<i32, Physical>, Vec<Head>)> {
-    let (size, routes) = probe(device, prefs, true, None, false)?
+    let (size, routes) = probe(device, prefs, true, screens, false)?
         .ok_or_else(|| io::Error::other("no connected DRM output"))?;
     Ok((size, allocate(device, routes)?))
 }
@@ -856,11 +864,16 @@ impl State {
         }
         // Avoid racing old page-flip events. A disconnected head might never
         // complete its last flip, so allow recovery at the normal deadline.
-        if self.output.flip_pending && self.output.flip_deadline.is_some_and(|d| now < d) {
+        if self.draining_flips && self.output.flip_deadline.is_some_and(|d| now < d) {
             return;
         }
+        self.draining_flips = false;
         self.next_probe = now + Duration::from_secs(2);
         let result = self.refresh_connectors();
+        if self.draining_flips {
+            self.next_probe = now;
+            return;
+        }
         self.finish_display_probe(result.as_ref().err().map(ToString::to_string));
         if let Err(error) = result {
             tracing::warn!(%error,"display refresh deferred");
@@ -871,14 +884,43 @@ impl State {
         let prefs = Preferences::load()?;
         let device = &self.output.device;
         let force = std::mem::take(&mut self.force_probe);
-        let Some((size, routes)) = probe(
+        let layout = probe(
             device,
             &prefs,
             force,
             self.configured_screens(),
             self.trial_active(),
-        )?
-        else {
+        )?;
+        if let Some((_, routes)) = &layout
+            && !self.disconnected
+            && routes.len() == self.output.heads.len()
+            && routes
+                .iter()
+                .zip(&self.output.heads)
+                .all(|((_, connector, mode, crtc, tile), h)| {
+                    h.connector == *connector
+                        && h.mode == *mode
+                        && h.crtc == *crtc
+                        && h.tile.area == tile.area
+                        && h.tile.transform() == tile.transform()
+                        && h.tile.zoom == tile.zoom
+                })
+        {
+            return Ok(());
+        }
+
+        // A mixed-refresh GPU can still have one flip outstanding while
+        // accepting new frames on other heads. Stop submissions only for a
+        // real modeset, then retry once every head drains or times out.
+        if self
+            .output
+            .flip_deadline
+            .is_some_and(|d| Instant::now() < d)
+        {
+            self.draining_flips = true;
+            return Ok(());
+        }
+        let Some((size, routes)) = layout else {
             if !self.disconnected {
                 for h in &self.output.heads {
                     let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
@@ -903,23 +945,6 @@ impl State {
             }
             return Ok(());
         };
-        if !self.disconnected
-            && routes.len() == self.output.heads.len()
-            && routes
-                .iter()
-                .zip(&self.output.heads)
-                .all(|((_, connector, mode, crtc, tile), h)| {
-                    h.connector == *connector
-                        && h.mode == *mode
-                        && h.crtc == *crtc
-                        && h.tile.area == tile.area
-                        && h.tile.transform() == tile.transform()
-                        && h.tile.zoom == tile.zoom
-                })
-        {
-            return Ok(());
-        }
-
         // Allocate all size-dependent resources before changing any CRTC.
         let heads = allocate(device, routes)?;
         let workspace_buffers = (0..self.workspace_models.len())

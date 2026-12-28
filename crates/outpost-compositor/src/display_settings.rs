@@ -38,16 +38,30 @@ pub(super) fn rotation(tile: displays::Tile) -> u16 {
     }
 }
 
+fn read_layout(file: &Path) -> Option<Vec<Screen>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const LIMIT: u64 = 16 * 1024;
+    let input = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+        .ok()?;
+    if !input.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut saved = String::new();
+    input.take(LIMIT + 1).read_to_string(&mut saved).ok()?;
+    if saved.len() > LIMIT as usize {
+        return None;
+    }
+    parse_layout(saved.split_whitespace()).ok()
+}
+
 impl DisplaySettings {
     pub(super) fn load(greeter: bool) -> Self {
         let mut result = Self::default();
-        if !greeter
-            && let Ok(meta) = fs::symlink_metadata(path())
-            && meta.is_file()
-            && meta.len() <= 16 * 1024
-            && let Ok(saved) = fs::read_to_string(path())
-        {
-            result.confirmed = parse_layout(saved.split_whitespace()).ok();
+        if !greeter {
+            result.confirmed = read_layout(&path());
         }
         result
     }
@@ -61,7 +75,7 @@ impl DisplaySettings {
         }
         expired
     }
-    fn selected(&self) -> Option<&[Screen]> {
+    pub(super) fn selected(&self) -> Option<&[Screen]> {
         self.trial
             .as_ref()
             .map(|t| t.layout.as_slice())
@@ -208,6 +222,7 @@ impl State {
                 }
                 self.display_settings.confirmed = Some(t.layout.clone());
                 self.display_settings.trial = None;
+                self.persist_preferences();
                 Ok(())
             }
             ["revert"] => {
@@ -246,4 +261,29 @@ fn expired_or_hidden_trial_restores_the_last_confirmed_layout() {
         ));
         assert_eq!(settings.selected(), Some(saved.as_slice()));
     }
+}
+
+#[test]
+fn saved_layout_rejects_links_and_oversized_files() {
+    let dir = std::env::temp_dir().join(format!("outpost-layout-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("monitors.conf");
+    let link = dir.join("link");
+    let layout = "DP-2,2560,1440,60,270,100,1920,0 DP-1,1920,1080,60,0,100,0,0";
+    fs::write(&file, layout).unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(read_layout(&link).is_none());
+    let primary = read_layout(&file).unwrap()[0].extent();
+    let mut prefs = Preferences {
+        zoom_output: Some(primary),
+        zoom_percent: 150,
+        ..Default::default()
+    };
+    assert!(!prefs.resolve_output_zoom(primary.into()));
+    assert_eq!(prefs.zoom_percent, 150);
+    fs::write(&file, format!("{layout}{}", " ".repeat(16384))).unwrap();
+    assert!(read_layout(&file).is_none());
+    fs::remove_file(link).unwrap();
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

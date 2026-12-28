@@ -127,15 +127,28 @@ fn root_status(root: &GtkBox, text: &str) {
     root.append(&info);
 }
 fn load(root: &GtkBox) {
+    if !root.is_sensitive() {
+        return;
+    }
     root_status(root, "Reading displays…");
     let weak = root.downgrade();
     settings_work(
         root,
-        || inventory(request_command_with_limit("v1 monitors list\n", 65536)?),
+        || {
+            let status = request_command("v1 monitors status\n")?;
+            if status
+                .first()
+                .is_some_and(|s| s == "pending" || s.starts_with("confirm "))
+            {
+                return Ok(None);
+            }
+            inventory(request_command_with_limit("v1 monitors list\n", 65536)?).map(Some)
+        },
         move |result| {
             let Some(root) = weak.upgrade() else { return };
             match result {
-                Ok(list) => editor(&root, list),
+                Ok(Some(list)) => editor(&root, list),
+                Ok(None) => confirmation(&root),
                 Err(e) => {
                     root_status(&root, &e);
                     reload_button(&root, &root);
@@ -158,6 +171,9 @@ fn confirmation(root: &GtkBox) {
     root_status(root, "Applying display settings…");
     let label = root.first_child().unwrap().downcast::<Label>().unwrap();
     let bar = row();
+    let failure = Label::new(None);
+    failure.set_wrap(true);
+    root.append(&failure);
     let keep = settings_action("Keep changes");
     keep.set_sensitive(false);
     let revert = settings_action("Revert");
@@ -166,14 +182,22 @@ fn confirmation(root: &GtkBox) {
     root.append(&bar);
     for (button, command) in [(&keep, "keep"), (&revert, "revert")] {
         let weak = root.downgrade();
+        let failure = failure.clone();
         button.connect_clicked(move |_| {
             let Some(root) = weak.upgrade() else { return };
             let weak = root.downgrade();
-            settings_command(&root, format!("v1 monitors {command}\n"), move |ok| {
-                if ok && let Some(root) = weak.upgrade() {
-                    delayed_load(&root);
-                }
-            });
+            let failure = failure.clone();
+            settings_work(
+                &root,
+                move || send_command(&format!("v1 monitors {command}\n")),
+                move |result| {
+                    let Some(root) = weak.upgrade() else { return };
+                    match result {
+                        Ok(()) => delayed_load(&root),
+                        Err(e) => failure.set_text(&e),
+                    }
+                },
+            );
         });
     }
     let weak = root.downgrade();
@@ -513,6 +537,7 @@ fn display_editor_round_trip() {
     let listener = UnixListener::bind(&path).unwrap();
     let server = std::thread::spawn(move || {
         let mut tests = 0;
+        let mut active = false;
         let mut kept = false;
         let mut reverted = false;
         for stream in listener.incoming() {
@@ -524,6 +549,7 @@ fn display_editor_round_trip() {
                     "ok\nDP-1,1920,1080,60,0,100,0,0 1280,720,60\nDP-2,1080,1920,60,0,100,1920,0\n"
                 }
                 "v1 monitors keep" => {
+                    active = false;
                     kept = true;
                     "ok\n"
                 }
@@ -531,8 +557,10 @@ fn display_editor_round_trip() {
                     reverted = true;
                     "ok\n"
                 }
-                "v1 monitors status" => "ok\nconfirm 19\n",
+                "v1 monitors status" if active => "ok\nconfirm 19\n",
+                "v1 monitors status" => "ok\nidle\n",
                 "v1 monitors test DP-1,1920,1080,60,0,100,0,0 DP-2,1080,1920,60,0,100,1920,0" => {
+                    active = true;
                     tests += 1;
                     "ok\n"
                 }
@@ -567,10 +595,21 @@ fn display_editor_round_trip() {
         }
         None
     }
-    for name in ["Test layout", "Keep changes", "Test layout", "Revert"] {
+    for name in [
+        "Test layout",
+        "Remap",
+        "Keep changes",
+        "Test layout",
+        "Revert",
+    ] {
         let start = std::time::Instant::now();
         loop {
             while glib::MainContext::default().iteration(false) {}
+            if name == "Remap" && button(root.upcast_ref(), "Keep changes").is_some() {
+                root.set_visible(false);
+                root.set_visible(true);
+                break;
+            }
             if let Some(b) = button(root.upcast_ref(), name) {
                 b.emit_clicked();
                 break;

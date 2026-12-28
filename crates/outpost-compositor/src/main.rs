@@ -4106,6 +4106,7 @@ struct State {
     monitors: Vec<displays::Monitor>,
     force_probe: bool,
     display_settings: display_settings::DisplaySettings,
+    draining_flips: bool,
     next_probe: Instant,
     disconnected: bool,
     workspace_models: Vec<Workspace>,
@@ -5796,6 +5797,7 @@ impl State {
                 .min(Duration::from_secs(1));
         }
         if self.output.flip_pending
+            || self.draining_flips
             || !compositor_frame_needed(
                 self.output_dirty,
                 self.scheduler.frame_needed(),
@@ -7922,6 +7924,7 @@ impl State {
         }
         if !self.output.device.is_active()
             || self.output.flip_pending
+            || self.draining_flips
             || self.idle_runtime.display_asleep
         {
             return Ok(());
@@ -11689,8 +11692,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (mut session, session_notifier) = LibSeatSession::new()?;
 
-    let (output, output_notifier) =
-        create_direct_output(&mut session, &preferences.overview_background)?;
+    let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
+    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode);
+    let (output, output_notifier) = match create_direct_output(
+        &mut session,
+        &preferences.overview_background,
+        display_settings.selected(),
+    ) {
+        Err(error) if display_settings.selected().is_some() => {
+            tracing::warn!(%error, "retrying with the system display layout");
+            display_settings = Default::default();
+            create_direct_output(&mut session, &preferences.overview_background, None)?
+        }
+        result => result?,
+    };
     if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
         event_loop.handle().insert_source(udev, |_, _, state| {
             state.force_probe = true;
@@ -11938,7 +11953,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let output_geometry = core_rect(output.size);
-    let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
     let workspace_count = if greeter_mode {
         1
     } else {
@@ -11985,7 +11999,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scheduler.damage(workspace.id(), output_geometry, false);
         }
     }
-    let output_size = output.primary_size();
+    let primary = output.primary_rect();
     let physical_output_size = output.physical_size;
     let workspace_active = if greeter_mode {
         vec![true]
@@ -12047,8 +12061,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         seat_state,
         seat,
         pointer_location: (
-            f64::from(output_size.w) / 2.0,
-            f64::from(output_size.h) / 2.0,
+            f64::from(primary.x) + f64::from(primary.width) / 2.0,
+            f64::from(primary.y) + f64::from(primary.height) / 2.0,
         )
             .into(),
         touch: touch::Contacts::default(),
@@ -12085,7 +12099,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output,
         monitors,
         force_probe: false,
-        display_settings: display_settings::DisplaySettings::load(greeter_mode),
+        display_settings,
+        draining_flips: false,
         next_probe: Instant::now(),
         disconnected: false,
         workspace_models,
@@ -13053,6 +13068,7 @@ fn scene_entries_front_to_back(
 fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
     let prefs = displays::Preferences::load()?;
     let mut errors = Vec::new();
@@ -13072,7 +13088,7 @@ fn create_direct_output(
         let attempt = fd
             .try_clone()
             .map_err(Box::<dyn std::error::Error>::from)
-            .and_then(|dup| try_card(dup, overview_background, &prefs));
+            .and_then(|dup| try_card(dup, overview_background, &prefs, screens));
         match attempt {
             Ok((mut output, notifier)) => {
                 tracing::info!(device=%path.display(), "selected DRM device");
@@ -13098,9 +13114,10 @@ fn try_card(
     fd: OwnedFd,
     overview_background: &str,
     prefs: &displays::Preferences,
+    screens: Option<&[outpost_platform::monitors::Screen]>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
     let (device, notifier) = drm::DrmDevice::new(DrmDeviceFd::new(DeviceFd::from(fd)), false)?;
-    let (output_size, mut heads) = displays::configure(&device, prefs)?;
+    let (output_size, mut heads) = displays::configure(&device, prefs, screens)?;
     let direct = heads.len() == 1 && heads[0].direct();
     let (width, height) = (output_size.w, output_size.h);
     let pitch = width as usize * 4;

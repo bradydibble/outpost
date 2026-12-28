@@ -132,6 +132,9 @@ struct Flip {
     deadline: Option<Instant>,
     behind: bool,
 }
+fn pending_deadline(flips: &[Flip]) -> Option<Instant> {
+    flips.iter().filter_map(|f| f.deadline).min()
+}
 impl Flip {
     fn available(&mut self) -> Option<usize> {
         if self.deadline.is_some() {
@@ -240,7 +243,7 @@ impl DesktopGpu {
         }
     }
     pub fn deadline(&self) -> Option<Instant> {
-        self.flips.iter().filter_map(|f| f.deadline).min()
+        pending_deadline(&self.flips)
     }
     pub fn blocked(&self) -> bool {
         self.flips.iter().all(|f| f.deadline.is_some())
@@ -626,6 +629,10 @@ mod tests {
             f.submitted(slot, now);
         }
         assert!(!fast.complete());
+        assert_eq!(
+            pending_deadline(&[fast, slow]),
+            Some(now + Duration::from_secs(1))
+        );
         assert_eq!(fast.available(), Some(0));
         fast.submitted(0, now);
         assert_eq!(slow.available(), None);
