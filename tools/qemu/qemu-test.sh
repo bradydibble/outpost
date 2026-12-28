@@ -319,6 +319,7 @@ start_qemu() {
             -display "$display" \
             -serial "file:$serial_log" \
             -monitor "unix:$run_dir/monitor.sock,server=on,wait=off" \
+            -qmp "unix:$run_dir/qmp.sock,server=on,wait=off" \
             >"$run_dir/qemu.log" 2>&1 &
     else
         qemu-system-aarch64 \
@@ -1456,6 +1457,22 @@ run_test() {
     authenticate_test_user
     wait_for_authenticated_outpost
     wait_for_outpost
+    if [ "$run_mode" = gui-verify ]; then
+        require_command python3
+        gui_artifacts="$cache_dir/gui-$(date +%Y%m%d-%H%M%S)-$$"
+        gui_owner="outpost-gui-$(date +%s)-$$"
+        # Only the freshly created overlay is marked. The runner refuses other VMs.
+        ssh_guest "printf '%s\n' '$gui_owner' | sudo tee /run/outpost-gui-test-owner >/dev/null"
+        say "running real Workspace GUI journeys; artifacts: $gui_artifacts"
+        python3 "$project_root/tools/qemu/gui-workspaces.py" \
+            --monitor "$run_dir/qmp.sock" --key "$ssh_key" --port "$ssh_port" \
+            --owner "$gui_owner" --artifacts "$gui_artifacts"
+        ssh_guest 'sudo poweroff' >/dev/null 2>&1 || true
+        wait_for_qemu_exit
+        test_passed=true
+        say "Workspace GUI journeys passed; artifacts: $gui_artifacts"
+        return
+    fi
     verify_guest_audio "$qemu_mode"
     if [ "$run_mode" = rpm-verify ]; then
         say 'RPM-installed greeter and authenticated desktop passed startup checks'
@@ -1666,9 +1683,10 @@ case "${1:-test}" in
     redeploy) redeploy_running_vm ;;
     test) run_test review ;;
     verify) run_test verify ;;
+    gui-verify) run_test gui-verify ;;
     security-targeted) run_security_test targeted ;;
     security-mls) run_security_test mls ;;
     security-stig) run_security_test stig ;;
     security-stig-gui) run_security_test stig_gui ;;
-    *) fail "usage: $0 [check|rpm|rpm-test|rpm-verify|redeploy|test|verify|security-targeted|security-mls|security-stig|security-stig-gui]" ;;
+    *) fail "usage: $0 [check|rpm|rpm-test|rpm-verify|redeploy|test|verify|gui-verify|security-targeted|security-mls|security-stig|security-stig-gui]" ;;
 esac

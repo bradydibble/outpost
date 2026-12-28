@@ -47,13 +47,14 @@ mutation or hardware qualification.
   and QEMU harness contract passed. Log: /tmp/outpost-gui-native-tests.log.
 - Portable workspace library baseline: 32 tests passed.
 - GUI driver foundation captures the real QEMU scanout, emits hardware input,
-  records bounded diagnostics and refuses an unmarked VM. Five runner checks pass.
-  Lifecycle journeys and native accessibility calibration are not implemented yet.
+  records bounded diagnostics and refuses an unmarked VM. Six runner checks pass.
+  Full lifecycle journeys now pass in the development VM; final RPM run pending.
 
 ## Remaining work
 - Finish broker policy correction and identify any later startup failure.
-- Implement narrow correction and regression evidence.
-- Implement and run complete GUI lifecycle suite, including deliberate failure.
+- [x] Implement narrow correction and regression evidence (bbca14d).
+- [x] Implement GUI lifecycle suite and runner failure checks.
+- [ ] Run final fresh-VM exact-source package verification.
 
 ## Delivery
 Branch: hdae/gui-workspace-regressions. Base: main 15398ab.
@@ -71,4 +72,6 @@ AVCs show broker denial reading launcher /proc state, nsfs FD and net_conf_t.
 VM: .cache/gui-baseline-vm/test.qcow2, QMP qmp.sock, SSH 2224, session 25071.
 Build log: /tmp/outpost-gui-baseline-vm.log. Worktree: outpost-gui-tests.
 Graphical portal readiness wait was not the cause and remains unchanged.
-GUI runner is unfinished and must not be reported passed.
+Development result: .cache/gui-suite-development/result.json, all five journeys passed
+in 60 seconds. Source/package integrity is required in the final runner; this
+development run used interim binaries and does not establish packaged acceptance.

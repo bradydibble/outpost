@@ -1,13 +1,15 @@
-# Workspace GUI regressions — implementation authorized
+# Workspace GUI regressions — implementation and package verification
 
 Active gate: [Workspace creation and GUI regression suite](gates-todo/6.995-gui-workspace-regressions/GATE.md).
-Owner approved workspace correction followed by actual GUI lifecycle tests, on
-hdae/gui-workspace-regressions from main 15398ab. Existing wizard tests fake the
-backend response and do not prove a real Workspace starts. Diagnosis is pending;
-the retained VM runs 0c182e3 and the last known laptop SSH address is unreachable.
-Next: reproduce with the production launch path in a disposable desktop, fix the
-confirmed cause, then implement the approved GUI suite. Stop for owner review;
-no laptop deployment, push, merge or gate closure authorized.
+Branch hdae/gui-workspace-regressions; fix bbca14d. Reproduced failed creation on
+fresh packaged main with SELinux enforcing. Corrected broker policy, unnecessary
+ip mount setup and missing trusted-startup CAP_MKNOD. Application restrictions
+and portal readiness ordering are unchanged. Native tests and strict Clippy pass.
+Full GUI development run passed all three profiles, Editor ownership, cleanup,
+cancel and invalid-share recovery with root blocked. Runner now also requires
+installed RPM integrity before starting. Final clean package run remains pending.
+Next: run make qemu-gui-test on a fresh disposable VM and retain criterion evidence.
+Stop for owner review; no laptop deployment, push, merge or gate closure authorized.
 Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
 
 # Wi-Fi configuration ready for review
