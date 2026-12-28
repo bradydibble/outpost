@@ -117,3 +117,9 @@ Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shi
 Next: owner reviews fix and runnable suite. No laptop deployment, push, merge,
 PR creation or gate closure performed.
 Runnable procedure: tools/qemu/README.md, Workspace GUI regressions.
+
+## PR publication
+Owner explicitly authorized push and PR creation after verification. Published
+[PR #39](https://github.com/gmkurtzer/outpost/pull/39) against main.
+Implementation and test evidence are unchanged; next action is owner PR review.
+No merge or gate closure authorized.

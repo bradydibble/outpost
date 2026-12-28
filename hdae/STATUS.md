@@ -8,8 +8,9 @@ recovery with root blocked. `make qemu-gui-test` exited 0; VM discarded.
 Native Workspace tests: 59 passed, two root-only ignored. Strict Clippy, six runner
 failure checks and harness checks passed. Criterion evidence and artifact paths
 are in the gate. SELinux remained enforcing and application restrictions remain.
-Next: owner reviews the fix and runnable suite. No push, PR, merge, laptop
-installation or gate closure performed. Existing user VM 2222 is untouched.
+Owner authorized publication: [PR #39](https://github.com/gmkurtzer/outpost/pull/39)
+is open against main. Next: owner PR review. No merge, laptop installation or
+gate closure performed. Existing user VM 2222 is untouched.
 Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
 
 # Wi-Fi configuration ready for review
