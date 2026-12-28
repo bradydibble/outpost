@@ -26,8 +26,9 @@ export OUTPOST_SETTINGS_TEST=1 OUTPOST_SHORTCUT_TEST=1
 "$exe" system_settings::tests::background_page_restores_selection_and_decodes_previews_off_thread --ignored --nocapture
 "$exe" system_settings::tests::saves_remain_responsive_and_restore_rejected_values --ignored --nocapture
 "$exe" shortcuts::tests::recorder_captures_saves_clears_and_restores --ignored --nocapture
-"$exe" system_settings::tests::audio_and_wifi_refresh_without_reopening --ignored --nocapture
+"$exe" system_settings::tests::audio_refreshes_without_reopening --ignored --nocapture
 if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/interaction"; fi
+"$exe" wifi::tests::native_wifi_journey --ignored --nocapture
 "$exe" panel_tests::settings_restore_page_and_scroll_after_reconstruction --ignored --nocapture
 "$exe" panel_tests::files_restore_folder_sort_selection_and_scroll --ignored --nocapture
 "$exe" panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture

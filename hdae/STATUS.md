@@ -1,3 +1,13 @@
+# Wi-Fi configuration implementation
+
+Active gate: [Native Wi-Fi configuration](gates-todo/6.99-wifi-configuration/GATE.md).
+Owner approved implementation and confirmed shared-password networks. Worktree
+outpost-wifi, branch hdae/wifi-configuration from main 240169d. Existing checkout
+preserved. Next: implement typed NetworkManager adapter and shared native panel,
+then deterministic tests/native Linux validation. No deployment or push authorized.
+Physical Wi-Fi and visual acceptance remain required; gate is open.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
 # Full Flatpak branch authorized for pull request
 
 Owner confirmed the deployed LTris fullscreen correction and requested a PR,
