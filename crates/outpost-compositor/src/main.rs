@@ -468,6 +468,8 @@ impl SessionAction {
 }
 
 fn shell_command_capability(words: &[&str]) -> Option<WorkspaceCapability> {
+    // Zoom and application text sizing are personal accessibility preferences,
+    // not cosmetic theming; neither machine nor Workspace policy may block them.
     match words {
         [
             "v1",
@@ -477,9 +479,7 @@ fn shell_command_capability(words: &[&str]) -> Option<WorkspaceCapability> {
             | "rail-edge"
             | "rail-size"
             | "workspace-background"
-            | "overview-background"
-            | "application-scale"
-            | "zoom",
+            | "overview-background",
             ..,
         ] => Some(WorkspaceCapability::Theming),
         ["v1", "session-action", "restart" | "poweroff"]
@@ -16291,13 +16291,38 @@ mod tests {
     }
 
     #[test]
+    fn accessibility_scaling_is_exempt_from_machine_and_workspace_theming_policy() {
+        // Both policy ceilings use this classification before dispatching commands.
+        for words in [
+            vec!["v1", "zoom", "150"],
+            vec!["v1", "application-scale", "115"],
+            vec!["v1", "monitors", "test", "DP-1,1920,1080,60,0,150,0,0"],
+            vec!["v1", "monitors", "keep"],
+            vec!["v1", "monitors", "revert"],
+        ] {
+            assert_eq!(shell_command_capability(&words), None, "{words:?}");
+        }
+        for command in [
+            "appearance",
+            "theme",
+            "accent",
+            "rail-edge",
+            "rail-size",
+            "workspace-background",
+            "overview-background",
+        ] {
+            assert_eq!(
+                shell_command_capability(&["v1", command, "value"]),
+                Some(WorkspaceCapability::Theming),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn privileged_shell_commands_name_their_enforcement_capability() {
         assert_eq!(
             shell_command_capability(&["v1", "appearance", "light"]),
-            Some(WorkspaceCapability::Theming)
-        );
-        assert_eq!(
-            shell_command_capability(&["v1", "application-scale", "100"]),
             Some(WorkspaceCapability::Theming)
         );
         assert_eq!(

@@ -158,6 +158,10 @@ without a matching icon use the generic application symbol.
 
 ## Arrange displays
 
+Desktop zoom, per-display zoom and application text size are personal
+accessibility preferences. They remain adjustable even when administrator or
+Workspace policy restricts theming. Cosmetic theme restrictions still apply.
+
 Open **Global Settings → Display**. Select a numbered display, choose its resolution
 and refresh rate, rotation and zoom, then drag it into place or enter X and Y
 offsets. Refresh rates are grouped by whole Hz. Positions use desktop pixels after rotation and per-display zoom.
