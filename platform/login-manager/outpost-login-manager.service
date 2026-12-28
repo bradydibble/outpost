@@ -27,7 +27,8 @@ NoNewPrivileges=false
 # authenticated desktop is an OLM child and must retain the host view selected
 # by its Workspace profile. Narrow privileged children harden themselves.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
-CapabilityBoundingSet=CAP_AUDIT_CONTROL CAP_AUDIT_WRITE CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_KILL CAP_NET_ADMIN CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_RESOURCE CAP_SYS_TTY_CONFIG
+# The trusted launcher creates a private FUSE node before dropping app capabilities.
+CapabilityBoundingSet=CAP_AUDIT_CONTROL CAP_AUDIT_WRITE CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_KILL CAP_MKNOD CAP_NET_ADMIN CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_RESOURCE CAP_SYS_TTY_CONFIG
 
 [Install]
 WantedBy=graphical.target

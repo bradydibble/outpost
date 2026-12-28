@@ -1,5 +1,6 @@
 use std::{
-    env, ffi::OsString, fs, os::fd::AsRawFd, os::unix::process::CommandExt, process::Command,
+    env, ffi::OsString, fs, io::Write, os::fd::AsRawFd, os::unix::process::CommandExt,
+    process::Command,
 };
 
 use outpost_platform::WorkspacePolicy;
@@ -19,7 +20,8 @@ fn main() {
         Ok(Some(code)) => std::process::exit(code),
         Ok(None) => {}
         Err(error) => {
-            eprintln!("outpost-workspace-launcher: {error}");
+            let _ = std::io::stderr()
+                .write_all(format!("outpost-workspace-launcher: {error}\n").as_bytes());
             std::process::exit(1);
         }
     }
@@ -41,26 +43,34 @@ fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
     let mut network_lease = plan
         .network_broker
         .then(|| NetworkLease::authorize(policy.workspace().get()))
-        .transpose()?;
-    apply(plan, policy.workspace().get(), policy.shares())?;
+        .transpose()
+        .map_err(|e| format!("authorize Workspace network: {e}"))?;
+    apply(plan, policy.workspace().get(), policy.shares())
+        .map_err(|e| format!("prepare Workspace isolation: {e}"))?;
     if let Some(network_lease) = network_lease.as_mut() {
-        network_lease.attach_namespace()?;
+        network_lease
+            .attach_namespace()
+            .map_err(|e| format!("attach Workspace network: {e}"))?;
     }
-    let system_bus_proxy = prepare_system_bus_proxy(plan, &policy)?;
-    if let Some(child) = fork_pid_namespace_child(plan.pid_namespace)? {
+    let system_bus_proxy = prepare_system_bus_proxy(plan, &policy)
+        .map_err(|e| format!("prepare Workspace system bus: {e}"))?;
+    if let Some(child) = fork_pid_namespace_child(plan.pid_namespace)
+        .map_err(|e| format!("start Workspace process namespace: {e}"))?
+    {
         drop(control);
         drop(readiness);
         #[cfg(target_os = "linux")]
         drop(network_lease);
         #[cfg(not(target_os = "linux"))]
         let _ = network_lease;
-        finalize_privileges(plan)?;
+        finalize_privileges(plan).map_err(|e| format!("seal Workspace privileges: {e}"))?;
         let status = wait_for_namespace_child(child)?;
         return Ok(Some(wait_status_code(status)));
     }
     let portals =
-        PortalSession::prepare(plan, system_bus_proxy.as_ref().map(|proxy| proxy.address()))?;
-    finalize_privileges(plan)?;
+        PortalSession::prepare(plan, system_bus_proxy.as_ref().map(|proxy| proxy.address()))
+            .map_err(|e| format!("prepare Workspace portals: {e}"))?;
+    finalize_privileges(plan).map_err(|e| format!("seal Workspace privileges: {e}"))?;
 
     let mut command = Command::new(supervisor_program()?);
     command

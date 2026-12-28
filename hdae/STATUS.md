@@ -1,3 +1,18 @@
+# Workspace GUI regressions — passed, awaiting owner review
+
+Active gate: [Workspace creation and GUI regression suite](gates-todo/6.995-gui-workspace-regressions/GATE.md).
+Branch hdae/gui-workspace-regressions; correction bbca14d, suite 351e448.
+Fresh Rocky 10.3 VM verified the exact-source RPM and all five real GUI journeys:
+three profiles with Editor ownership and cleanup, cancellation, and invalid-share
+recovery with root blocked. `make qemu-gui-test` exited 0; VM discarded.
+Native Workspace tests: 59 passed, two root-only ignored. Strict Clippy, six runner
+failure checks and harness checks passed. Criterion evidence and artifact paths
+are in the gate. SELinux remained enforcing and application restrictions remain.
+Owner authorized publication: [PR #39](https://github.com/gmkurtzer/outpost/pull/39)
+is open against main. Next: owner PR review. No merge, laptop installation or
+gate closure performed. Existing user VM 2222 is untouched.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
 # Wi-Fi configuration ready for review
 
 Active gate: [Native Wi-Fi configuration](gates-todo/6.99-wifi-configuration/GATE.md).

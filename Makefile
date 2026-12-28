@@ -1,4 +1,4 @@
-.PHONY: solitaire-check pinball-check architecture-check editor-check minesweeper-check qemu-check qemu-redeploy qemu-test qemu-verify runtime-check
+.PHONY: solitaire-check pinball-check architecture-check editor-check minesweeper-check qemu-check qemu-redeploy qemu-test qemu-verify qemu-gui-test runtime-check
 
 architecture-check:
 	./tests/check-architecture.sh
@@ -33,6 +33,9 @@ qemu-redeploy:
 
 qemu-verify:
 	./tools/qemu/qemu-test.sh verify
+
+qemu-gui-test:
+	./tools/qemu/qemu-test.sh gui-verify
 
 .PHONY: rpm srpm qemu-rpm rpm-check
 rpm:

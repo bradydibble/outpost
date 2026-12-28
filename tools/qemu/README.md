@@ -86,6 +86,42 @@ cloud image, VM-only SSH key, and prepared base remain under
 `.cache/outpost-qemu/` and are ignored by Git. A provisioning-script or source
 image change invalidates the prepared base automatically.
 
+## Workspace GUI regressions
+
+Run `make qemu-gui-test` for the real Workspace lifecycle suite. It builds/installs
+an RPM matching the source snapshot, boots a fresh disposable visible VM, signs
+in the fixture account, and uses QMP keyboard/tablet events to operate Outpost.
+It never sends Workspace control-socket commands or substitutes a fake launcher.
+An occupied SSH port is rejected; it cannot attach to your existing review VM.
+For example, keep a review VM on 2222 and run:
+
+```sh
+OUTPOST_QEMU_SSH_PORT=2224 make qemu-gui-test
+```
+
+The fixed reference display is 1280×800 at 100% zoom. Do not interact with QEMU
+while the suite runs. Native AT-SPI is used only to observe controls; compositor
+controls and GTK controls with incomplete accessibility coordinates use calibrated
+pointer positions for this fixture. A changed layout must fail and be recalibrated,
+not silently fall back to calling a backend API.
+
+Checks cover cancellation; creation of Host Access, Sandboxed and Ephemeral;
+Editor launch and matching process ancestry/window state; expected namespaces;
+Overview navigation; close and descendant cleanup; invalid folder feedback and
+retry with root access blocked. Private applications must lack setup capabilities
+and the temporary FUSE device; root-blocked applications must retain NO_NEW_PRIVS.
+SELinux remains enforcing. Ephemeral with networking enabled follows its existing
+host-network contract; Sandboxed uses its private network. This is a Workspace
+smoke suite, not broad application, network-security or hardware qualification.
+
+Each run retains `result.json`, actual scanout PNGs, input events, native control
+observations, package/binary identity, bounded journal/audit logs and final runtime
+state under `.cache/outpost-qemu/gui-*`. A missing control, wrong outcome or timeout
+returns nonzero and captures failure evidence before the VM is discarded. A pass
+powers off and discards the VM too. The GUI run is bounded to ten minutes after
+installation; image download and native package compilation take additional time.
+Use `python3 tests/test-gui-workspaces.py` for fast runner failure-handling checks.
+
 ## Host requirements
 
 The supported reference host is an Apple Silicon Mac with Homebrew QEMU:
