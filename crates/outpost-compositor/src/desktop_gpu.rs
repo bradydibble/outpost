@@ -394,7 +394,7 @@ mod tests {
         let display = unsafe { EGLDisplay::new(gbm.clone()).unwrap() };
         let context = EGLContext::new(&display).unwrap();
         let mut renderer = unsafe { GlesRenderer::new(context).unwrap() };
-        for size in [(800, 500), (2880, 1800), (3840, 2160)] {
+        for size in [(800, 500), (2880, 1800), (3840, 2160), (5120, 2880)] {
             let size: Size<i32, Physical> = size.into();
             let buffer = allocate_scanout(&gbm, &display, size).unwrap();
             eprintln!("{size:?}: {:?}", Buffer::format(&buffer));
@@ -457,9 +457,16 @@ mod tests {
             .unwrap();
         eprintln!("GL renderer {name}");
         assert!(!name.contains("llvmpipe"));
-        let modes = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
-        for stacked in [false, true] {
-            let (mut size, mut tiles) = displays::layout(&modes).unwrap();
+        let portraits = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
+        let laptop = [(2880, 1800, false), (5120, 2880, false)];
+        let external = [(5120, 2880, false)];
+        for (modes, stacked) in [
+            (portraits.as_slice(), false),
+            (portraits.as_slice(), true),
+            (laptop.as_slice(), false),
+            (external.as_slice(), false),
+        ] {
+            let (mut size, mut tiles) = displays::layout(modes).unwrap();
             if stacked {
                 // Offset the primary beneath both portrait screens. This also
                 // exercises a nonzero source Y in the final scanout shader.
@@ -486,7 +493,7 @@ mod tests {
             }
             frame.finish().unwrap().wait().unwrap();
             drop(target);
-            for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
+            for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes.iter().copied()) {
                 for reverse in 0..=usize::from(rotated) {
                     let tile = if reverse == 1 {
                         tile.opposite_portrait()

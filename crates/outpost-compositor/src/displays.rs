@@ -194,7 +194,7 @@ type DisplayResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 // Preserve active routes when possible, but move a flexible connector if
 // another monitor needs its only compatible display controller.
-fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
+fn assign<T: Copy + Eq>(routes: &[Vec<T>], active: impl Fn(usize) -> bool) -> Option<Vec<T>> {
     fn route<T: Copy + Eq>(
         i: usize,
         routes: &[Vec<T>],
@@ -226,7 +226,11 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
         false
     }
     let mut assigned = vec![None; routes.len()];
-    for i in 0..routes.len() {
+    // DP-1 sorts before eDP-1. Reserve existing routes first even if the
+    // just-connected external panel comes first in the logical layout.
+    let mut order: Vec<_> = (0..routes.len()).collect();
+    order.sort_by_key(|&i| !active(i));
+    for i in order {
         if !route(i, routes, &mut assigned, &mut Vec::new()) {
             return None;
         }
@@ -234,7 +238,7 @@ fn assign<T: Copy + Eq>(routes: &[Vec<T>]) -> Option<Vec<T>> {
     assigned.into_iter().collect()
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Tile {
     pub area: Rectangle<i32, Physical>,
     pub rotated: bool,
@@ -420,6 +424,82 @@ impl Head {
 }
 
 type Route = (String, connector::Handle, control::Mode, crtc::Handle, Tile);
+// Keep polling for actual topology changes. A failed modeset can itself
+// produce a udev event, which must not immediately restart the same attempt.
+pub(super) struct RejectedLayout<T = Vec<Route>> {
+    routes: T,
+    retry_at: Instant,
+    delay: Duration,
+}
+impl<T: PartialEq> RejectedLayout<T> {
+    fn record(previous: Option<Self>, routes: T, now: Instant) -> Self {
+        let delay = previous
+            .filter(|old| old.routes == routes)
+            .map_or(Duration::from_secs(4), |old| {
+                (old.delay * 2).min(Duration::from_secs(60))
+            });
+        Self {
+            routes,
+            retry_at: now + delay,
+            delay,
+        }
+    }
+    fn waiting(&self, routes: &T, now: Instant) -> bool {
+        self.routes == *routes && now < self.retry_at
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    DisableOld(usize),
+    Enable(usize),
+    DisableNew(usize),
+    Restore(usize),
+}
+
+// Route pairs are (CRTC, connector). Keep the logical monitor order separate
+// from the order of hardware operations. Only undo successful operations.
+fn apply_routes<C: Copy + Eq, K: Copy + Eq>(
+    old: &[(C, K)],
+    new: &[(C, K)],
+    mut change: impl FnMut(Change) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut disabled = Vec::new();
+    let mut enabled = Vec::new();
+    let mut order: Vec<_> = (0..new.len()).collect();
+    order.sort_by_key(|&i| old.iter().any(|r| r.0 == new[i].0));
+    let result = (|| {
+        for (i, route) in old.iter().enumerate() {
+            if !new.contains(route) {
+                change(Change::DisableOld(i))?;
+                disabled.push(i);
+            }
+        }
+        for i in order {
+            change(Change::Enable(i))?;
+            enabled.push(i);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for &i in enabled.iter().rev() {
+            if !old.contains(&new[i])
+                && let Err(error) = change(Change::DisableNew(i))
+            {
+                tracing::warn!(%error,"could not release new display during rollback");
+            }
+        }
+        for (i, route) in old.iter().enumerate() {
+            if (disabled.contains(&i) || enabled.iter().any(|&j| new[j] == *route))
+                && let Err(error) = change(Change::Restore(i))
+            {
+                tracing::warn!(%error,"old output unavailable during rollback");
+            }
+        }
+    }
+    result
+}
+
 type OutputLayout = (Size<i32, Physical>, Vec<Route>);
 fn probe(
     device: &drm::DrmDevice,
@@ -449,6 +529,7 @@ fn probe(
         {
             routes.push(active)
         }
+        let active = !routes.is_empty();
         for encoder in c.encoders() {
             if let Ok(e) = device.get_encoder(*encoder) {
                 for crtc in resources.filter_crtcs(e.possible_crtcs()) {
@@ -493,7 +574,16 @@ fn probe(
                     })
             })
             .copied();
-        outputs.push((order, name, c.handle(), mode, rotate, routes, selected));
+        outputs.push((
+            order,
+            name,
+            c.handle(),
+            mode,
+            rotate,
+            routes,
+            selected,
+            active,
+        ));
     }
     let matched = custom
         .filter(|screens| screens.len() == outputs.len() && outputs.iter().all(|o| o.6.is_some()));
@@ -512,7 +602,7 @@ fn probe(
     }
     outputs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let routes: Vec<_> = outputs.iter().map(|o| o.5.clone()).collect();
-    let crtcs = assign(&routes)
+    let crtcs = assign(&routes, |i| outputs[i].7)
         .ok_or_else(|| io::Error::other("no independent CRTCs for selected outputs"))?;
     let modes: Vec<_> = outputs
         .iter()
@@ -554,7 +644,7 @@ fn probe(
         .into_iter()
         .zip(crtcs)
         .zip(tiles)
-        .map(|(((_, name, connector, mode, _, _, _), crtc), tile)| {
+        .map(|(((_, name, connector, mode, _, _, _, _), crtc), tile)| {
             (name, connector, mode, crtc, tile)
         })
         .collect();
@@ -596,14 +686,17 @@ mod layout_tests {
     #[test]
     fn reconnection_uses_a_free_controller_before_moving_other_heads() {
         assert_eq!(
-            assign(&[vec![2, 1, 3], vec![1, 2, 3], vec![1, 2, 3]]),
+            assign(&[vec![2, 1, 3], vec![1, 2, 3], vec![1, 2, 3]], |i| i < 2),
             Some(vec![2, 1, 3])
         );
     }
     #[test]
     fn constrained_routes_reassign_and_never_clone() {
-        assert_eq!(assign(&[vec![1, 2], vec![1], vec![3]]), Some(vec![2, 1, 3]));
-        assert_eq!(assign(&[vec![1], vec![1]]), None);
+        assert_eq!(
+            assign(&[vec![1, 2], vec![1], vec![3]], |i| i == 0),
+            Some(vec![2, 1, 3])
+        );
+        assert_eq!(assign(&[vec![1], vec![1]], |_| false), None);
     }
     #[test]
     fn offset_scanout_reads_only_its_own_rows() {
@@ -906,6 +999,15 @@ impl State {
                         && h.tile.zoom == tile.zoom
                 })
         {
+            self.rejected_layout = None;
+            return Ok(());
+        }
+
+        if self.trial_active() || layout.is_none() {
+            self.rejected_layout = None;
+        } else if let (Some(failed), Some((_, routes))) = (&self.rejected_layout, &layout)
+            && failed.waiting(routes, Instant::now())
+        {
             return Ok(());
         }
 
@@ -946,7 +1048,7 @@ impl State {
             return Ok(());
         };
         // Allocate all size-dependent resources before changing any CRTC.
-        let heads = allocate(device, routes)?;
+        let heads = allocate(device, routes.clone())?;
         let workspace_buffers = (0..self.workspace_models.len())
             .map(|index| {
                 create_workspace_buffers(
@@ -977,34 +1079,48 @@ impl State {
             .ok();
         let canvas = std::array::from_fn(|_| vec![0; size.w as usize * size.h as usize * 4]);
         let old = &self.output;
-        let apply = || -> io::Result<()> {
-            for h in &old.heads {
-                if !heads
-                    .iter()
-                    .any(|n| n.crtc == h.crtc && n.connector == h.connector)
-                {
-                    device.set_crtc(h.crtc, None, (0, 0), &[], None)?;
-                }
-            }
-            for head in &heads {
-                head.present(device, 0, None)?
-            }
-            Ok(())
+        let routes_of = |heads: &[Head]| {
+            heads
+                .iter()
+                .map(|h| (h.crtc, h.connector))
+                .collect::<Vec<_>>()
         };
-        if let Err(error) = apply() {
-            for h in &heads {
-                if !old.heads.iter().any(|o| o.crtc == h.crtc) {
-                    let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
-                }
+        let previous = if self.disconnected {
+            Vec::new()
+        } else {
+            routes_of(&old.heads)
+        };
+        let result = apply_routes(&previous, &routes_of(&heads), |change| match change {
+            Change::DisableOld(i) => device.set_crtc(old.heads[i].crtc, None, (0, 0), &[], None),
+            Change::DisableNew(i) => device.set_crtc(heads[i].crtc, None, (0, 0), &[], None),
+            Change::Enable(i) => {
+                let head = &heads[i];
+                head.present(device, 0, None).inspect_err(|error| {
+                    tracing::warn!(
+                        %error, connector = %head.name, crtc = ?head.crtc,
+                        mode = ?head.mode.size(), hz = head.mode.vrefresh(),
+                        "DRM modeset rejected"
+                    );
+                })
             }
-            for (i, h) in old.heads.iter().enumerate() {
+            Change::Restore(i) => {
                 let fb = old.gpu.as_ref().map(|g| g.framebuffer(i, old.front));
-                if let Err(e) = h.present(device, old.front, fb) {
-                    tracing::warn!(%e,"old output unavailable during rollback")
-                }
+                old.heads[i].present(device, old.front, fb)
+            }
+        });
+        if let Err(error) = result {
+            if !self.trial_active() && !self.disconnected {
+                let failed =
+                    RejectedLayout::record(self.rejected_layout.take(), routes, Instant::now());
+                tracing::warn!(
+                    retry_seconds = failed.delay.as_secs(),
+                    "deferring identical display configuration"
+                );
+                self.rejected_layout = Some(failed);
             }
             return Err(error.into());
         }
+        self.rejected_layout = None;
         for m in &self.monitors {
             if !heads.iter().any(|head| m.output.name() == head.name) {
                 for surface in &self.surfaces {
@@ -1069,5 +1185,71 @@ impl State {
             "display topology updated"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod modeset_tests {
+    use super::*;
+    use Change::*;
+
+    #[test]
+    fn external_first_does_not_steal_the_internal_panels_controller() {
+        let routes = [vec![1, 2], vec![1, 2]];
+        assert_eq!(assign(&routes, |i| i == 1), Some(vec![2, 1]));
+        assert_eq!(assign(&routes, |i| i == 0), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn rejected_external_mode_never_resets_the_working_panel() {
+        for (next, external) in [([(1, 10), (2, 20)], 1), ([(2, 20), (1, 10)], 0)] {
+            let mut ops = vec![];
+            let result = apply_routes(&[(1, 10)], &next, |op| {
+                ops.push(op);
+                Err(io::Error::from_raw_os_error(libc::EINVAL))
+            });
+            assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EINVAL));
+            assert_eq!(ops, [Enable(external)]);
+        }
+    }
+
+    #[test]
+    fn rollback_releases_moved_connectors_before_restoring_old_routes() {
+        let mut ops = vec![];
+        let result = apply_routes(&[(1, 10), (2, 20)], &[(1, 20), (2, 10)], |op| {
+            ops.push(op);
+            if op == Enable(1) {
+                Err(io::Error::other("rejected"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            ops,
+            [
+                DisableOld(0),
+                DisableOld(1),
+                Enable(0),
+                Enable(1),
+                DisableNew(0),
+                Restore(0),
+                Restore(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn unchanged_rejections_back_off_but_new_modes_are_tried_immediately() {
+        let now = Instant::now();
+        let mut failed = RejectedLayout::record(None, 5120, now);
+        assert!(failed.waiting(&5120, now + Duration::from_secs(2)));
+        assert!(!failed.waiting(&3840, now));
+        for delay in [8, 16, 32, 60, 60] {
+            let retry = failed.retry_at;
+            assert!(!failed.waiting(&5120, retry));
+            failed = RejectedLayout::record(Some(failed), 5120, retry);
+            assert_eq!(failed.delay, Duration::from_secs(delay));
+        }
     }
 }
