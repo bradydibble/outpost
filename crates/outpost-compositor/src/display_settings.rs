@@ -76,6 +76,15 @@ impl DisplaySettings {
         }
         expired
     }
+    fn check_trial_links(&mut self, failed: Option<&str>) -> Result<(), String> {
+        if let Some(name) = failed {
+            self.cancel_trial();
+            let error = format!("{name} DRM link-status BAD during display trial");
+            self.error = Some(error.clone());
+            return Err(error);
+        }
+        Ok(())
+    }
     fn cancel_trial(&mut self) {
         self.restoring |= self.trial.take().is_some_and(|t| t.applied);
     }
@@ -197,6 +206,17 @@ impl State {
                 Ok(())
             }
             ["keep"] if self.global_settings_visible() => {
+                // Training can fail between applying the mode and the next poll.
+                let failed = self
+                    .output
+                    .heads
+                    .iter()
+                    .find(|h| h.link_bad(&self.output.device) == Some(true))
+                    .map(|h| h.name.as_str());
+                if let Err(error) = self.display_settings.check_trial_links(failed) {
+                    self.next_probe = Instant::now();
+                    return Err(error);
+                }
                 let t = self
                     .display_settings
                     .trial
@@ -267,6 +287,31 @@ fn expired_or_hidden_trial_restores_the_last_confirmed_layout() {
         assert!(settings.restoring);
         assert_eq!(settings.selected(), Some(saved.as_slice()));
     }
+}
+
+#[test]
+fn keep_rechecks_link_before_saving_an_applied_trial() {
+    let saved = parse_layout(["DP-1,3840,2160,30,270,100,0,0"].into_iter()).unwrap();
+    let mut settings = DisplaySettings {
+        confirmed: Some(saved.clone()),
+        trial: Some(Trial {
+            layout: parse_layout(["DP-1,1920,1080,60,0,100,0,0"].into_iter()).unwrap(),
+            deadline: Instant::now() + Duration::from_secs(20),
+            applied: true,
+        }),
+        error: None,
+        restoring: false,
+    };
+    assert!(settings.check_trial_links(None).is_ok());
+    assert!(settings.trial.is_some());
+    assert!(
+        settings
+            .check_trial_links(Some("DP-1"))
+            .unwrap_err()
+            .contains("DP-1")
+    );
+    assert!(settings.restoring);
+    assert_eq!(settings.selected(), Some(saved.as_slice()));
 }
 
 #[test]

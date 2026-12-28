@@ -174,6 +174,12 @@ after all outputs disconnected, and temporary DRM access errors use a shorter
 one-second delay. Connector detection continues during these intervals.
 A changed layout or a manual display test bypasses the delay.
 
+If a driver reports `DRM link-status BAD` after accepting a mode, Outpost
+retries the affected output with backoff even when its mode is unchanged.
+A display trial with a reported bad link reverts. For Thunderbolt diagnostics,
+check both `rx_speed` and `rx_lanes` (and their TX equivalents) under
+`/sys/bus/thunderbolt/devices/`. Linux reports these speeds per lane.
+
 Each connected monitor has its own Wayland output and native scanout.
 The first listed connected output hosts the rail, greeter and Overview controls.
 Displays are top-aligned. Add `zoom DP-2 125` to magnify one output by 125%

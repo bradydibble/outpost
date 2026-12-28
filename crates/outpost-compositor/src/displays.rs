@@ -387,10 +387,72 @@ pub(super) struct Head {
     pub connector: connector::Handle,
     pub mode: control::Mode,
     pub scanouts: [ScanoutBuffer; 2],
+    link_status: Option<control::property::Handle>,
+    link_retry: Option<RejectedLayout<()>>,
     pub tile: Tile,
     pub name: String,
 }
+
+fn link_status_property(
+    device: &drm::DrmDevice,
+    connector: connector::Handle,
+) -> Option<control::property::Handle> {
+    let props = device.get_properties(connector).ok()?;
+    props.as_props_and_values().0.iter().copied().find(|h| {
+        device
+            .get_property(*h)
+            .is_ok_and(|p| p.name().to_bytes() == b"link-status")
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum LinkAction {
+    Idle,
+    Drain,
+    Retry,
+    Revert,
+}
+
+fn link_action(
+    retry: &mut Option<RejectedLayout<()>>,
+    bad: Option<bool>,
+    now: Instant,
+    testing: bool,
+    pending: bool,
+) -> LinkAction {
+    if testing && bad == Some(true) {
+        return LinkAction::Revert;
+    }
+    // SETCRTC may briefly report GOOD even if training subsequently fails.
+    if retry.as_ref().is_some_and(|r| r.waiting(&(), now)) {
+        return LinkAction::Idle;
+    }
+    match bad {
+        None => LinkAction::Idle,
+        Some(false) => {
+            *retry = None;
+            LinkAction::Idle
+        }
+        Some(true) if pending => LinkAction::Drain,
+        Some(true) => {
+            *retry = Some(RejectedLayout::record(retry.take(), (), now, false));
+            LinkAction::Retry
+        }
+    }
+}
+
 impl Head {
+    pub(super) fn link_bad(&self, device: &drm::DrmDevice) -> Option<bool> {
+        let property = self.link_status?;
+        let props = device.get_properties(self.connector).ok()?;
+        let (handles, values) = props.as_props_and_values();
+        match *values.get(handles.iter().position(|h| *h == property)?)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn direct(&self) -> bool {
         !self.tile.rotated && !self.tile.reverse && self.tile.zoom == 100
     }
@@ -690,6 +752,8 @@ fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<He
             create_scanout_buffer(device, w, h)?,
         ];
         heads.push(Head {
+            link_status: link_status_property(device, connector),
+            link_retry: None,
             crtc,
             connector,
             mode,
@@ -703,6 +767,33 @@ fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<He
 
 #[cfg(test)]
 mod layout_tests {
+    #[test]
+    fn failed_link_drains_then_retries_with_backoff_even_after_brief_good_status() {
+        use LinkAction::*;
+        let now = Instant::now();
+        let mut r = None;
+        assert_eq!(link_action(&mut r, None, now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, false, true), Drain);
+        assert_eq!(link_action(&mut r, Some(true), now, false, false), Retry);
+        assert_eq!(link_action(&mut r, Some(false), now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, false, false), Idle);
+        assert_eq!(link_action(&mut r, Some(true), now, true, true), Revert);
+        let later = now + Duration::from_secs(4);
+        assert_eq!(link_action(&mut r, Some(true), later, false, false), Retry);
+        assert_eq!(r.as_ref().unwrap().delay, Duration::from_secs(8));
+        assert_eq!(
+            link_action(
+                &mut r,
+                Some(false),
+                later + Duration::from_secs(8),
+                false,
+                false
+            ),
+            Idle
+        );
+        assert!(r.is_none());
+    }
+
     use super::*;
     #[test]
     fn reconnection_uses_a_free_controller_before_moving_other_heads() {
@@ -994,6 +1085,49 @@ impl State {
         }
     }
 
+    // A driver can flag a failed link after a successful modeset without
+    // changing the advertised mode list. Reapply only the affected head.
+    fn recover_bad_links(&mut self, routes: &[Route]) -> DisplayResult<()> {
+        let now = Instant::now();
+        let testing = self.trial_active();
+        let out = &mut self.output;
+        // Expired flips already trigger full scanout recovery in the main loop.
+        if self.disconnected || self.routes_uncertain || out.flip_deadline.is_some_and(|d| now >= d)
+        {
+            return Ok(());
+        }
+        let pending = out.flip_deadline.is_some();
+        for (i, h) in out.heads.iter_mut().enumerate() {
+            // While another connector is backing off, skip removed outputs.
+            if !routes.iter().any(|route| route.1 == h.connector) {
+                continue;
+            }
+            let bad = h.link_bad(&out.device);
+            match link_action(&mut h.link_retry, bad, now, testing, pending) {
+                LinkAction::Idle => continue,
+                LinkAction::Drain => {
+                    self.draining_flips = true;
+                    return Ok(());
+                }
+                LinkAction::Revert => {
+                    return Err(io::Error::other(format!(
+                        "{} DRM link-status BAD during display trial",
+                        h.name
+                    ))
+                    .into());
+                }
+                LinkAction::Retry => {
+                    let fb = out.gpu.as_ref().map(|g| g.framebuffer(i, out.front));
+                    tracing::warn!(connector=%h.name,mode=?h.mode.size(),hz=h.mode.vrefresh(),"DRM link-status BAD, retrying scanout");
+                    if let Err(error) = h.present(&out.device, out.front, fb) {
+                        tracing::warn!(connector=%h.name,%error,"DRM link recovery failed");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn refresh_connectors(&mut self) -> DisplayResult<()> {
         let prefs = Preferences::load()?;
         let device = &self.output.device;
@@ -1023,7 +1157,7 @@ impl State {
         {
             self.rejected_layout = None;
             self.display_settings.restoring = false;
-            return Ok(());
+            return self.recover_bad_links(routes);
         }
 
         if self.trial_active() || layout.is_none() {
@@ -1032,7 +1166,7 @@ impl State {
             && failed.waiting(routes, Instant::now())
         {
             self.next_probe = self.next_probe.min(failed.retry_at);
-            return Ok(());
+            return self.recover_bad_links(routes);
         }
 
         // A mixed-refresh GPU can still have one flip outstanding while
