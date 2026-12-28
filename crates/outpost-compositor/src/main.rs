@@ -1464,12 +1464,7 @@ fn refresh_portal_services(environment: Vec<String>) -> io::Result<()> {
             .status();
     }
     let status = Command::new("systemctl")
-        .args([
-            "--user",
-            "try-restart",
-            "xdg-desktop-portal.service",
-            "xdg-desktop-portal-gtk.service",
-        ])
+        .args(["--user", "try-restart", "xdg-desktop-portal.service"])
         .status()?;
     if !status.success() {
         return Err(io::Error::other(format!(
@@ -4999,12 +4994,43 @@ impl State {
         self.workspace_resource_samples[workspace] = None;
         self.workspace_supervisors[workspace] = Some(supervisor);
         self.workspace_runtime_policies[workspace] = Some(policy);
+        self.ensure_host_portal();
         Ok(pid)
+    }
+
+    // The host session bus has one GTK backend. Keep it in the same domain
+    // until that supervisor leaves, then hand off to another Host Access domain.
+    fn ensure_host_portal(&mut self) {
+        if self
+            .workspace_supervisors
+            .iter()
+            .flatten()
+            .any(|s| s.host_portal_requested())
+        {
+            return;
+        }
+        for (slot, policy) in self
+            .workspace_supervisors
+            .iter_mut()
+            .zip(&self.workspace_runtime_policies)
+        {
+            if let Some(supervisor) = slot
+                && policy
+                    .as_ref()
+                    .is_some_and(outpost_workspace::portals::uses_host_portal)
+            {
+                match supervisor.start_host_portal() {
+                    Ok(()) => return,
+                    Err(error) => tracing::warn!(%error, "could not request host GTK portal"),
+                }
+            }
+        }
     }
 
     fn stop_workspace_supervisor(&mut self, workspace: usize) -> io::Result<()> {
         if let Some(mut supervisor) = self.workspace_supervisors[workspace].take() {
             supervisor.shutdown_and_wait()?;
+            self.ensure_host_portal();
             if let Some(policy) = self.workspace_runtime_policies[workspace].take() {
                 self.publish_workspace_policy(workspace, &policy, "stopped", None)?;
             }
@@ -5032,6 +5058,7 @@ impl State {
                 continue;
             };
             self.workspace_supervisors[workspace] = None;
+            self.ensure_host_portal();
             if let Some(policy) = self.workspace_runtime_policies[workspace].take()
                 && let Err(error) =
                     self.publish_workspace_policy(workspace, &policy, "stopped", None)

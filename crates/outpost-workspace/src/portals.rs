@@ -7,6 +7,28 @@ pub const PRIVATE_FLATPAK_DIR: &str = "/run/outpost/flatpak";
 
 pub const SERVICE_PIDS_ENV: &str = "OUTPOST_WORKSPACE_PORTAL_PIDS";
 
+pub fn uses_host_portal(policy: &outpost_platform::SealedWorkspacePolicy) -> bool {
+    policy.profile() == outpost_platform::WorkspaceProfile::HostAccess
+        && policy.capability_allowed(outpost_platform::WorkspaceCapability::PersistentStorage)
+}
+
+#[test]
+fn only_persistent_host_access_can_own_the_host_portal() {
+    use outpost_platform::{WorkspaceCapability, WorkspaceId, WorkspacePolicy, WorkspaceProfile};
+    for profile in WorkspaceProfile::ALL {
+        let policy = WorkspacePolicy::new(WorkspaceId::new(1).unwrap()).with_profile(profile);
+        assert_eq!(
+            uses_host_portal(&policy.seal().unwrap()),
+            profile == WorkspaceProfile::HostAccess
+        );
+    }
+    let policy = WorkspacePolicy::new(WorkspaceId::new(1).unwrap())
+        .with_capability_disabled(WorkspaceCapability::PersistentStorage)
+        .seal()
+        .unwrap();
+    assert!(!uses_host_portal(&policy));
+}
+
 pub fn parse_service_pids(value: &str) -> io::Result<Vec<u32>> {
     if value.is_empty() {
         return Ok(Vec::new());

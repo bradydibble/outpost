@@ -32,11 +32,89 @@ fn main() {
     }
 }
 
+#[derive(Default)]
+struct HostPortal {
+    pid: Option<u32>,
+    attempts: std::collections::VecDeque<Instant>,
+}
+
+impl HostPortal {
+    fn allow_start(&mut self, now: Instant) -> bool {
+        self.attempts
+            .retain(|t| now.duration_since(*t) < Duration::from_secs(30));
+        if self.pid.is_some() || self.attempts.len() >= 3 {
+            return false;
+        }
+        self.attempts.push_back(now);
+        true
+    }
+
+    fn start(&mut self, display: Option<&OsStr>, children: &mut Vec<Child>) {
+        let Some(display) = display.filter(|d| !d.is_empty()) else {
+            return;
+        };
+        if !self.allow_start(Instant::now()) {
+            return;
+        }
+        match host_portal_command(display).and_then(|mut cmd| cmd.spawn()) {
+            Ok(child) => {
+                self.pid = Some(child.id());
+                children.push(child);
+            }
+            Err(error) => eprintln!("could not launch host GTK portal: {error}"),
+        }
+    }
+}
+
+fn host_portal_command(display: &OsStr) -> io::Result<Command> {
+    let mut dirs = vec![
+        outpost_workspace::flatpak_store()?.join("exports/share"),
+        PathBuf::from("/var/lib/flatpak/exports/share"),
+    ];
+    let data = env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    dirs.extend(env::split_paths(&data).filter(|p| p.is_absolute()));
+    let mut cmd = Command::new("/usr/libexec/xdg-desktop-portal-gtk");
+    cmd.arg("--replace")
+        .env_remove("WAYLAND_SOCKET")
+        .env_remove("GTK_USE_PORTAL")
+        .env_remove("OUTPOST_WORKSPACE_CONTROL_FD")
+        .env("WAYLAND_DISPLAY", display)
+        .env("GDK_BACKEND", "wayland")
+        .env(
+            "XDG_DATA_DIRS",
+            env::join_paths(dirs).map_err(io::Error::other)?,
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    // SAFETY: the child only restores the signal mask before exec.
+    unsafe {
+        cmd.pre_exec(unblock_child_exit_signal);
+    }
+    Ok(cmd)
+}
+
+#[test]
+fn host_portal_has_one_owner_and_bounded_restarts() {
+    let mut portal = HostPortal::default();
+    let now = Instant::now();
+    assert!(portal.allow_start(now));
+    portal.pid = Some(42);
+    assert!(!portal.allow_start(now));
+    portal.pid = None;
+    assert!(portal.allow_start(now));
+    assert!(portal.allow_start(now));
+    assert!(!portal.allow_start(now));
+    assert!(portal.allow_start(now + Duration::from_secs(30)));
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     set_child_subreaper(true)?;
     let control = env::var_os("OUTPOST_WORKSPACE_CONTROL_FD")
         .ok_or("missing Workspace control descriptor")?;
     let control = owned_fd_from_argument(&control)?;
+    set_close_on_exec(control.as_raw_fd())?;
     let channel = SupervisorChannel::from_owned_fd(control);
     let readiness = env::var_os("OUTPOST_WORKSPACE_READY_FD")
         .ok_or("missing Workspace readiness descriptor")?;
@@ -58,6 +136,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &env::var(outpost_workspace::portals::SERVICE_PIDS_ENV).unwrap_or_default(),
     )?;
     let mut children = Vec::new();
+    let mut host_portal = HostPortal::default();
     let mut launch_sequence = 0_u64;
     let mut host_browser_instance = None;
     readiness.write_all(b"ready\n")?;
@@ -68,6 +147,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if reaped.iter().any(|pid| portal_pids.contains(pid)) {
             shutdown_children(&mut children)?;
             return Err("Workspace portal service exited; closing its application domain".into());
+        }
+        if host_portal.pid.is_some_and(|pid| reaped.contains(&pid)) {
+            host_portal.pid = None;
+            host_portal.start(wayland_display.as_deref(), &mut children);
         }
         if host_browser_instance.is_some_and(|pid| reaped.contains(&pid)) {
             host_browser_instance = None;
@@ -248,6 +331,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     wayland_socket.as_raw_fd(),
                     wayland_display.as_deref(),
                 )?);
+            }
+            SupervisorRequest::StartHostPortal => {
+                if portal_pids.is_empty() && outpost_workspace::portals::uses_host_portal(&policy) {
+                    host_portal.start(wayland_display.as_deref(), &mut children);
+                }
             }
             SupervisorRequest::Shutdown => {
                 shutdown_children(&mut children)?;
