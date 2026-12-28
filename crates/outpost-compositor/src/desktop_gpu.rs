@@ -455,68 +455,78 @@ mod tests {
         eprintln!("GL renderer {name}");
         assert!(!name.contains("llvmpipe"));
         let modes = [(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)];
-        let (size, tiles) = displays::layout(&modes).unwrap();
-        let mut scene: GlesTexture = renderer
-            .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
-            .unwrap();
-        let mut target = renderer.bind(&mut scene).unwrap();
-        let mut frame = renderer
-            .render(&mut target, size, Transform::Normal)
-            .unwrap();
-        frame
-            .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
-            .unwrap();
-        for tile in &tiles {
-            let mut r = tile.area;
-            r.size.w /= 2;
-            r.size.h /= 3;
-            frame.clear(Color32F::new(1., 0., 0., 1.), &[r]).unwrap();
-        }
-        frame.finish().unwrap().wait().unwrap();
-        drop(target);
-        for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
-            for reverse in 0..=usize::from(rotated) {
-                let tile = if reverse == 1 {
-                    tile.opposite_portrait()
-                } else {
-                    tile
-                };
-                let size = (i32::from(w), i32::from(h)).into();
-                let bo = allocate_scanout(&gbm, &display, size).unwrap();
-                let mut dmabuf = bo.export().unwrap();
-                let mut target = renderer.bind(&mut dmabuf).unwrap();
-                let mut frame = renderer
-                    .render(&mut target, size, Transform::Normal)
-                    .unwrap();
-                blit_head(&mut frame, &scene, tile).unwrap();
-                frame.finish().unwrap().wait().unwrap();
-                let data = renderer
-                    .copy_framebuffer(
-                        &target,
-                        Rectangle::from_size((size.w, size.h).into()),
-                        Fourcc::Argb8888,
-                    )
-                    .unwrap();
-                let pixels = renderer.map_texture(&data).unwrap();
-                let mut wrong = 0;
-                let (pixels, remainder) = pixels.as_chunks::<4>();
-                assert!(remainder.is_empty());
-                for (i, p) in pixels.iter().enumerate() {
-                    let (x, y) = (i as i32 % size.w, i as i32 / size.w);
-                    let (u, v) = if reverse == 1 {
-                        (size.h - 1 - y, x)
-                    } else if rotated {
-                        (y, size.w - 1 - x)
+        for stacked in [false, true] {
+            let (mut size, mut tiles) = displays::layout(&modes).unwrap();
+            if stacked {
+                // Offset the primary beneath both portrait screens. This also
+                // exercises a nonzero source Y in the final scanout shader.
+                tiles[0].area.loc = (160, 3840).into();
+                tiles[1].area.loc = (0, 1280).into();
+                tiles[2].area.loc = (1440, 0).into();
+                size = (3600, 5280).into();
+            }
+            let mut scene: GlesTexture = renderer
+                .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
+                .unwrap();
+            let mut target = renderer.bind(&mut scene).unwrap();
+            let mut frame = renderer
+                .render(&mut target, size, Transform::Normal)
+                .unwrap();
+            frame
+                .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
+                .unwrap();
+            for tile in &tiles {
+                let mut r = tile.area;
+                r.size.w /= 2;
+                r.size.h /= 3;
+                frame.clear(Color32F::new(1., 0., 0., 1.), &[r]).unwrap();
+            }
+            frame.finish().unwrap().wait().unwrap();
+            drop(target);
+            for (tile, (w, h, rotated)) in tiles.into_iter().zip(modes) {
+                for reverse in 0..=usize::from(rotated) {
+                    let tile = if reverse == 1 {
+                        tile.opposite_portrait()
                     } else {
-                        (x, y)
+                        tile
                     };
-                    let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
-                    if p[..3] != [0, 0, if red { 255 } else { 0 }] {
-                        wrong += 1;
+                    let size = (i32::from(w), i32::from(h)).into();
+                    let bo = allocate_scanout(&gbm, &display, size).unwrap();
+                    let mut dmabuf = bo.export().unwrap();
+                    let mut target = renderer.bind(&mut dmabuf).unwrap();
+                    let mut frame = renderer
+                        .render(&mut target, size, Transform::Normal)
+                        .unwrap();
+                    blit_head(&mut frame, &scene, tile).unwrap();
+                    frame.finish().unwrap().wait().unwrap();
+                    let data = renderer
+                        .copy_framebuffer(
+                            &target,
+                            Rectangle::from_size((size.w, size.h).into()),
+                            Fourcc::Argb8888,
+                        )
+                        .unwrap();
+                    let pixels = renderer.map_texture(&data).unwrap();
+                    let mut wrong = 0;
+                    let (pixels, remainder) = pixels.as_chunks::<4>();
+                    assert!(remainder.is_empty());
+                    for (i, p) in pixels.iter().enumerate() {
+                        let (x, y) = (i as i32 % size.w, i as i32 / size.w);
+                        let (u, v) = if reverse == 1 {
+                            (size.h - 1 - y, x)
+                        } else if rotated {
+                            (y, size.w - 1 - x)
+                        } else {
+                            (x, y)
+                        };
+                        let red = u < tile.area.size.w / 2 && v < tile.area.size.h / 3;
+                        if p[..3] != [0, 0, if red { 255 } else { 0 }] {
+                            wrong += 1;
+                        }
                     }
+                    eprintln!("{w}x{h} {:?} wrong={wrong}", tile.transform());
+                    assert_eq!(wrong, 0);
                 }
-                eprintln!("{w}x{h} {:?} wrong={wrong}", tile.transform());
-                assert_eq!(wrong, 0);
             }
         }
     }

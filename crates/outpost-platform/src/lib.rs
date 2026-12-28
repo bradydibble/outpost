@@ -2,6 +2,7 @@
 
 pub mod flatpak;
 pub mod idle;
+pub mod monitors;
 pub mod shortcuts;
 
 use std::{

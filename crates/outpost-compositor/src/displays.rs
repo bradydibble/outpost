@@ -239,7 +239,7 @@ pub(super) struct Tile {
     pub area: Rectangle<i32, Physical>,
     pub rotated: bool,
     reverse: bool,
-    zoom: u16,
+    pub(super) zoom: u16,
     width: i32,
     height: i32,
 }
@@ -291,7 +291,9 @@ impl Tile {
         (self.width, self.height).into()
     }
     pub fn transform(self) -> Transform {
-        if self.reverse {
+        if self.reverse && !self.rotated {
+            Transform::_180
+        } else if self.reverse {
             Transform::_270
         } else if self.rotated {
             Transform::_90
@@ -321,14 +323,14 @@ impl Tile {
         let ceil = |x: i32, n: i32, d: i32| (x * n + d - 1) / d;
         for rect in damage.iter().filter_map(|r| r.intersection(area)) {
             let x = rect.loc.x - area.loc.x;
-            let y = rect.loc.y;
+            let y = rect.loc.y - area.loc.y;
             let u = ceil(x, across, area.size.w)..ceil(x + rect.size.w, across, area.size.w);
             let v = ceil(y, down, area.size.h)..ceil(y + rect.size.h, down, area.size.h);
             if self.rotated {
                 for row in u {
                     let sx = area.loc.x + row * area.size.w / across;
                     for col in w - v.end..w - v.start {
-                        let sy = (w - 1 - col) * area.size.h / down;
+                        let sy = area.loc.y + (w - 1 - col) * area.size.h / down;
                         let a = sy as usize * pitch + sx as usize * 4;
                         let (dx, dy) = if self.reverse {
                             (w - 1 - col, h - 1 - row)
@@ -341,17 +343,18 @@ impl Tile {
                 }
             } else {
                 for row in v {
-                    let start =
-                        (row * area.size.h / down) as usize * pitch + area.loc.x as usize * 4;
-                    let offset = row as usize * stride;
-                    if across == area.size.w {
+                    let start = (area.loc.y + row * area.size.h / down) as usize * pitch
+                        + area.loc.x as usize * 4;
+                    let offset = (if self.reverse { h - 1 - row } else { row }) as usize * stride;
+                    if across == area.size.w && !self.reverse {
                         let a = u.start as usize * 4;
                         let b = u.end as usize * 4;
                         dst[offset + a..offset + b].copy_from_slice(&src[start + a..start + b]);
                     } else {
                         for col in u.clone() {
                             let a = start + (col * area.size.w / across) as usize * 4;
-                            let b = offset + col as usize * 4;
+                            let b = offset
+                                + (if self.reverse { w - 1 - col } else { col }) as usize * 4;
                             dst[b..b + 4].copy_from_slice(&src[a..a + 4]);
                         }
                     }
@@ -371,7 +374,7 @@ pub(super) struct Head {
 }
 impl Head {
     pub fn direct(&self) -> bool {
-        !self.tile.rotated && self.tile.zoom == 100
+        !self.tile.rotated && !self.tile.reverse && self.tile.zoom == 100
     }
 
     pub fn present(
@@ -400,6 +403,9 @@ impl Head {
         let stride = scanout.buffer.pitch() as usize;
         let mut mapping = device.map_dumb_buffer(&mut scanout.buffer)?;
         if !self.tile.rotated
+            && !self.tile.reverse
+            && self.tile.zoom == 100
+            && self.tile.area.loc.y == 0
             && self.tile.area.loc.x == 0
             && self.tile.width == self.tile.area.size.w
             && self.tile.height == self.tile.area.size.h
@@ -419,6 +425,8 @@ fn probe(
     device: &drm::DrmDevice,
     prefs: &Preferences,
     force: bool,
+    custom: Option<&[outpost_platform::monitors::Screen]>,
+    strict: bool,
 ) -> DisplayResult<Option<OutputLayout>> {
     let resources = device.resource_handles()?;
     let mut outputs = Vec::new();
@@ -470,7 +478,30 @@ fn probe(
             })
             .copied()
             .unwrap_or(mode);
-        outputs.push((order, name, c.handle(), mode, rotate, routes));
+        let selected = custom
+            .and_then(|screens| screens.iter().find(|s| s.name == name))
+            .and_then(|s| {
+                c.modes()
+                    .iter()
+                    .find(|m| display_settings::mode_key(m) == s.mode)
+            })
+            .copied();
+        outputs.push((order, name, c.handle(), mode, rotate, routes, selected));
+    }
+    let matched = custom
+        .filter(|screens| screens.len() == outputs.len() && outputs.iter().all(|o| o.6.is_some()));
+    if strict && matched.is_none() {
+        return Err(io::Error::other(
+            "Display list or available modes changed. Refresh and try again.",
+        )
+        .into());
+    }
+    if let Some(screens) = matched {
+        for output in &mut outputs {
+            output.0 = screens.iter().position(|s| s.name == output.1).unwrap();
+            output.3 = output.6.unwrap();
+            output.4 = matches!(screens[output.0].rotation, 90 | 270);
+        }
     }
     outputs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let routes: Vec<_> = outputs.iter().map(|o| o.5.clone()).collect();
@@ -486,6 +517,25 @@ fn probe(
     if modes.is_empty() {
         return Ok(None);
     }
+    if let Some(screens) = matched {
+        let mut size: Size<i32, Physical> = (0, 0).into();
+        let mut routes = Vec::new();
+        for ((output, crtc), s) in outputs.into_iter().zip(crtcs).zip(screens) {
+            let (w, h) = s.extent();
+            let tile = Tile {
+                area: Rectangle::new((s.x, s.y).into(), (w, h).into()),
+                rotated: output.4,
+                reverse: matches!(s.rotation, 180 | 270),
+                zoom: s.zoom,
+                width: s.mode.0.into(),
+                height: s.mode.1.into(),
+            };
+            size.w = size.w.max(s.x + w);
+            size.h = size.h.max(s.y + h);
+            routes.push((output.1, output.2, output.3, crtc, tile));
+        }
+        return Ok(Some((size, routes)));
+    }
     let (_, mut tiles) = layout(&modes)?;
     let mut size: Size<i32, Physical> = (0, 0).into();
     for (tile, output) in tiles.iter_mut().zip(&outputs) {
@@ -497,7 +547,9 @@ fn probe(
         .into_iter()
         .zip(crtcs)
         .zip(tiles)
-        .map(|(((_, name, connector, mode, _, _), crtc), tile)| (name, connector, mode, crtc, tile))
+        .map(|(((_, name, connector, mode, _, _, _), crtc), tile)| {
+            (name, connector, mode, crtc, tile)
+        })
         .collect();
     Ok(Some((size, routes)))
 }
@@ -505,8 +557,8 @@ pub(super) fn configure(
     device: &drm::DrmDevice,
     prefs: &Preferences,
 ) -> DisplayResult<(Size<i32, Physical>, Vec<Head>)> {
-    let (size, routes) =
-        probe(device, prefs, true)?.ok_or_else(|| io::Error::other("no connected DRM output"))?;
+    let (size, routes) = probe(device, prefs, true, None, false)?
+        .ok_or_else(|| io::Error::other("no connected DRM output"))?;
     Ok((size, allocate(device, routes)?))
 }
 fn allocate(device: &drm::DrmDevice, routes: Vec<Route>) -> DisplayResult<Vec<Head>> {
@@ -544,6 +596,27 @@ mod layout_tests {
     fn constrained_routes_reassign_and_never_clone() {
         assert_eq!(assign(&[vec![1, 2], vec![1], vec![3]]), Some(vec![2, 1, 3]));
         assert_eq!(assign(&[vec![1], vec![1]]), None);
+    }
+    #[test]
+    fn offset_scanout_reads_only_its_own_rows() {
+        for rotated in [false, true] {
+            let (_, mut tiles) = layout(&[(2, 2, rotated)]).unwrap();
+            let t = &mut tiles[0];
+            t.area.loc = (1, 1).into();
+            let src: Vec<u8> = (0..9).flat_map(|n| [n; 4]).collect();
+            for reverse in [false, true] {
+                t.reverse = reverse;
+                let mut dst = [0; 16];
+                t.copy(&src, 12, &mut dst, 8, &[t.area]);
+                let expected = match (rotated, reverse) {
+                    (false, false) => [4, 5, 7, 8],
+                    (false, true) => [8, 7, 5, 4],
+                    (true, false) => [7, 4, 8, 5],
+                    (true, true) => [5, 8, 4, 7],
+                };
+                assert_eq!([dst[0], dst[4], dst[8], dst[12]], expected);
+            }
+        }
     }
     #[test]
     fn landscape_and_two_portraits() {
@@ -630,13 +703,31 @@ impl DirectOutput {
                     h.name.clone(),
                     CoreRect::new(
                         left,
-                        0,
+                        logical(r.loc.y),
                         logical(r.loc.x + r.size.w) - left,
-                        logical(r.size.h),
+                        logical(r.loc.y + r.size.h) - logical(r.loc.y),
                     ),
                 )
             })
             .collect()
+    }
+    pub fn on_primary(&self, mut rect: CoreRect) -> CoreRect {
+        let origin = self.primary_point((0., 0.).into());
+        rect.x -= origin.x as i32;
+        rect.y -= origin.y as i32;
+        rect
+    }
+    pub fn primary_rect(&self) -> CoreRect {
+        self.geometry()[0].1
+    }
+    pub fn primary_point(&self, p: Point<f64, Logical>) -> Point<f64, Logical> {
+        let area = self.heads[0].tile.area;
+        let zoom = (self.scale * 100.).round() as u16;
+        (
+            p.x - f64::from(logical_coordinate(area.loc.x, zoom)),
+            p.y - f64::from(logical_coordinate(area.loc.y, zoom)),
+        )
+            .into()
     }
     pub fn primary_size(&self) -> Size<i32, Physical> {
         logical_output_size(
@@ -756,6 +847,7 @@ impl State {
 impl State {
     pub(super) fn check_connectors(&mut self) {
         let now = Instant::now();
+        self.expire_display_trial(now);
         if !self.output.device.is_active()
             || self.idle_runtime.display_asleep
             || now < self.next_probe
@@ -768,7 +860,9 @@ impl State {
             return;
         }
         self.next_probe = now + Duration::from_secs(2);
-        if let Err(error) = self.refresh_connectors() {
+        let result = self.refresh_connectors();
+        self.finish_display_probe(result.as_ref().err().map(ToString::to_string));
+        if let Err(error) = result {
             tracing::warn!(%error,"display refresh deferred");
         }
     }
@@ -777,7 +871,14 @@ impl State {
         let prefs = Preferences::load()?;
         let device = &self.output.device;
         let force = std::mem::take(&mut self.force_probe);
-        let Some((size, routes)) = probe(device, &prefs, force)? else {
+        let Some((size, routes)) = probe(
+            device,
+            &prefs,
+            force,
+            self.configured_screens(),
+            self.trial_active(),
+        )?
+        else {
             if !self.disconnected {
                 for h in &self.output.heads {
                     let _ = device.set_crtc(h.crtc, None, (0, 0), &[], None);
@@ -843,6 +944,7 @@ impl State {
             logical_output_size(heads[0].tile.area.size, self.preferences.zoom_percent),
             self.output.scale,
             &wallpaper,
+            heads[0].tile.area.loc,
             self.output.overview_chrome_state.clone(),
         )?;
         let gpu = DesktopGpu::new(device, size, &heads)
@@ -909,6 +1011,7 @@ impl State {
         out.overview_menu_buffer = None;
         out.workspace_close_confirmation_buffer = None;
         out.zoom_notice = None;
+        out.notification_toasts = None;
         out.front = 0;
         out.waiting.clear();
         out.flip_pending = false;
@@ -933,6 +1036,7 @@ impl State {
             }
         }
         self.reconfigure_monitors().map_err(io::Error::other)?;
+        self.pointer_location = constrain(self.pointer_location, &self.monitors);
         self.sync_membership();
         tracing::info!(
             ?size,

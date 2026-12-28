@@ -2,6 +2,7 @@ use outpost_core::RailEdge;
 mod clipboard;
 mod cosmic;
 mod desktop_gpu;
+mod display_settings;
 mod displays;
 mod gestures;
 mod hardware_cursor;
@@ -3458,6 +3459,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
+            self.heads[0].tile.area.loc,
             self.overview_chrome_state.clone(),
         )?;
         self.overview_hover_overlay = None;
@@ -3484,6 +3486,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
+            self.heads[0].tile.area.loc,
             self.overview_chrome_state.clone(),
         )?;
         for pending in &mut self.pending_damage {
@@ -3712,6 +3715,7 @@ impl DirectOutput {
                 self.primary_size(),
                 self.scale,
                 &self.overview_wallpaper,
+                self.heads[0].tile.area.loc,
                 chrome_state.clone(),
             )?;
             self.overview_chrome_state = chrome_state;
@@ -3771,7 +3775,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3786,7 +3790,7 @@ impl DirectOutput {
             .map(|(bounds, buffer)| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    bounds.loc.to_f64(),
+                    (bounds.loc + self.heads[0].tile.area.loc).to_f64(),
                     buffer,
                     Some(hover_alpha),
                     None,
@@ -3816,7 +3820,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3831,7 +3835,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3846,7 +3850,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    self.heads[0].tile.area.loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -4098,6 +4102,7 @@ struct State {
     output: DirectOutput,
     monitors: Vec<displays::Monitor>,
     force_probe: bool,
+    display_settings: display_settings::DisplaySettings,
     next_probe: Instant,
     disconnected: bool,
     workspace_models: Vec<Workspace>,
@@ -5465,14 +5470,16 @@ impl State {
         self.snap_preview = None;
         self.cancel_touch();
         self.reconfigure_native_shell();
-        if self.session_lock.is_some()
-            && let Some((id, _)) = self.workspace_models[0].modal()
-        {
-            self.workspace_models[0].set_modal(Some((id, core_rect(self.output.primary_size()))));
-        }
         let output = core_rect(self.output.size);
         for workspace in &mut self.workspace_models {
             workspace.set_monitors(self.output.geometry());
+        }
+        // Monitor changes reflow ordinary modals into the work area. The lock
+        // surface must still cover the entire primary, including its rail.
+        if self.session_lock.is_some()
+            && let Some((id, _)) = self.workspace_models[0].modal()
+        {
+            self.workspace_models[0].set_modal(Some((id, self.output.primary_rect())));
         }
         let scale = self.output.scale;
         for record in &self.surfaces {
@@ -5626,6 +5633,7 @@ impl State {
         )
         .into_iter()
         .enumerate()
+        .map(|(i, r)| (i, self.output.on_primary(r)))
         .find(|(_, frame)| frame.contains(CorePoint::new(location.x, location.y)))
     }
 
@@ -6266,7 +6274,7 @@ impl State {
             && self.session_lock.is_some()
             && self.lock_client.as_ref() == Some(&self.surfaces[record_index].client)
         {
-            let geometry = core_rect(self.output.primary_size());
+            let geometry = self.output.primary_rect();
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[0].set_modal(Some((id, geometry)));
@@ -6689,6 +6697,9 @@ impl State {
             }
         }
         match words.as_slice() {
+            ["v1", "monitors", args @ ..] if requesting_workspace.is_none() => {
+                self.monitor_command(args)
+            }
             ["v1", "shortcut-record", mode @ ("begin" | "end")] => {
                 if requesting_workspace.is_some() || !self.global_settings_visible() {
                     return Err("Open Global Settings to record a shortcut.".into());
@@ -8005,7 +8016,10 @@ impl State {
             // Restore the old card as well as painting the new one. Both scanout
             // buffers receive these regions through the usual damage history.
             if let Some((bounds, _)) = &self.output.overview_hover_overlay {
-                output_damage.push(*bounds);
+                output_damage.push(Rectangle::new(
+                    bounds.loc + self.output.heads[0].tile.area.loc,
+                    bounds.size,
+                ));
             }
             if let Some(hover) = &overview_hover
                 && let Some((viewport, _)) =
@@ -8013,7 +8027,9 @@ impl State {
                         .into_iter()
                         .find(|(_, i)| *i == hover.summary.workspace)
             {
-                output_damage.push(hover_bounds(viewport, self.output.scale));
+                let mut damage = hover_bounds(viewport, self.output.scale);
+                damage.loc += self.output.heads[0].tile.area.loc;
+                output_damage.push(damage);
             }
         }
         let screensaver_cover = self.screensaver_preview.is_some()
@@ -8240,7 +8256,7 @@ impl State {
                 overview_card_hit(
                     self.output.primary_size(),
                     &self.workspace_active,
-                    self.pointer_location,
+                    self.output.primary_point(self.pointer_location),
                 ),
             );
             if self.view_mode == ViewMode::Overview {
@@ -8501,7 +8517,7 @@ impl State {
                         .into_iter()
                         .find(|(_, index)| *index == edit.workspace)
             {
-                let rect = overview_title_editor_rect(viewport);
+                let rect = self.output.on_primary(overview_title_editor_rect(viewport));
                 edit.caret = title_position_at(
                     &edit.input,
                     edit.caret,
@@ -8525,7 +8541,7 @@ impl State {
             overview_card_hit(
                 self.output.primary_size(),
                 &self.workspace_active,
-                self.pointer_location,
+                self.output.primary_point(self.pointer_location),
             )
         })
         .flatten();
@@ -9790,7 +9806,7 @@ impl State {
             let rect = overview_layout(self.output.primary_size(), &self.workspace_active)
                 .into_iter()
                 .find(|(_, index)| *index == edit.workspace)
-                .map(|(viewport, _)| overview_title_editor_rect(viewport));
+                .map(|(viewport, _)| self.output.on_primary(overview_title_editor_rect(viewport)));
             if let Some(rect) = rect
                 && rect.contains(CorePoint::new(
                     self.pointer_location.x,
@@ -9835,7 +9851,7 @@ impl State {
                     self.overview_click_intercepted = true;
                     match workspace_close_confirmation_action(
                         self.output.primary_size(),
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     ) {
                         Some(WorkspaceCloseAction::Cancel) => {
@@ -9855,7 +9871,7 @@ impl State {
                     && let Some(workspace) = overview_close_hit(
                         self.output.primary_size(),
                         &self.workspace_active,
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     )
                 {
@@ -9868,7 +9884,7 @@ impl State {
                         &self.workspace_models,
                         &self.workspace_active,
                         self.output.primary_size(),
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     )
                 {
@@ -9889,7 +9905,10 @@ impl State {
                     )
                     .map(|workspace| OverviewContextMenu {
                         workspace,
-                        origin: CorePoint::new(self.pointer_location.x, self.pointer_location.y),
+                        origin: {
+                            let p = self.output.primary_point(self.pointer_location);
+                            CorePoint::new(p.x, p.y)
+                        },
                     });
                     self.output_dirty = true;
                     self.full_output_damage = true;
@@ -9901,7 +9920,7 @@ impl State {
                     let action = overview_menu_action(
                         self.output.primary_size(),
                         menu,
-                        self.pointer_location,
+                        self.output.primary_point(self.pointer_location),
                         button,
                     );
                     self.overview_context_menu = None;
@@ -10783,19 +10802,24 @@ fn workspace_views(
             active,
         )
         .into_iter()
-        .map(|(viewport, index)| WorkspaceView {
-            index,
-            rect: smithay_rect(viewport),
-            alpha: 1.0,
-            view: View {
-                frame: FrameId {
-                    workspace: workspaces[index].id(),
-                    revision: workspaces[index].revision(),
+        .map(|(mut viewport, index)| {
+            let primary = workspaces[index].primary_output();
+            viewport.x += primary.x;
+            viewport.y += primary.y;
+            WorkspaceView {
+                index,
+                rect: smithay_rect(viewport),
+                alpha: 1.0,
+                view: View {
+                    frame: FrameId {
+                        workspace: workspaces[index].id(),
+                        revision: workspaces[index].revision(),
+                    },
+                    mode: CoreViewMode::Overview,
+                    viewport,
+                    source: workspaces[index].output(),
                 },
-                mode: CoreViewMode::Overview,
-                viewport,
-                source: workspaces[index].output(),
-            },
+            }
         })
         .collect(),
         ViewMode::Workspace(index) => workspaces
@@ -12058,6 +12082,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output,
         monitors,
         force_probe: false,
+        display_settings: display_settings::DisplaySettings::load(greeter_mode),
         next_probe: Instant::now(),
         disconnected: false,
         workspace_models,
@@ -13128,6 +13153,7 @@ fn try_card(
         heads[0].tile.area.size,
         1.0,
         &overview_wallpaper,
+        heads[0].tile.area.loc,
         overview_chrome_state.clone(),
     )?;
 
@@ -13220,6 +13246,7 @@ fn create_overview_chrome(
     size: Size<i32, Physical>,
     scale: f64,
     wallpaper: &cairo::ImageSurface,
+    origin: Point<i32, Physical>,
     state: OverviewChromeState,
 ) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
     let mut surface =
@@ -13230,6 +13257,7 @@ fn create_overview_chrome(
         // or background replacement, never during pointer hover transitions.
         context.set_source_surface(wallpaper, 0.0, 0.0)?;
         context.paint()?;
+        context.translate(origin.x.into(), origin.y.into());
         context.scale(scale, scale);
 
         let views = overview_layout(size, &state.active);
@@ -16823,6 +16851,7 @@ mod tests {
                 size,
                 1.0,
                 &wallpaper,
+                (0, 0).into(),
                 OverviewChromeState {
                     tint: workspace_tint("ember-reach"),
                     captions: vec![
@@ -18904,6 +18933,40 @@ mod tests {
         assert_eq!(
             views[0].view.viewport,
             overview_viewports(core_rect(size), 1)[0]
+        );
+    }
+
+    #[test]
+    fn overview_input_tracks_a_primary_below_another_display() {
+        let size = Size::<i32, Physical>::from((1680, 1600));
+        let mut models = models(size);
+        for workspace in &mut models {
+            workspace.set_monitors(vec![
+                ("bottom".into(), CoreRect::new(400, 800, 1280, 800)),
+                ("top".into(), CoreRect::new(0, 0, 1280, 800)),
+            ]);
+        }
+        let cards = workspace_views(&models, &[true, true], size, ViewMode::Overview);
+        for card in cards {
+            let r = card.view.viewport;
+            assert!(r.x >= 400 && r.y >= 800);
+            let point = (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2)).into();
+            assert_eq!(
+                view_hit(&models, &[true, true], size, ViewMode::Overview, point)
+                    .unwrap()
+                    .0,
+                card.index
+            );
+        }
+        assert!(
+            view_hit(
+                &models,
+                &[true, true],
+                size,
+                ViewMode::Overview,
+                (500., 300.).into()
+            )
+            .is_none()
         );
     }
 

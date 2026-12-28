@@ -31,14 +31,17 @@ mod applications;
 mod background_preview;
 mod file_client;
 mod idle_settings;
+mod monitors;
 mod overview;
 mod panel_state;
+mod printers;
 mod rail_settings;
 mod shortcuts;
 mod system_settings;
 mod system_status;
 mod ui;
 mod wifi;
+mod wired;
 mod workflows;
 mod workspace_creation;
 
@@ -3460,6 +3463,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         "Display",
         "Display and interface scaling apply across the session.",
     );
+    if system {
+        display_page.append(&monitors::panel());
+    }
     display_page.append(&setting_dropdown_row(
         "Application text size",
         "Adjust text in supported applications. Use Desktop zoom to scale the entire interface.",
@@ -3655,7 +3661,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::new(|| {}) as Rc<dyn Fn()>,
         )
     } else {
-        wifi_panel()
+        wired::page()
     };
     let (power_page, refresh_power) = if !system {
         (
@@ -3683,6 +3689,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         stack.add_named(&display_page, Some("display"));
         stack.add_named(&audio_page, Some("audio"));
         stack.add_named(&network_page, Some("network"));
+        stack.add_named(&printers::page(), Some("printers"));
         stack.add_named(&date_time_page, Some("date-time"));
         stack.add_named(&input_page, Some("input"));
         stack.add_named(&power_page, Some("power"));

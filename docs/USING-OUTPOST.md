@@ -150,6 +150,36 @@ This is the first functional management checkpoint. Automatic update scheduling,
 explicit Workspace-data deletion, authenticated enterprise-source qualification,
 and the full portal compatibility matrix remain under development.
 
+## Arrange displays
+
+Open **Global Settings → Display**. Select a numbered display, choose its resolution
+and refresh rate, rotation and zoom, then drag it into place or enter X and Y
+offsets. Positions use desktop pixels after rotation and per-display zoom.
+Displays must touch along an edge. **Arrange in row** resets the positions.
+**Make primary** moves Overview, Settings and the Workspace rail.
+
+Choose **Test layout**. Select **Keep changes** within 20 seconds or the
+compositor restores the previous layout. Closing Settings or locking the session
+also ends the test. Confirmed settings are stored in the user's Outpost
+configuration directory in `monitors.conf`. The login screen keeps the system
+layout. If the connected outputs or modes no longer match, Outpost falls back
+to the system layout. Use **Refresh** after changing cables.
+
+## Printers
+
+**Global Settings → Printers** shows configured CUPS queues, status and pending
+job counts. **Set default** selects a personal default for CUPS clients.
+Printer installation remains a system administration task. Application and
+Workspace sandbox permissions still determine access to printing.
+
+## Ethernet
+
+**Global Settings → Network** lists physical Ethernet ports managed by
+NetworkManager, with link status, addresses, gateway and DNS. Use **Refresh
+Ethernet** after plugging in a cable. **Connect** asks NetworkManager to
+activate the device. Disconnecting requires a second click and can interrupt
+remote sessions. Administrative network restrictions still apply.
+
 ## Wi-Fi connections
 
 Open the Wi-Fi icon in the rail or Overview, or **Global Settings → Network**.

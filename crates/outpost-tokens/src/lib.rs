@@ -11,6 +11,7 @@ pub const GLOBAL_SETTINGS_PAGES: &[&str] = &[
     "display",
     "audio",
     "network",
+    "printers",
     "date-time",
     "input",
     "power",

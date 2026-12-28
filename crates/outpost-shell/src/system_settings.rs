@@ -11,6 +11,7 @@ pub const NAVIGATION: &[(&str, &str, &str)] = &[
     ("outpost-display-symbolic", "Display", "display"),
     ("outpost-audio-symbolic", "Audio", "audio"),
     ("outpost-network-symbolic", "Network", "network"),
+    ("printer-symbolic", "Printers", "printers"),
     ("outpost-time-symbolic", "Date & Time", "date-time"),
     ("outpost-keyboard-symbolic", "Keyboard & Input", "input"),
     ("outpost-battery-symbolic", "Power", "power"),
