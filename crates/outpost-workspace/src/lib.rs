@@ -284,6 +284,7 @@ pub enum SupervisorRequest {
     OpenPath(OpenPathRequest),
     OpenPathWith(OpenPathWithRequest),
     OpenPathUsing(OpenPathUsingRequest),
+    StartHostPortal,
     Shutdown,
 }
 
@@ -334,6 +335,9 @@ impl SupervisorRequest {
                 request.application_scale_percent,
                 request.appearance.label()
             ),
+            Self::StartHostPortal => {
+                format!("v{WORKSPACE_RUNTIME_PROTOCOL_VERSION} start-host-portal")
+            }
             Self::Shutdown => format!("v{WORKSPACE_RUNTIME_PROTOCOL_VERSION} shutdown"),
         }
     }
@@ -386,6 +390,11 @@ impl SupervisorRequest {
                     scale,
                     appearance,
                 )?))
+            }
+            [version, "start-host-portal"]
+                if *version == format!("v{WORKSPACE_RUNTIME_PROTOCOL_VERSION}") =>
+            {
+                Ok(Self::StartHostPortal)
             }
             [version, "shutdown"]
                 if *version == format!("v{WORKSPACE_RUNTIME_PROTOCOL_VERSION}") =>
@@ -602,12 +611,44 @@ impl SupervisorChannel {
     }
 }
 
+pub fn flatpak_store() -> io::Result<std::path::PathBuf> {
+    let store = std::env::var_os("FLATPAK_USER_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_DATA_HOME").map(|p| std::path::PathBuf::from(p).join("flatpak"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|p| std::path::PathBuf::from(p).join(".local/share/flatpak"))
+        })
+        .ok_or_else(|| io::Error::other("Account home unavailable"))?;
+    if !store.is_absolute() {
+        return Err(io::Error::other("Invalid Flatpak store path"));
+    }
+    Ok(store)
+}
+
 pub struct WorkspaceSupervisor {
+    host_portal_requested: bool,
     channel: SupervisorChannel,
     child: Child,
 }
 
 impl WorkspaceSupervisor {
+    pub fn host_portal_requested(&self) -> bool {
+        self.host_portal_requested
+    }
+
+    pub fn start_host_portal(&mut self) -> io::Result<()> {
+        send_record(
+            self.channel.as_raw_fd(),
+            SupervisorRequest::StartHostPortal,
+            None,
+        )?;
+        self.host_portal_requested = true;
+        Ok(())
+    }
+
     pub fn spawn(
         policy: &SealedWorkspacePolicy,
         wayland_display: &OsStr,
@@ -615,20 +656,7 @@ impl WorkspaceSupervisor {
     ) -> io::Result<Self> {
         // Create the empty account store as the unprivileged session user before
         // private domains bind it. Later installs then appear in existing domains.
-        let store = std::env::var_os("FLATPAK_USER_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("XDG_DATA_HOME")
-                    .map(|p| std::path::PathBuf::from(p).join("flatpak"))
-            })
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|p| std::path::PathBuf::from(p).join(".local/share/flatpak"))
-            })
-            .ok_or_else(|| io::Error::other("Account home unavailable"))?;
-        if !store.is_absolute() {
-            return Err(io::Error::other("Invalid Flatpak store path"));
-        }
+        let store = flatpak_store()?;
         std::fs::create_dir_all(store)?;
         let (parent, child_channel) = SupervisorChannel::pair()?;
         let (mut readiness, child_readiness) = UnixStream::pair()?;
@@ -685,6 +713,7 @@ impl WorkspaceSupervisor {
         }
         Ok(Self {
             channel: parent,
+            host_portal_requested: false,
             child,
         })
     }
@@ -928,8 +957,8 @@ fn receive_record(socket: RawFd) -> Result<ReceivedRequest, ReceiveError> {
         (SupervisorRequest::FileQuery(_), []) => {
             return Err(ProtocolError::MissingResponseSocket.into());
         }
-        (SupervisorRequest::Shutdown, []) => (None, None),
-        (SupervisorRequest::Shutdown, _) => {
+        (SupervisorRequest::StartHostPortal | SupervisorRequest::Shutdown, []) => (None, None),
+        (SupervisorRequest::StartHostPortal | SupervisorRequest::Shutdown, _) => {
             close_descriptors(&descriptors);
             return Err(ProtocolError::UnexpectedWaylandSocket.into());
         }
@@ -1071,6 +1100,29 @@ mod tests {
             ),
             Err(ProtocolError::UnknownApplication)
         );
+    }
+
+    #[test]
+    fn host_portal_request_is_fixed_and_descriptor_free() {
+        let (sender, receiver) = SupervisorChannel::pair().unwrap();
+        send_record(sender.as_raw_fd(), SupervisorRequest::StartHostPortal, None).unwrap();
+        let received = receiver.receive().unwrap();
+        assert_eq!(received.request, SupervisorRequest::StartHostPortal);
+        assert!(received.wayland_socket.is_none() && received.response_socket.is_none());
+        send_record(
+            sender.as_raw_fd(),
+            SupervisorRequest::StartHostPortal,
+            Some(sender.as_raw_fd()),
+        )
+        .unwrap();
+        assert!(matches!(
+            receiver.receive(),
+            Err(ReceiveError::Protocol(
+                ProtocolError::UnexpectedWaylandSocket
+            ))
+        ));
+        let record = SupervisorRequest::StartHostPortal.encode();
+        assert!(SupervisorRequest::parse(&format!("{record} extra")).is_err());
     }
 
     #[test]

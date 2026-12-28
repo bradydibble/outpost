@@ -14,6 +14,10 @@ use std::{
 };
 
 const MAX_BYTES: usize = 3840 * 2160 * 4;
+// Preserve the original seven 4K frames' byte budget, but allow small
+// frames for every distinct output on a DRM device (32-bit CRTC mask).
+const MAX_CACHE_BYTES: usize = 7 * MAX_BYTES;
+const MAX_VIEWS: usize = 32;
 const COLD_TIMEOUT: Duration = Duration::from_secs(20);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +28,18 @@ pub struct Request {
     pub millis: u64,
     pub reduced: bool,
 }
+pub fn fits_frame(width: u32, height: u32) -> bool {
+    Request {
+        width,
+        height,
+        kind: 0,
+        millis: 0,
+        reduced: false,
+    }
+    .size()
+    .is_ok()
+}
+
 impl Request {
     fn size(self) -> io::Result<usize> {
         let bytes = (self.width as usize)
@@ -281,15 +297,28 @@ struct Client {
     queue: VecDeque<Request>,
 }
 impl Client {
+    fn remember(&mut self, frame: (Request, Rc<Vec<u8>>)) {
+        self.cache.retain(|(r, _)| r.key() != frame.0.key());
+        let mut bytes = self
+            .cache
+            .iter()
+            .map(|(_, pixels)| pixels.len())
+            .sum::<usize>()
+            + frame.1.len();
+        while self.cache.len() >= MAX_VIEWS || bytes > MAX_CACHE_BYTES {
+            let Some((_, old)) = self.cache.pop_front() else {
+                break;
+            };
+            bytes -= old.len();
+        }
+        self.cache.push_back(frame);
+    }
+
     fn poll(&mut self) -> bool {
         let result = self.worker.as_mut().map(|w| w.poll());
         match result {
             Some(Ok(Some(frame))) => {
-                self.cache.retain(|(r, _)| r.key() != frame.0.key());
-                self.cache.push_back(frame);
-                while self.cache.len() > 7 {
-                    self.cache.pop_front();
-                }
+                self.remember(frame);
                 true
             }
             Some(Err(error)) => {
@@ -324,8 +353,10 @@ impl Client {
             .filter(|old| old.key() == r.key())
             .or_else(|| cached.as_ref().map(|(old, _)| *old));
         if !self.failed && request_due(latest, r) {
-            self.queue.retain(|old| old.key() != r.key());
-            if self.queue.len() < 7 {
+            // Updating a waiting output must not move it behind faster outputs.
+            if let Some(waiting) = self.queue.iter_mut().find(|old| old.key() == r.key()) {
+                *waiting = r;
+            } else if self.queue.len() < MAX_VIEWS {
                 self.queue.push_back(r);
             }
         }
@@ -449,6 +480,42 @@ mod tests {
     }
 
     #[test]
+    fn distinct_output_sizes_keep_their_stills_and_queue_positions() {
+        let mut client = Client::default();
+        for width in 1..=MAX_VIEWS as u32 {
+            let r = Request {
+                width,
+                reduced: true,
+                millis: 0,
+                ..request()
+            };
+            client.remember((r, Rc::new(vec![255; r.size().unwrap()])));
+        }
+        for width in 1..=MAX_VIEWS as u32 {
+            assert!(
+                client
+                    .request(Request {
+                        width,
+                        reduced: true,
+                        ..request()
+                    })
+                    .is_some()
+            );
+        }
+        assert!(client.worker.is_none());
+        let mut worker = shell("exec sleep 10");
+        worker.submit(request()).unwrap();
+        client.worker = Some(worker);
+        for width in [10, 20, 30, 10, 20] {
+            let _ = client.request(Request { width, ..request() });
+        }
+        assert_eq!(
+            client.queue.iter().map(|r| r.width).collect::<Vec<_>>(),
+            [10, 20, 30]
+        );
+    }
+
+    #[test]
     fn reduced_motion_reuses_still_without_starting_worker() {
         let r = Request {
             millis: 0,
@@ -518,6 +585,39 @@ mod tests {
                         .any(|p| p[0] > 10 || p[1] > 10 || p[2] > 10)
                 );
                 eprintln!("scene {kind}, {millis}ms: {:?}", start.elapsed());
+            }
+        }
+        // A mixed desktop alternates between ultrawide and portrait frames
+        // without restarting the renderer or exceeding the warm-frame timeout.
+        for millis in [0, 1000] {
+            for (width, height) in [(1920, 804), (1080, 1920)] {
+                let request = Request {
+                    width,
+                    height,
+                    kind: 5,
+                    millis,
+                    reduced: false,
+                };
+                let start = Instant::now();
+                worker.submit(request).unwrap();
+                loop {
+                    if let Some((reply, pixels)) = worker.poll().unwrap() {
+                        assert_eq!(reply, request);
+                        assert!(
+                            pixels
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .any(|p| p[0] > 10 || p[1] > 10 || p[2] > 10)
+                        );
+                        eprintln!(
+                            "Solar Journey {width}x{height} at {millis}ms: {:?}",
+                            start.elapsed()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
             }
         }
         worker.child.kill().unwrap();

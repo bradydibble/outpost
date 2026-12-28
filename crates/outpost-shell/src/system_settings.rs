@@ -354,6 +354,20 @@ pub fn screen_lock_page() -> GtkBox {
         settings_command(button, "v1 screensaver-preview\n".into(), |_| {});
     });
     page.append(&preview);
+    let separate =
+        scoped_preference(&saved, 0, "screensaver-layout").as_deref() == Some("separate");
+    page.append(&setting_choice_row(
+        "Multiple displays",
+        "Span one scene across all displays or fit a full scene to each.",
+        [
+            ("Span", "v1 screensaver-layout span\n".into(), !separate),
+            (
+                "Per display",
+                "v1 screensaver-layout separate\n".into(),
+                separate,
+            ),
+        ],
+    ));
     let idle = timing_value(
         &saved,
         "screensaver-idle-seconds",
@@ -579,7 +593,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             let mut commands = Vec::new();
             let until = std::time::Instant::now() + Duration::from_secs(10);
-            while commands.len() < 5 && std::time::Instant::now() < until {
+            while commands.len() < 6 && std::time::Instant::now() < until {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         stream
@@ -671,6 +685,14 @@ mod tests {
         random.emit_clicked();
         settle();
         assert!(!random.is_active());
+        let separate = descendants(page.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<ToggleButton>().ok())
+            .find(|b| b.label().as_deref() == Some("Per display"))
+            .unwrap();
+        separate.emit_clicked();
+        settle();
+        assert!(!separate.is_active());
         window.close();
         assert_eq!(
             server.join().unwrap(),
@@ -679,7 +701,8 @@ mod tests {
                 "v1 scroll-speed fast\n",
                 "v1 natural-scroll disabled\n",
                 "v1 screensaver outpost-tide\n",
-                "v1 screensaver-random enabled\n"
+                "v1 screensaver-random enabled\n",
+                "v1 screensaver-layout separate\n"
             ]
         );
         fs::remove_file(socket).unwrap();

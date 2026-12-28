@@ -522,6 +522,91 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires OUTPOST_RENDER_NODE, private framebuffer only"]
+    fn screensaver_gpu_viewports() {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(env::var_os("OUTPOST_RENDER_NODE").unwrap())
+            .unwrap();
+        let gbm = GbmDevice::new(Arc::new(file)).unwrap();
+        // SAFETY: this test owns the display and its current context.
+        let display = unsafe { EGLDisplay::new(gbm).unwrap() };
+        let mut renderer =
+            unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()).unwrap() };
+        let (size, tiles) =
+            displays::layout(&[(3440, 1440, false), (2560, 1440, true), (3840, 2160, true)])
+                .unwrap();
+        let mut scene: GlesTexture = renderer
+            .create_buffer(Fourcc::Xrgb8888, (size.w, size.h).into())
+            .unwrap();
+        for areas in [
+            vec![Rectangle::from_size(size)],
+            tiles.iter().map(|t| t.area).collect(),
+        ] {
+            let mut elements = Vec::new();
+            for area in &areas {
+                let source = saver_frame_size(area.size, areas.len());
+                let mut pixels = Vec::new();
+                for y in 0..source.h {
+                    for x in 0..source.w {
+                        pixels.extend_from_slice(&[
+                            (x * 255 / source.w) as u8,
+                            (y * 255 / source.h) as u8,
+                            128,
+                            255,
+                        ]);
+                    }
+                }
+                let buffer = ScreensaverUpload::new(source, std::rc::Rc::new(pixels)).buffer;
+                elements.push(
+                    SaverFrame {
+                        view: SaverView {
+                            area: *area,
+                            source,
+                        },
+                        buffer,
+                    }
+                    .element(&mut renderer)
+                    .unwrap(),
+                );
+            }
+            let mut target = renderer.bind(&mut scene).unwrap();
+            let mut frame = renderer
+                .render(&mut target, size, Transform::Normal)
+                .unwrap();
+            let damage = [Rectangle::from_size(size)];
+            frame.clear(Color32F::BLACK, &damage).unwrap();
+            draw_render_elements(&mut frame, 1.0, &elements, &damage).unwrap();
+            frame.finish().unwrap().wait().unwrap();
+            let data = renderer
+                .copy_framebuffer(
+                    &target,
+                    Rectangle::from_size((size.w, size.h).into()),
+                    Fourcc::Argb8888,
+                )
+                .unwrap();
+            let pixels = renderer.map_texture(&data).unwrap();
+            for area in areas {
+                let mut wrong = 0;
+                for y in 0..area.size.h {
+                    for x in 0..area.size.w {
+                        let i = (((area.loc.y + y) * size.w + area.loc.x + x) * 4) as usize;
+                        if (pixels[i] as i32 - x * 255 / area.size.w).abs() > 2
+                            || (pixels[i + 1] as i32 - y * 255 / area.size.h).abs() > 2
+                            || pixels[i + 2] != 128
+                        {
+                            wrong += 1;
+                        }
+                    }
+                }
+                eprintln!("{area:?} incorrect pixels: {wrong}");
+                assert_eq!(wrong, 0);
+            }
+        }
+    }
+
+    #[test]
     fn slow_monitor_coalesces_without_blocking_fast_monitor() {
         let mut fast = Flip::default();
         let mut slow = Flip::default();
