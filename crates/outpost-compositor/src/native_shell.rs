@@ -235,7 +235,9 @@ impl State {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        if !self.native_shell_visible() {
+        // Notifications are drawn above the shell, so they also cover its input:
+        // pointer focus, touch and drops.
+        if !self.native_shell_visible() || self.notification_at(location).is_some() {
             return None;
         }
         self.native_shell

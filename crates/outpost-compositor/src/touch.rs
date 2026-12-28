@@ -16,6 +16,8 @@ enum Route {
     Tap {
         start: Point<f64, Logical>,
         moved: bool,
+        /// The notification under the finger when it came down.
+        notification: Option<u64>,
     },
 }
 
@@ -326,11 +328,12 @@ impl State {
                 } else if self.touch.entries.len() == 1
                     && self.session_lock.is_none()
                     && !self.greeter_mode
-                    && !self.native_modal_visible()
+                    && (!self.native_modal_visible() || self.notification_at(location).is_some())
                 {
                     self.touch.entries.get_mut(&key).unwrap().route = Route::Tap {
                         start: location,
                         moved: false,
+                        notification: self.notification_id_at(location),
                     };
                 }
             }
@@ -347,7 +350,7 @@ impl State {
                 contact.location = location;
                 contact.time = event.time_msec();
                 match &mut contact.route {
-                    Route::Tap { start, moved } => {
+                    Route::Tap { start, moved, .. } => {
                         *moved |= (location.x - start.x).hypot(location.y - start.y) > 12.0;
                     }
                     Route::Surface {
@@ -412,16 +415,29 @@ impl State {
                     Route::Tap {
                         start,
                         moved: false,
-                    } if self.touch.entries.is_empty() => {
+                        notification,
+                    } if self.touch.entries.is_empty()
+                        // A notification that came, went or moved under the
+                        // finger, or that the finger left, leaves nothing to tap.
+                        && [start, contact.location]
+                            .iter()
+                            .all(|at| self.notification_id_at(*at) == notification) =>
+                    {
                         // Only compositor-owned regions reach this path. Native
                         // clients receive wl_touch exclusively, never two clicks.
                         let previous = self.pointer_location;
                         self.pointer_location = start;
-                        if self.native_target_at(start).is_none()
+                        if notification.is_some() {
+                            // Not as a button: a mouse button may be down meanwhile.
+                            self.activate_notification_at_pointer(0x110);
+                        } else if self.native_target_at(start).is_none()
                             && (self.view_mode == ViewMode::Overview
-                                || self.notification_at(start).is_some()
                                 || self.view_target_at(start).is_none())
                         {
+                            // The tap is a click of its own. A mouse button that is
+                            // down stays with the notification or panel it went down on.
+                            let on_notification = std::mem::take(&mut self.notification_buttons);
+                            let on_panel = std::mem::take(&mut self.native_shell.pointer_buttons);
                             self.process_pointer_button(
                                 0x110,
                                 ButtonState::Pressed,
@@ -432,6 +448,8 @@ impl State {
                                 ButtonState::Released,
                                 event.time_msec(),
                             );
+                            self.notification_buttons = on_notification;
+                            self.native_shell.pointer_buttons = on_panel;
                         }
                         self.pointer_location = previous;
                         self.send_pointer_motion(event.time_msec());
@@ -667,6 +685,7 @@ mod tests {
         contacts.entries.get_mut(&key).unwrap().route = Route::Tap {
             start: (1.0, 2.0).into(),
             moved: false,
+            notification: None,
         };
         contacts.suppress_taps();
         assert!(matches!(
