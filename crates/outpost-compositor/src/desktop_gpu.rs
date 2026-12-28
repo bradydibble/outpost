@@ -499,7 +499,9 @@ mod tests {
                     .unwrap();
                 let pixels = renderer.map_texture(&data).unwrap();
                 let mut wrong = 0;
-                for (i, p) in pixels.chunks_exact(4).enumerate() {
+                let (pixels, remainder) = pixels.as_chunks::<4>();
+                assert!(remainder.is_empty());
+                for (i, p) in pixels.iter().enumerate() {
                     let (x, y) = (i as i32 % size.w, i as i32 / size.w);
                     let (u, v) = if reverse == 1 {
                         (size.h - 1 - y, x)
