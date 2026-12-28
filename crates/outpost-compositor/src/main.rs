@@ -722,6 +722,7 @@ struct Preferences {
     application_scale_percent: u16,
     reduced_motion: bool,
     screensaver: ScreensaverKind,
+    screensaver_separate: bool,
     screensaver_random: bool,
     screensaver_pool: BTreeSet<ScreensaverKind>,
     screensaver_idle_seconds: u32,
@@ -762,6 +763,7 @@ impl Default for Preferences {
             application_scale_percent: DEFAULT_APPLICATION_SCALE_PERCENT,
             reduced_motion: false,
             screensaver: ScreensaverKind::OutpostDrift,
+            screensaver_separate: false,
             screensaver_random: false,
             screensaver_pool: ScreensaverKind::ALL.into_iter().collect(),
             screensaver_idle_seconds: 300,
@@ -965,6 +967,9 @@ impl Preferences {
                         preferences.screensaver = screensaver;
                     }
                 }
+                "screensaver-layout" => {
+                    preferences.screensaver_separate = value.trim() == "separate"
+                }
                 "screensaver-random" => {
                     preferences.screensaver_random = value.trim() == "enabled";
                 }
@@ -1105,7 +1110,12 @@ impl Preferences {
         contents.push_str(&self.shortcuts.serialize());
         contents.push_str(&self.idle.serialize());
         contents.push_str(&format!(
-            "screensaver-random={}\nscreensaver-pool={}\n",
+            "screensaver-layout={}\nscreensaver-random={}\nscreensaver-pool={}\n",
+            if self.screensaver_separate {
+                "separate"
+            } else {
+                "span"
+            },
             if self.screensaver_random {
                 "enabled"
             } else {
@@ -3529,7 +3539,7 @@ impl DirectOutput {
         overview_context_menu: Option<OverviewContextMenu>,
         workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
         native_shell: &[(WlSurface, CoreRect)],
-        screensaver: Option<&[Option<MemoryRenderBuffer>]>,
+        screensaver: Option<&[SaverFrame]>,
         session_fade_alpha: f32,
         sleep_fade_alpha: f32,
         damage: &[Rectangle<i32, Physical>],
@@ -3670,7 +3680,7 @@ impl DirectOutput {
         overview_context_menu: Option<OverviewContextMenu>,
         workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
         native_shell: &[(WlSurface, CoreRect)],
-        screensaver: Option<&[Option<MemoryRenderBuffer>]>,
+        screensaver: Option<&[SaverFrame]>,
         session_fade_alpha: f32,
         sleep_fade_alpha: f32,
         damage: &[Rectangle<i32, Physical>],
@@ -3849,19 +3859,8 @@ impl DirectOutput {
         // fractional desktop zoom cannot leave a strip of the previous frame.
         let mut saver_elements = Vec::new();
         if let Some(buffers) = screensaver {
-            for (head, buffer) in self.heads.iter().zip(buffers) {
-                if let Some(buffer) = buffer {
-                    let area = head.tile.area;
-                    saver_elements.push(MemoryRenderBufferRenderElement::from_buffer(
-                        renderer,
-                        area.loc.to_f64(),
-                        buffer,
-                        None,
-                        None,
-                        Some(area.size.to_logical(1)),
-                        Kind::Unspecified,
-                    )?);
-                }
+            for view in buffers {
+                saver_elements.push(view.element(renderer)?);
             }
         }
         let sleep_transition = (sleep_fade_alpha > 0.0)
@@ -7015,6 +7014,15 @@ impl State {
                 );
                 Ok(())
             }
+            ["v1", "screensaver-layout", mode] => {
+                self.preferences.screensaver_separate = match *mode {
+                    "span" => false,
+                    "separate" => true,
+                    _ => return Err("Invalid screensaver layout.".into()),
+                };
+                self.persist_preferences();
+                Ok(())
+            }
             ["v1", "screensaver-random", mode] => {
                 let enabled = match *mode {
                     "enabled" => true,
@@ -7810,6 +7818,26 @@ impl State {
         }
     }
 
+    fn saver_views(&self) -> impl Iterator<Item = SaverView> + '_ {
+        let separate = self.preferences.screensaver_separate;
+        let count = self.output.heads.len();
+        self.output
+            .heads
+            .iter()
+            .take(if separate { count } else { 1 })
+            .map(move |head| {
+                let area = if separate {
+                    head.tile.area
+                } else {
+                    Rectangle::from_size(self.output.physical_size)
+                };
+                SaverView {
+                    area,
+                    source: saver_frame_size(area.size, if separate { count } else { 1 }),
+                }
+            })
+    }
+
     fn render_frame_if_dirty(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.sync_hardware_cursor();
         // Keep the isolated renderer working while a previous frame awaits scanout.
@@ -7821,9 +7849,9 @@ impl State {
                 .or_else(|| self.screensaver.active_started_at())
         {
             let elapsed = Instant::now().saturating_duration_since(started);
-            for head in &self.output.heads {
+            for view in self.saver_views() {
                 let _ = screensaver_pixels(
-                    saver_frame_size(head.tile.area.size, self.output.heads.len()),
+                    view.source,
                     self.screensaver_preview
                         .map_or(self.active_screensaver, |p| p.kind),
                     elapsed,
@@ -7996,22 +8024,17 @@ impl State {
             output_damage.push(Rectangle::from_size(self.output.physical_size));
         }
         let screensaver_buffer = screensaver_cover.then(|| {
-            let sizes: Vec<_> = self
-                .output
-                .heads
-                .iter()
-                .map(|head| saver_frame_size(head.tile.area.size, self.output.heads.len()))
-                .collect();
+            let views: Vec<_> = self.saver_views().collect();
             SCREENSAVER_UPLOAD.with(|cache| {
                 cache
                     .borrow_mut()
-                    .retain(|entry| sizes.contains(&entry.size))
+                    .retain(|entry| views.iter().any(|view| view.source == entry.size))
             });
-            sizes
+            views
                 .into_iter()
-                .map(|size| {
-                    create_screensaver_buffer(
-                        size,
+                .filter_map(|view| {
+                    let buffer = create_screensaver_buffer(
+                        view.source,
                         self.screensaver_preview
                             .map_or(self.active_screensaver, |preview| preview.kind),
                         self.screensaver_preview.map_or_else(
@@ -8026,7 +8049,8 @@ impl State {
                             |preview| animation_now.saturating_duration_since(preview.started_at),
                         ),
                         self.preferences.reduced_motion,
-                    )
+                    )?;
+                    Some(SaverFrame { view, buffer })
                 })
                 .collect::<Vec<_>>()
         });
@@ -13461,6 +13485,46 @@ thread_local! {
     static SCREENSAVER_UPLOAD: std::cell::RefCell<Vec<ScreensaverUpload>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+struct SaverView {
+    area: Rectangle<i32, Physical>,
+    source: Size<i32, Physical>,
+}
+struct SaverFrame {
+    view: SaverView,
+    buffer: MemoryRenderBuffer,
+}
+impl SaverFrame {
+    fn element<R: ImportMem>(
+        &self,
+        renderer: &mut R,
+    ) -> Result<MemoryRenderBufferRenderElement<R>, R::Error>
+    where
+        R::TextureId: Clone + Send + 'static,
+    {
+        // Smithay defaults the source to the destination size when a viewport
+        // is supplied. Always sample exactly the bounded worker texture.
+        MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            self.view.area.loc.to_f64(),
+            &self.buffer,
+            None,
+            Some(Rectangle::from_size(self.view.source.to_logical(1)).to_f64()),
+            Some(self.view.area.size.to_logical(1)),
+            Kind::Unspecified,
+        )
+    }
+}
+
+#[test]
+fn screensaver_layout_defaults_to_span_and_round_trips() {
+    assert!(!Preferences::default().screensaver_separate);
+    let prefs = Preferences::parse("screensaver-layout=separate\n");
+    assert!(
+        prefs.screensaver_separate && Preferences::parse(&prefs.serialize()).screensaver_separate
+    );
+    assert!(!Preferences::parse("screensaver-layout=unknown\n").screensaver_separate);
+}
+
 // Share one frame between matching aspect ratios on large displays. Keep
 // single-head native resolution whenever it fits the worker protocol.
 fn saver_frame_size(size: Size<i32, Physical>, count: usize) -> Size<i32, Physical> {
@@ -17542,6 +17606,7 @@ mod tests {
             application_scale_percent: 115,
             reduced_motion: true,
             screensaver: ScreensaverKind::OutpostDrift,
+            screensaver_separate: false,
             screensaver_random: false,
             screensaver_pool: ScreensaverKind::ALL.into_iter().collect(),
             screensaver_idle_seconds: 900,
