@@ -1,3 +1,23 @@
+# Headless PR testing — proposal awaiting review
+
+Active proposal: [Headless PR regression and end-to-end testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
+Owner requested a gate draft and summary only. Local planning branch:
+`hdae/headless-pr-testing`, based on main `5055983` (PRs #38 and #39 merged).
+The older checkpoints below are historical; their PR state is not current.
+Existing gate closure/acceptance records are not changed by those merges.
+
+Completed: inspected current architecture, GTK/headless and QEMU GUI harnesses;
+wrote the proposed scope, acceptance mapping and review checkpoints.
+Implementation, CI execution and publication have not started. All new runtime
+criteria are not run. Exact next action: owner reviews scope, branch/PR delivery,
+and the feasibility checkpoint before implementation. The gate owns details.
+
+Active skill: `hdae-development`.
+Discovery path: `.agents/skills/hdae-development/SKILL.md`.
+Reload after context shift: required, including its reference and HDAE context.
+
+---
+
 # Workspace GUI regressions — passed, awaiting owner review
 
 Active gate: [Workspace creation and GUI regression suite](gates-todo/6.995-gui-workspace-regressions/GATE.md).
