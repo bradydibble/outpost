@@ -88,9 +88,27 @@ unsafe extern "C" {
 
 #[link(name = "selinux")]
 unsafe extern "C" {
+    fn is_selinux_enabled() -> c_int;
     fn freecon(context: *mut c_char);
     fn getexeccon(context: *mut *mut c_char) -> c_int;
     fn setexeccon(context: *const c_char) -> c_int;
+}
+
+// With SELinux disabled, /proc/self/attr/exec may return EINVAL. Only
+// skip context handling on a definitive disabled result, never on error.
+fn context_enabled(status: c_int) -> io::Result<bool> {
+    match status {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[test]
+fn context_requires_positive_detection_of_disabled_selinux() {
+    assert!(!context_enabled(0).unwrap());
+    assert!(context_enabled(1).unwrap());
+    assert!(context_enabled(-1).is_err());
 }
 
 /// Administrator-selected execution context installed by `pam_selinux`.
@@ -98,6 +116,10 @@ pub struct ExecContext(CString);
 
 /// Capture the pending context without interpreting or logging it.
 pub fn capture_exec_context() -> io::Result<Option<ExecContext>> {
+    // SAFETY: libselinux takes no arguments and returns the kernel status.
+    if !context_enabled(unsafe { is_selinux_enabled() })? {
+        return Ok(None);
+    }
     let mut context = ptr::null_mut();
     // SAFETY: libselinux initializes `context` and transfers ownership of any
     // returned allocation to the caller.
@@ -126,6 +148,10 @@ pub fn restore_exec_context(context: &ExecContext) -> io::Result<()> {
 
 /// Clear the one-shot execution context installed by `pam_selinux`.
 pub fn clear_exec_context() -> io::Result<()> {
+    // SAFETY: libselinux takes no arguments and returns the kernel status.
+    if !context_enabled(unsafe { is_selinux_enabled() })? {
+        return Ok(());
+    }
     // SAFETY: libselinux defines a null context as clearing the pending exec
     // context for the calling process and does not retain the pointer.
     if unsafe { setexeccon(ptr::null()) } == 0 {

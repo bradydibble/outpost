@@ -75,8 +75,13 @@ The package retains the current `/usr/local/bin` and `/usr/local/sbin` runtime
 contracts; moving those paths is separate work. The systemd unit is installed
 under `/usr/lib/systemd/system`. Administrator configuration is marked
 `%config(noreplace)`. Installation creates the greeter account and applies the
-existing SELinux policy, refreshes desktop associations, disables GDM, enables
-Outpost Login Manager as `display-manager.service`, and selects graphical boot.
+existing SELinux policy, refreshes desktop associations and, on a fresh system or a GDM
+installation, selects Outpost Login Manager and graphical boot. A different
+selected display manager (for example, COSMIC) is preserved. To intentionally
+switch on such a system, record the existing display-manager symlink first,
+then run `sudo systemctl enable --force outpost-login-manager.service`.
+Restore the earlier unit with `systemctl enable --force` before removal.
+The volume feedback sound uses pw-play or the paplay compatibility client.
 It does not stop an active GDM session or restart a running Outpost session;
 the new selection takes effect at the next boot. Uninstallation does not
 automatically re-enable GDM. RPMs are unsigned local development

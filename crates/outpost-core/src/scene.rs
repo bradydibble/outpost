@@ -77,6 +77,7 @@ impl Workspace {
         entries.extend(
             self.popups()
                 .iter()
+                .filter(|(_, owner, _)| geometries.contains_key(owner))
                 .map(|(surface, owner, geometry)| SceneEntry {
                     target: SceneTarget::Popup {
                         surface: *surface,
@@ -97,19 +98,11 @@ impl Workspace {
                 }),
         );
         if let Some((surface, geometry)) = self.modal() {
-            entries.push(SceneEntry {
+            entries.extend(self.modal_scrims().map(|geometry| SceneEntry {
                 target: SceneTarget::Scrim,
-                geometry: if self
-                    .stack()
-                    .iter()
-                    .any(|id| self.is_fullscreen(*id) && self.is_minimized(*id) == Some(false))
-                {
-                    self.output()
-                } else {
-                    self.work_area()
-                },
+                geometry,
                 accepts_pointer: true,
-            });
+            }));
             entries.push(SceneEntry {
                 target: SceneTarget::Modal(surface),
                 geometry,

@@ -286,6 +286,14 @@ fn audio_status(target: &str, subject: &str) -> io::Result<String> {
     Ok(format!("{subject} {}%", (level * 100.0).round() as u32))
 }
 
+fn volume_feedback(mut play: impl FnMut(&str) -> io::Result<String>) {
+    if let Err(error) = play("pw-play")
+        && error.kind() == io::ErrorKind::NotFound
+    {
+        let _ = play("paplay");
+    }
+}
+
 pub fn play_volume_tick() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static PLAYING: AtomicBool = AtomicBool::new(false);
@@ -295,10 +303,12 @@ pub fn play_volume_tick() {
     if std::thread::Builder::new()
         .name("volume-feedback".into())
         .spawn(|| {
-            let _ = run(
-                "pw-play",
-                &["/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"],
-            );
+            volume_feedback(|player| {
+                run(
+                    player,
+                    &["/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"],
+                )
+            });
             PLAYING.store(false, Ordering::Release);
         })
         .is_err()
@@ -340,6 +350,21 @@ fn execute(action: Action) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn volume_tick_uses_pulse_compatibility_only_when_player_missing() {
+        for (kind, expected) in [
+            (io::ErrorKind::NotFound, vec!["pw-play", "paplay"]),
+            (io::ErrorKind::TimedOut, vec!["pw-play"]),
+        ] {
+            let mut calls = Vec::new();
+            volume_feedback(|name| {
+                calls.push(name.to_owned());
+                Err(kind.into())
+            });
+            assert_eq!(calls, expected);
+        }
+    }
+
     #[test]
     fn unavailable_and_stalled_commands_return_errors() {
         assert!(run("/nonexistent-outpost-command", &[]).is_err());

@@ -5,12 +5,15 @@ use smithay::{
     utils::{Logical, Point},
 };
 
+pub(super) const CLIENT_INPUT_SURFACES: WindowSurfaceType =
+    WindowSurfaceType::TOPLEVEL.union(WindowSurfaceType::SUBSURFACE);
+
 pub(super) fn target(
     root: &WlSurface,
     point: Point<f64, Logical>,
     origin: Point<f64, Logical>,
 ) -> Option<(WlSurface, Point<f64, Logical>)> {
-    under_from_surface_tree(root, point, origin.to_i32_round(), WindowSurfaceType::ALL)
+    under_from_surface_tree(root, point, origin.to_i32_round(), CLIENT_INPUT_SURFACES)
         .map(|(surface, origin)| (surface, origin.to_f64()))
 }
 

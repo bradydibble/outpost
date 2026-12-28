@@ -2,10 +2,13 @@ use outpost_core::RailEdge;
 mod clipboard;
 mod cosmic;
 mod desktop_gpu;
+mod displays;
 mod gestures;
 mod hardware_cursor;
 mod hardware_keys;
 mod surface_input;
+#[cfg(test)]
+use smithay::desktop::WindowSurfaceType;
 mod touch;
 use desktop_gpu::{DesktopBackend, DesktopGpu};
 use outpost_platform::shortcuts::{
@@ -273,11 +276,17 @@ fn automatic_zoom_for_resolution(width: i32, height: i32) -> u16 {
     }
 }
 
+// Match Smithay’s xdg_output logical size. Truncating a fractional pixel can
+// make GTK request a rail panel one pixel taller than our configure permits,
+// causing it to dismiss the popup before attaching a buffer.
+fn logical_coordinate(pixels: i32, zoom_percent: u16) -> i32 {
+    (f64::from(pixels) / (f64::from(zoom_percent) / 100.0)).round() as i32
+}
+
 fn logical_output_size(size: Size<i32, Physical>, zoom_percent: u16) -> Size<i32, Physical> {
-    let percent = i32::from(zoom_percent);
     (
-        (size.w.saturating_mul(100) / percent).max(1),
-        (size.h.saturating_mul(100) / percent).max(1),
+        logical_coordinate(size.w, zoom_percent).max(1),
+        logical_coordinate(size.h, zoom_percent).max(1),
     )
         .into()
 }
@@ -1989,7 +1998,7 @@ fn configure_client_window(
     placement: FloatingPlacement,
     fullscreen: bool,
 ) {
-    state.states.set(xdg_toplevel::State::Activated);
+    // Activation is owned by seat focus, not geometry configuration.
     for tiled in [
         xdg_toplevel::State::TiledTop,
         xdg_toplevel::State::TiledRight,
@@ -2561,6 +2570,7 @@ struct SurfaceRecord {
     workspace: usize,
     role: SurfaceRole,
     fullscreen_requested: bool,
+    fullscreen_output: Option<wl_output::WlOutput>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2644,13 +2654,44 @@ struct PopupPlacement {
     workflow_panel: bool,
 }
 
-type ViewTarget = (
-    WlSurface,
-    Point<f64, Logical>,
-    Point<f64, Logical>,
-    usize,
-    Option<WindowId>,
-);
+#[cfg(test)]
+const CLIENT_INPUT_SURFACES: WindowSurfaceType = surface_input::CLIENT_INPUT_SURFACES;
+
+struct ViewTarget {
+    surface: WlSurface,
+    workspace_point: Point<f64, Logical>,
+    surface_origin: Point<f64, Logical>,
+    workspace: usize,
+    scene: SceneTarget,
+}
+
+// A popup receives pointer and touch events, but moving keyboard focus off
+// its parent makes Chromium dismiss it. Explicit grabs are handled by Smithay.
+fn keyboard_scene_target(scene: SceneTarget) -> SceneTarget {
+    match scene {
+        SceneTarget::Popup { owner, .. } => SceneTarget::Client(owner),
+        _ => scene,
+    }
+}
+
+fn update_client_activation(
+    states: &mut smithay::wayland::shell::xdg::ToplevelStateSet,
+    window: (usize, WindowId),
+    focused: Option<(usize, WindowId)>,
+) -> bool {
+    if Some(window) == focused {
+        states.set(xdg_toplevel::State::Activated)
+    } else {
+        states.unset(xdg_toplevel::State::Activated)
+    }
+}
+
+fn input_window(scene: SceneTarget) -> Option<WindowId> {
+    match keyboard_scene_target(scene) {
+        SceneTarget::Client(window) => Some(window),
+        _ => None,
+    }
+}
 
 #[derive(Default)]
 struct Metrics {
@@ -2671,24 +2712,30 @@ struct Metrics {
     max_input_to_present_us: u64,
 }
 
+impl Drop for ScanoutBuffer {
+    fn drop(&mut self) {
+        let _ = self.device.destroy_framebuffer(self.framebuffer);
+        let _ = self.device.destroy_dumb_buffer(self.buffer);
+    }
+}
 struct ScanoutBuffer {
+    device: DrmDeviceFd,
     framebuffer: control::framebuffer::Handle,
     buffer: control::dumbbuffer::DumbBuffer,
-    // Pixman blends in cached RAM, never by reading slow GPU scanout memory.
-    pixels: Vec<u8>,
 }
 
 struct DirectOutput {
+    seat_fd: Option<OwnedFd>,
+    privacy: bool,
     cursor: Option<hardware_cursor::HardwareCursor>,
     gpu: Option<DesktopGpu>,
     device: drm::DrmDevice,
-    crtc: crtc::Handle,
-    scanouts: [ScanoutBuffer; 2],
+    heads: Vec<displays::Head>,
+    canvas: [Vec<u8>; 2],
+    waiting: Vec<crtc::Handle>,
     front: usize,
     flip_pending: bool,
     flip_deadline: Option<Instant>,
-    connector: connector::Handle,
-    mode: control::Mode,
     pending_damage: [Vec<Rectangle<i32, Physical>>; 2],
     physical_size: Size<i32, Physical>,
     size: Size<i32, Physical>,
@@ -2697,7 +2744,7 @@ struct DirectOutput {
     overview_chrome: MemoryRenderBuffer,
     overview_chrome_state: OverviewChromeState,
     overview_captions: Vec<(String, String, u32)>,
-    overview_hover_overlay: Option<MemoryRenderBuffer>,
+    overview_hover_overlay: Option<HoverOverlay>,
     overview_hover_state: (Vec<bool>, Option<OverviewHoverFrame>),
     overview_menu_buffer: Option<MemoryRenderBuffer>,
     overview_menu_state: Option<OverviewContextMenu>,
@@ -2742,7 +2789,6 @@ struct OverviewChromeState {
     tint: outpost_tokens::WorkspaceTint,
     captions: Vec<(String, String, u32)>,
     active: Vec<bool>,
-    hovered: Option<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2787,7 +2833,6 @@ struct OverviewHoverAnimation {
 
 #[derive(Clone, Copy, Debug)]
 struct WorkspaceResourceSample {
-    captured_at: Instant,
     total_cpu_ticks: u64,
     workspace_cpu_ticks: u64,
     cpu_tenths_percent: Option<u16>,
@@ -2811,7 +2856,6 @@ struct ProcessStat {
     command: String,
     parent_pid: u32,
     cpu_ticks: u64,
-    memory_kib: u64,
 }
 
 impl OverviewHoverAnimation {
@@ -2890,7 +2934,6 @@ fn parse_process_stat(contents: &str) -> Option<ProcessStat> {
         command: contents.get(command_start..command_end)?.to_owned(),
         parent_pid,
         cpu_ticks: user_ticks.checked_add(system_ticks)?,
-        memory_kib: 0,
     })
 }
 
@@ -2985,18 +3028,79 @@ fn read_process_tree() -> io::Result<HashMap<u32, ProcessStat>> {
     Ok(processes)
 }
 
+type ResourceSamples = Vec<(usize, ProcessResourceSnapshot)>;
+type ResourceReply = (Vec<(usize, u32)>, io::Result<ResourceSamples>);
+
+// Keep at most one /proc walk in flight. Poll without waiting on the input
+// thread and discard obsolete results if a supervisor changed in the interim.
+#[derive(Default)]
+struct ResourceSampler {
+    pending: Option<std::sync::mpsc::Receiver<ResourceReply>>,
+    next: Option<Instant>,
+}
+impl ResourceSampler {
+    fn poll(&mut self, now: Instant, roots: Vec<(usize, u32)>) -> Option<ResourceSamples> {
+        if let Some(rx) = &self.pending {
+            let result = rx.try_recv();
+            if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) {
+                return None;
+            }
+            self.pending = None;
+            match result {
+                Ok((sampled, Ok(values))) if sampled == roots => return Some(values),
+                Ok((_, Err(error))) => {
+                    tracing::debug!(?error, "Workspace resource samples unavailable")
+                }
+                _ => (),
+            }
+        }
+        if roots.is_empty() || self.next.is_some_and(|next| now < next) {
+            return None;
+        }
+        self.next = Some(now + OVERVIEW_RESOURCE_REFRESH_INTERVAL);
+        let (tx, rx) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("workspace-stats".into())
+            .spawn(move || {
+                let samples = read_workspace_process_snapshots(&roots);
+                let _ = tx.send((roots, samples));
+            }) {
+            Ok(_) => self.pending = Some(rx),
+            Err(error) => tracing::warn!(%error,"could not start workspace sampler"),
+        }
+        None
+    }
+}
+
+#[test]
+fn resource_poll_never_waits_or_publishes_replaced_workspaces() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let now = Instant::now();
+    let mut sampler = ResourceSampler {
+        pending: Some(rx),
+        next: Some(now + OVERVIEW_RESOURCE_REFRESH_INTERVAL),
+    };
+    assert_eq!(sampler.poll(now, vec![(0, 1)]), None);
+    tx.send((
+        vec![(0, 1)],
+        Ok(vec![(0, ProcessResourceSnapshot::default())]),
+    ))
+    .unwrap();
+    assert_eq!(sampler.poll(now, vec![(0, 2)]), None);
+    assert!(sampler.pending.is_none());
+    let (tx, rx) = std::sync::mpsc::channel();
+    sampler.pending = Some(rx);
+    tx.send((vec![(0, 2)], Ok(vec![]))).unwrap();
+    assert_eq!(sampler.poll(now, vec![(0, 2)]), Some(vec![]));
+}
+
 fn read_workspace_process_snapshots(
     roots: &[(usize, u32)],
 ) -> io::Result<Vec<(usize, ProcessResourceSnapshot)>> {
     let system_stat = fs::read_to_string("/proc/stat")?;
     let (total_cpu_ticks, logical_cpus) = parse_system_cpu_stat(&system_stat)
         .ok_or_else(|| io::Error::other("could not parse system CPU statistics"))?;
-    let mut processes = read_process_tree()?;
-    for (pid, process) in &mut processes {
-        process.memory_kib = fs::read_to_string(format!("/proc/{pid}/status"))
-            .map(|status| parse_process_memory_kib(&status))
-            .unwrap_or(0);
-    }
+    let processes = read_process_tree()?;
     Ok(roots
         .iter()
         .map(|(workspace, root_pid)| {
@@ -3010,8 +3114,8 @@ fn read_workspace_process_snapshots(
                 .sum();
             let memory_kib = workload_processes
                 .iter()
-                .filter_map(|pid| processes.get(pid))
-                .map(|process| process.memory_kib)
+                .filter_map(|pid| fs::read_to_string(format!("/proc/{pid}/status")).ok())
+                .map(|status| parse_process_memory_kib(&status))
                 .sum();
             (
                 *workspace,
@@ -3313,20 +3417,19 @@ enum WorkspaceCloseDisposition {
 
 impl DirectOutput {
     fn restore_cpu_output(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        for scanout in &mut self.scanouts {
-            scanout.pixels.fill(0);
-            self.device
-                .map_dumb_buffer(&mut scanout.buffer)?
-                .as_mut()
-                .fill(0);
+        for pixels in &mut self.canvas {
+            pixels.fill(0);
         }
-        self.device.set_crtc(
-            self.crtc,
-            Some(self.scanouts[0].framebuffer),
-            (0, 0),
-            &[self.connector],
-            Some(self.mode),
-        )?;
+        for head in &mut self.heads {
+            for scanout in &mut head.scanouts {
+                self.device
+                    .map_dumb_buffer(&mut scanout.buffer)?
+                    .as_mut()
+                    .fill(0);
+            }
+            head.present(&self.device, 0, None)?;
+        }
+        self.waiting.clear();
         self.gpu = None;
         self.front = 0;
         self.flip_pending = false;
@@ -3347,7 +3450,7 @@ impl DirectOutput {
         self.size = logical_output_size(self.physical_size, zoom_percent);
         self.overview_chrome = create_overview_chrome(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
             self.overview_chrome_state.clone(),
@@ -3373,7 +3476,7 @@ impl DirectOutput {
         self.overview_chrome_state.tint = workspace_tint(background);
         self.overview_chrome = create_overview_chrome(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
             self.overview_chrome_state.clone(),
@@ -3387,7 +3490,7 @@ impl DirectOutput {
     fn show_zoom_notice(&mut self, message: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.zoom_notice = Some(create_zoom_notice(
             self.physical_size,
-            self.size,
+            self.primary_size(),
             self.scale,
             message,
         )?);
@@ -3403,7 +3506,7 @@ impl DirectOutput {
             .then(|| {
                 create_notification_toasts(
                     self.physical_size,
-                    self.size,
+                    self.primary_size(),
                     self.scale,
                     toasts,
                     location,
@@ -3437,11 +3540,13 @@ impl DirectOutput {
         damage: &[Rectangle<i32, Physical>],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let back = 1 - self.front;
-        let framebuffer;
         if let Some(mut gpu) = self.gpu.take() {
-            let mut dmabuf = gpu.scanouts[back].dmabuf.clone();
             let result = (|| {
-                let mut target = gpu.renderer.bind(&mut dmabuf)?;
+                let mut target = if let Some(scene) = gpu.scene.as_mut() {
+                    gpu.renderer.bind(&mut scene[back])?
+                } else {
+                    gpu.renderer.bind(&mut gpu.scanouts[0][back].dmabuf)?
+                };
                 self.draw(
                     &mut gpu.renderer,
                     &mut target,
@@ -3465,12 +3570,19 @@ impl DirectOutput {
                     damage,
                 )
             })();
-            framebuffer = gpu.scanouts[back].framebuffer;
+
             self.gpu = Some(gpu);
             result?;
+            if let Some(gpu) = self.gpu.as_mut().filter(|g| g.scene.is_some()) {
+                gpu.distribute(&self.device, back, &self.heads)?;
+                self.front = back;
+                self.flip_pending = gpu.blocked();
+                self.flip_deadline = gpu.deadline();
+                return Ok(());
+            }
         } else {
-            let mut pixels = std::mem::take(&mut self.scanouts[back].pixels);
-            let pitch = self.scanouts[back].buffer.pitch() as usize;
+            let mut pixels = std::mem::take(&mut self.canvas[back]);
+            let pitch = self.physical_size.w as usize * 4;
             let result = (|| {
                 // SAFETY: pixels stay allocated until the target and image drop.
                 let mut image: pixman::Image<'static, 'static> = unsafe {
@@ -3507,21 +3619,37 @@ impl DirectOutput {
                     damage,
                 )
             })();
-            self.scanouts[back].pixels = pixels;
+            self.canvas[back] = pixels;
             let drawn_damage = result?;
-            let scanout = &mut self.scanouts[back];
-            let mut mapping = self.device.map_dumb_buffer(&mut scanout.buffer)?;
-            copy_scanout_damage(
-                &scanout.pixels,
-                mapping.as_mut(),
-                pitch,
-                self.physical_size,
-                &drawn_damage,
-            );
-            framebuffer = scanout.framebuffer;
+            for head in &mut self.heads {
+                head.upload(&self.device, back, &self.canvas[back], pitch, &drawn_damage)?;
+            }
         }
-        self.device
-            .page_flip(self.crtc, framebuffer, control::PageFlipFlags::EVENT, None)?;
+        self.waiting.clear();
+        for (i, head) in self.heads.iter().enumerate() {
+            let fb = self
+                .gpu
+                .as_ref()
+                .map_or(head.scanouts[back].framebuffer, |gpu| {
+                    gpu.scanouts[i][back].framebuffer
+                });
+            if let Err(err) =
+                self.device
+                    .page_flip(head.crtc, fb, control::PageFlipFlags::EVENT, None)
+            {
+                if self.waiting.is_empty() && self.gpu.is_some() {
+                    return Err(err.into());
+                }
+                // A partial submission owns both buffers until all heads
+                // are restored to the same front. Block subsequent draws.
+                tracing::warn!(%err,"page flip failed; restoring display group");
+                self.waiting.clear();
+                self.flip_pending = true;
+                self.flip_deadline = Some(Instant::now());
+                return Ok(());
+            }
+            self.waiting.push(head.crtc);
+        }
         self.front = back;
         self.flip_pending = true;
         self.flip_deadline = Some(Instant::now() + Duration::from_secs(1));
@@ -3560,7 +3688,6 @@ impl DirectOutput {
             tint: self.overview_chrome_state.tint,
             captions: self.overview_captions.clone(),
             active: workspace_active.to_vec(),
-            hovered: overview_hover.as_ref().map(|frame| frame.summary.workspace),
         };
         let chrome_changed = self.overview_chrome_state != chrome_state;
         for pending in &mut self.pending_damage {
@@ -3577,28 +3704,34 @@ impl DirectOutput {
         if chrome_changed {
             self.overview_chrome = create_overview_chrome(
                 self.physical_size,
-                self.size,
+                self.primary_size(),
                 self.scale,
                 &self.overview_wallpaper,
                 chrome_state.clone(),
             )?;
             self.overview_chrome_state = chrome_state;
         }
-        let hover_state = (workspace_active.to_vec(), overview_hover.clone());
-        if self.overview_hover_state != hover_state {
-            self.overview_hover_overlay = overview_hover
+        // Alpha changes every frame. Rasterize only when card content changes.
+        let hover_alpha = overview_hover.as_ref().map_or(0., |f| f.opacity() as f32);
+        let hover_state = (workspace_active.to_vec(), overview_hover);
+        if self.overview_hover_state.0 != hover_state.0
+            || !same_hover_content(self.overview_hover_state.1.as_ref(), hover_state.1.as_ref())
+        {
+            self.overview_hover_overlay = hover_state
+                .1
+                .as_ref()
                 .map(|frame| {
                     create_overview_hover_overlay(
-                        self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         workspace_active,
                         frame,
                     )
                 })
-                .transpose()?;
-            self.overview_hover_state = hover_state;
+                .transpose()?
+                .flatten();
         }
+        self.overview_hover_state = hover_state;
         let overview_chrome = matches!(view_mode, ViewMode::Overview)
             .then(|| {
                 MemoryRenderBufferRenderElement::from_buffer(
@@ -3618,7 +3751,7 @@ impl DirectOutput {
                 .map(|menu| {
                     create_overview_context_menu(
                         self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         menu,
                         workspace_models[menu.workspace].name(),
@@ -3645,14 +3778,14 @@ impl DirectOutput {
         let overview_hover = matches!(view_mode, ViewMode::Overview)
             .then(|| self.overview_hover_overlay.as_ref())
             .flatten()
-            .map(|buffer| {
+            .map(|(bounds, buffer)| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (0.0, 0.0),
+                    bounds.loc.to_f64(),
                     buffer,
+                    Some(hover_alpha),
                     None,
-                    Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
-                    Some(self.size.to_logical(1)),
+                    None,
                     Kind::Unspecified,
                 )
             })
@@ -3664,7 +3797,7 @@ impl DirectOutput {
                 .map(|confirmation| {
                     create_workspace_close_confirmation(
                         self.physical_size,
-                        self.size,
+                        self.primary_size(),
                         self.scale,
                         confirmation,
                     )
@@ -3843,7 +3976,7 @@ impl DirectOutput {
                 }
                 draw_render_elements(&mut frame, self.scale, &elements, &damage)?;
                 if let Some(overlay) = overview_hover {
-                    draw_render_elements(&mut frame, self.scale, &[overlay], &damage)?;
+                    draw_render_elements(&mut frame, 1.0, &[overlay], &damage)?;
                 }
                 if let Some(menu) = overview_menu {
                     draw_render_elements(&mut frame, self.scale, &[menu], &damage)?;
@@ -3874,6 +4007,11 @@ impl DirectOutput {
             if let Some(transition) = sleep_transition {
                 draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
             }
+            if self.privacy {
+                for h in self.heads.iter().skip(1) {
+                    frame.clear(Color32F::BLACK, &[h.tile.area])?;
+                }
+            }
             frame.finish()?.wait()?;
         }
         Ok(damage)
@@ -3883,14 +4021,10 @@ impl DirectOutput {
 impl Drop for DirectOutput {
     fn drop(&mut self) {
         self.cursor = None;
-        if self.device.is_active() {
-            let _ = self.device.set_crtc(self.crtc, None, (0, 0), &[], None);
-        }
-        for scanout in &self.scanouts {
-            let _ = self.device.destroy_framebuffer(scanout.framebuffer);
-        }
-        for scanout in &mut self.scanouts {
-            let _ = self.device.destroy_dumb_buffer(scanout.buffer);
+        for head in &mut self.heads {
+            if self.device.is_active() {
+                let _ = self.device.set_crtc(head.crtc, None, (0, 0), &[], None);
+            }
         }
     }
 }
@@ -3960,7 +4094,10 @@ struct State {
     session_handoff_announced: bool,
     _session: LibSeatSession,
     output: DirectOutput,
-    wl_output: Output,
+    monitors: Vec<displays::Monitor>,
+    force_probe: bool,
+    next_probe: Instant,
+    disconnected: bool,
     workspace_models: Vec<Workspace>,
     workspace_active: Vec<bool>,
     workspace_supervisors: Vec<Option<WorkspaceSupervisor>>,
@@ -3986,6 +4123,7 @@ struct State {
     overview_hovered: Option<usize>,
     overview_hover_animation: Option<OverviewHoverAnimation>,
     workspace_resource_samples: Vec<Option<WorkspaceResourceSample>>,
+    resource_sampler: ResourceSampler,
     overview_context_menu: Option<OverviewContextMenu>,
     workspace_close_confirmation: Option<WorkspaceCloseConfirmation>,
     workspace_creation: Option<WorkspaceCreationState>,
@@ -4552,21 +4690,8 @@ impl State {
                     .map(|supervisor| (workspace, supervisor.id()))
             })
             .collect::<Vec<_>>();
-        let due = roots.iter().any(|(workspace, _)| {
-            self.workspace_resource_samples[*workspace].is_none_or(|sample| {
-                now.saturating_duration_since(sample.captured_at)
-                    >= OVERVIEW_RESOURCE_REFRESH_INTERVAL
-            })
-        });
-        if !due {
+        let Some(snapshots) = self.resource_sampler.poll(now, roots) else {
             return;
-        }
-        let snapshots = match read_workspace_process_snapshots(&roots) {
-            Ok(snapshots) => snapshots,
-            Err(error) => {
-                tracing::debug!(?error, "Workspace resource samples unavailable");
-                return;
-            }
         };
         let mut counts_changed = false;
         for (workspace, snapshot) in snapshots {
@@ -4575,7 +4700,6 @@ impl State {
             let cpu_tenths_percent = self.workspace_resource_samples[workspace]
                 .and_then(|previous| cpu_tenths_percent(previous, snapshot));
             self.workspace_resource_samples[workspace] = Some(WorkspaceResourceSample {
-                captured_at: now,
                 total_cpu_ticks: snapshot.total_cpu_ticks,
                 workspace_cpu_ticks: snapshot.workspace_cpu_ticks,
                 cpu_tenths_percent,
@@ -4584,11 +4708,12 @@ impl State {
                 process_count: snapshot.process_count,
             });
         }
-        if self.overview_hovered.is_some()
-            || (counts_changed && self.view_mode == ViewMode::Overview)
+        if self.view_mode == ViewMode::Overview
+            && (counts_changed || self.overview_hovered.is_some())
         {
             self.output_dirty = true;
-            self.full_output_damage = true;
+            // Statistics affect only the hover patch. App counts also change captions.
+            self.full_output_damage |= counts_changed;
         }
     }
 
@@ -4655,7 +4780,6 @@ impl State {
             })
         };
         self.output_dirty = true;
-        self.full_output_damage = true;
     }
 
     fn requested_workspace_policy(&self, workspace: usize) -> io::Result<WorkspacePolicy> {
@@ -4872,6 +4996,7 @@ impl State {
             let _ = supervisor.shutdown_and_wait();
             return Err(error);
         }
+        self.workspace_resource_samples[workspace] = None;
         self.workspace_supervisors[workspace] = Some(supervisor);
         self.workspace_runtime_policies[workspace] = Some(policy);
         Ok(pid)
@@ -5069,6 +5194,35 @@ impl State {
         }
     }
 
+    fn switch_local_desktop(&mut self, workspace: usize, desktop: u8, time: u32) {
+        let point = CorePoint::new(self.pointer_location.x, self.pointer_location.y);
+        if !self.workspace_models[workspace].select_desktop(point, desktop) {
+            return;
+        }
+        for p in self.popups.iter().filter(|p| p.workspace == workspace) {
+            if let Some(popup) = self.popup_manager.find_popup(&p.surface)
+                && let Ok(root) = find_popup_root_surface(&popup)
+            {
+                let _ = PopupManager::dismiss_popup(&root, &popup);
+            }
+        }
+        self.configure_workspace(workspace);
+        let focus = self.workspace_models[workspace].focused().and_then(|id| {
+            self.surfaces
+                .iter()
+                .find(|r| r.workspace == workspace && r.role == SurfaceRole::Client(id))
+                .map(|r| r.surface.clone())
+        });
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        }
+        self.sync_membership();
+        self.send_pointer_motion(time);
+        self.damage_workspace(workspace, true);
+        self.publish_all_window_state();
+        tracing::info!(workspace, desktop, "selected monitor desktop");
+    }
+
     fn activate_window(&mut self, workspace: usize, window: WindowId) -> Result<(), String> {
         if !self
             .workspace_active
@@ -5092,6 +5246,8 @@ impl State {
         self.workspace_models[workspace]
             .click_window(window)
             .map_err(|_| "That window is not available.".to_owned())?;
+        self.configure_workspace(workspace);
+        self.sync_membership();
         let surface = self
             .surfaces
             .iter()
@@ -5258,25 +5414,31 @@ impl State {
             return Ok(());
         }
         self.preferences.zoom_percent = zoom_percent;
-        self.preferences.zoom_output =
-            Some((self.output.physical_size.w, self.output.physical_size.h));
+        self.preferences.zoom_output = Some((
+            self.output.heads[0].tile.area.size.w,
+            self.output.heads[0].tile.area.size.h,
+        ));
         self.output
             .set_zoom(zoom_percent)
             .map_err(|error| format!("Desktop zoom could not be applied: {error}"))?;
-        let mode = OutputMode {
-            size: self.output.physical_size,
-            refresh: 60_000,
-        };
-        self.wl_output.change_current_state(
-            Some(mode),
-            Some(Transform::Normal),
-            Some(OutputScale::Fractional(self.output.scale)),
-            Some((0, 0).into()),
-        );
+        self.reconfigure_monitors()
+    }
+
+    fn reconfigure_monitors(&mut self) -> Result<(), String> {
+        let zoom_percent = self.preferences.zoom_percent;
+        displays::publish(&mut self.monitors, &self.output, &self.display_handle);
+        self.interactive_action = None;
+        self.snap_preview = None;
+        self.cancel_touch();
         self.reconfigure_native_shell();
+        if self.session_lock.is_some()
+            && let Some((id, _)) = self.workspace_models[0].modal()
+        {
+            self.workspace_models[0].set_modal(Some((id, core_rect(self.output.primary_size()))));
+        }
         let output = core_rect(self.output.size);
         for workspace in &mut self.workspace_models {
-            workspace.resize_output(output);
+            workspace.set_monitors(self.output.geometry());
         }
         let scale = self.output.scale;
         for record in &self.surfaces {
@@ -5304,6 +5466,9 @@ impl State {
                 let size = match record.role {
                     SurfaceRole::Rail => Some((rail_geometry.width, rail_geometry.height)),
                     SurfaceRole::Empty => Some((work_area.width, work_area.height)),
+                    SurfaceRole::Modal(_) if self.session_lock.is_some() => {
+                        Some((self.output.primary_size().w, self.output.primary_size().h))
+                    }
                     _ => None,
                 };
                 if let Some(size) = size {
@@ -5318,14 +5483,7 @@ impl State {
             self.scheduler
                 .damage(self.workspace_models[index].id(), output, true);
         }
-        self.pointer_location.x = self
-            .pointer_location
-            .x
-            .clamp(0.0, f64::from(self.output.size.w));
-        self.pointer_location.y = self
-            .pointer_location
-            .y
-            .clamp(0.0, f64::from(self.output.size.h));
+        self.clamp_pointer();
         self.persist_preferences();
         self.rebuild_notification_toasts()
             .map_err(|error| format!("Notification placement could not be updated: {error}"))?;
@@ -5428,7 +5586,7 @@ impl State {
 
     fn notification_at(&self, location: Point<f64, Logical>) -> Option<(usize, CoreRect)> {
         notification_toast_rects(
-            self.output.size,
+            self.output.primary_size(),
             self.preferences.notification_location,
             &self.notification_toasts,
         )
@@ -5488,29 +5646,37 @@ impl State {
     }
 
     fn recover_stalled_output(&mut self) {
-        if self.idle_runtime.display_asleep {
+        if self.disconnected || self.idle_runtime.display_asleep {
             return;
         }
-        let device = &self.output.device;
-        let crtc = self.output.crtc;
-        let framebuffer = self
+        if self
             .output
-            .gpu
-            .as_ref()
-            .map_or(self.output.scanouts[self.output.front].framebuffer, |gpu| {
-                gpu.scanouts[self.output.front].framebuffer
-            });
-        let connector = self.output.connector;
-        let mode = self.output.mode;
+            .flip_deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.output.flip_pending = true;
+        }
+        let device = &self.output.device;
+        let front = self.output.front;
+        let gpu = self.output.gpu.as_ref();
+        let heads = &self.output.heads;
         let recovery = recover_pending_flip(
             device.is_active(),
             &mut self.output.flip_pending,
             &mut self.output.flip_deadline,
             Instant::now(),
-            || device.set_crtc(crtc, Some(framebuffer), (0, 0), &[connector], Some(mode)),
+            || {
+                heads.iter().enumerate().try_for_each(|(i, head)| {
+                    head.present(device, front, gpu.map(|gpu| gpu.framebuffer(i, front)))
+                })
+            },
         );
         match recovery {
             Some(Ok(())) => {
+                self.output.waiting.clear();
+                if let Some(gpu) = &mut self.output.gpu {
+                    gpu.reset_pending();
+                }
                 self.full_output_damage = true;
                 self.output_dirty = true;
                 tracing::warn!("restored scanout after seat activation or missing page flip");
@@ -5523,6 +5689,9 @@ impl State {
     }
 
     fn render_timeout(&self) -> Duration {
+        if self.disconnected {
+            return Duration::from_millis(150);
+        }
         if let Some(wait) = blocked_output_wait(
             self.output.device.is_active(),
             self.output.flip_pending,
@@ -5932,6 +6101,23 @@ impl State {
         self.output_dirty = true;
     }
 
+    fn focus_input_target(&mut self, target: &ViewTarget, serial: Serial) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let focus = if let Some(owner) = input_window(target.scene) {
+            let Some(parent) = self.surfaces.iter().find(|record| {
+                record.workspace == target.workspace && record.role == SurfaceRole::Client(owner)
+            }) else {
+                return;
+            };
+            parent.surface.clone()
+        } else {
+            target.surface.clone()
+        };
+        keyboard.set_focus(self, Some(focus), serial);
+    }
+
     fn view_target(&self) -> Option<ViewTarget> {
         self.view_target_at(self.pointer_location)
     }
@@ -5948,21 +6134,19 @@ impl State {
         let target = model
             .scene_plan()
             .hit_test(CorePoint::new(workspace_point.x, workspace_point.y))?;
-        let (role, geometry, window) = match target {
-            SceneTarget::Client(window) => (
-                SurfaceRole::Client(window),
-                model.window_geometry(window)?,
-                Some(window),
-            ),
-            SceneTarget::Rail => (SurfaceRole::Rail, model.rail_geometry(), None),
-            SceneTarget::EmptyState => (SurfaceRole::Empty, model.work_area(), None),
-            SceneTarget::Popup { surface, owner } => {
+        let (role, geometry) = match target {
+            SceneTarget::Client(window) => {
+                (SurfaceRole::Client(window), model.window_geometry(window)?)
+            }
+            SceneTarget::Rail => (SurfaceRole::Rail, model.rail_geometry()),
+            SceneTarget::EmptyState => (SurfaceRole::Empty, model.work_area()),
+            SceneTarget::Popup { surface, .. } => {
                 let popup = self.popups.iter().find(|popup| popup.id == surface)?;
-                (SurfaceRole::Pending, popup.geometry, Some(owner))
+                (SurfaceRole::Pending, popup.geometry)
             }
             SceneTarget::Overlay(surface) => {
                 let popup = self.popups.iter().find(|popup| popup.id == surface)?;
-                (SurfaceRole::Pending, popup.geometry, None)
+                (SurfaceRole::Pending, popup.geometry)
             }
             SceneTarget::Modal(surface) => {
                 let geometry = model
@@ -5971,7 +6155,7 @@ impl State {
                     .iter()
                     .find(|entry| entry.target == SceneTarget::Modal(surface))?
                     .geometry;
-                (SurfaceRole::Modal(surface), geometry, None)
+                (SurfaceRole::Modal(surface), geometry)
             }
             _ => return None,
         };
@@ -5989,16 +6173,23 @@ impl State {
                 .surface
                 .clone(),
         };
-        let surface_origin = surface_tree_origin(geometry, xdg_window_geometry(&surface));
-        let surface_origin =
-            Point::from((f64::from(surface_origin.0), f64::from(surface_origin.1)));
-        Some((
+        let origin = surface_tree_origin(geometry, xdg_window_geometry(&surface));
+        // Chrome uses wl_subsurface for profile and extension bubbles. Walk
+        // the rendered tree in stacking order and honor each input region.
+        // Smithay subtracts the selected surface origin on event delivery.
+        let (surface, origin) = if input_window(target).is_some() {
+            surface_input::target(&surface, workspace_point, Point::from(origin).to_f64())?
+        } else {
+            (surface, Point::from(origin).to_f64())
+        };
+        let surface_origin = origin;
+        Some(ViewTarget {
             surface,
             workspace_point,
             surface_origin,
-            workspace_index,
-            window,
-        ))
+            workspace: workspace_index,
+            scene: target,
+        })
     }
 
     fn classify_toplevel(&mut self, surface: &ToplevelSurface) {
@@ -6041,7 +6232,7 @@ impl State {
             && self.session_lock.is_some()
             && self.lock_client.as_ref() == Some(&self.surfaces[record_index].client)
         {
-            let geometry = core_rect(self.output.size);
+            let geometry = core_rect(self.output.primary_size());
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[0].set_modal(Some((id, geometry)));
@@ -6074,7 +6265,8 @@ impl State {
             self.surfaces[record_index].role = SurfaceRole::Empty;
             surface.with_pending_state(|state| {
                 state.states.set(xdg_toplevel::State::Activated);
-                state.size = Some((self.output.size.w, self.output.size.h).into());
+                let primary = self.output.primary_size();
+                state.size = Some((primary.w, primary.h).into());
             });
             surface.send_configure();
             if let Some(keyboard) = self.seat.get_keyboard() {
@@ -6121,7 +6313,7 @@ impl State {
             return;
         }
 
-        if let Some((workspace, _owner)) = parent.as_ref().and_then(|parent| {
+        if let Some((workspace, owner)) = parent.as_ref().and_then(|parent| {
             self.surfaces.iter().find_map(|record| {
                 (record.surface == *parent)
                     .then_some(record)
@@ -6133,7 +6325,7 @@ impl State {
                     })
             })
         }) {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(owner);
             let geometry = CoreRect::new(
                 work_area.x + work_area.width / 5,
                 work_area.y + work_area.height / 4,
@@ -6193,7 +6385,13 @@ impl State {
         );
         let window = WindowId(self.next_window_id);
         self.next_window_id += 1;
-        let work_area = self.workspace_models[workspace].work_area();
+        let point = self
+            .pointer_in_workspace(workspace)
+            .unwrap_or(CorePoint::new(
+                self.pointer_location.x,
+                self.pointer_location.y,
+            ));
+        let work_area = self.workspace_models[workspace].work_at(point);
         let default = default_floating_rect(work_area);
         let floating = exact_toplevel_size(surface.wl_surface())
             .map(|size| centered_fixed_geometry(default, size, work_area))
@@ -6203,8 +6401,16 @@ impl State {
             .expect("new Wayland window maps into its Workspace");
         self.surfaces[record_index].workspace = workspace;
         self.surfaces[record_index].role = SurfaceRole::Client(window);
-        let _ = self.workspace_models[workspace]
-            .set_fullscreen(window, self.surfaces[record_index].fullscreen_requested);
+        let record = &self.surfaces[record_index];
+        let target = record
+            .fullscreen_output
+            .as_ref()
+            .and_then(|output| self.monitors.iter().position(|m| m.output.owns(output)));
+        let _ = self.workspace_models[workspace].set_fullscreen_on_monitor(
+            window,
+            record.fullscreen_requested,
+            target,
+        );
         self.configure_workspace(workspace);
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(
@@ -6257,7 +6463,10 @@ impl State {
             constrain_popup_geometry(
                 parent_origin,
                 requested,
-                self.workspace_models[workspace].output(),
+                match role {
+                    PopupRole::Client(id) => self.workspace_models[workspace].window_bounds(id),
+                    _ => self.workspace_models[workspace].work_at(parent_origin),
+                },
             )
         };
         if workflow_panel || status_popup {
@@ -7485,6 +7694,9 @@ impl State {
     }
 
     fn render_if_dirty(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.disconnected {
+            return Ok(());
+        }
         let accelerated = self.output.gpu.is_some();
         match self.render_frame_if_dirty() {
             Err(error) if transient_output_access_error(error.as_ref()) => {
@@ -7721,6 +7933,23 @@ impl State {
         );
         output_damage.extend(self.cursor_damage.iter().copied());
         let overview_hover = self.overview_hover_frame(animation_now);
+        if self.output.overview_hover_state.1 != overview_hover
+            || self.output.overview_hover_state.0 != self.workspace_active
+        {
+            // Restore the old card as well as painting the new one. Both scanout
+            // buffers receive these regions through the usual damage history.
+            if let Some((bounds, _)) = &self.output.overview_hover_overlay {
+                output_damage.push(*bounds);
+            }
+            if let Some(hover) = &overview_hover
+                && let Some((viewport, _)) =
+                    overview_layout(self.output.primary_size(), &self.workspace_active)
+                        .into_iter()
+                        .find(|(_, i)| *i == hover.summary.workspace)
+            {
+                output_damage.push(hover_bounds(viewport, self.output.scale));
+            }
+        }
         let screensaver_cover = self.screensaver_preview.is_some()
             || self.screensaver.active_started_at().is_some()
             || (self.screensaver.is_covering()
@@ -7768,6 +7997,7 @@ impl State {
                     )
                 })
                 .collect();
+            self.output.privacy = self.session_lock.is_some() || self.greeter_mode;
             self.output.render(
                 &mut self.renderer,
                 &self.workspace_buffers,
@@ -7931,7 +8161,7 @@ impl State {
                 self.view_mode,
                 false,
                 overview_card_hit(
-                    self.output.size,
+                    self.output.primary_size(),
                     &self.workspace_active,
                     self.pointer_location,
                 ),
@@ -7973,7 +8203,6 @@ impl State {
         }
         if self.overview_hover_animation.is_some() && !self.preferences.reduced_motion {
             self.output_dirty = true;
-            self.full_output_damage = true;
         }
         if (self.screensaver.active_started_at().is_some() || self.screensaver_preview.is_some())
             && !self.preferences.reduced_motion
@@ -8074,7 +8303,13 @@ impl State {
         let ViewMode::Workspace(_) = self.view_mode else {
             return CursorShape::Arrow;
         };
-        let Some((_, workspace_point, _, workspace, Some(window))) = self.view_target() else {
+        let Some(ViewTarget {
+            workspace_point,
+            workspace,
+            scene: SceneTarget::Client(window),
+            ..
+        }) = self.view_target()
+        else {
             return CursorShape::Arrow;
         };
         if self.workspace_models[workspace].layout_mode() != LayoutMode::Floating {
@@ -8185,7 +8420,7 @@ impl State {
         if let Some(edit) = self.workspace_title_edit.as_mut() {
             if edit.dragging
                 && let Some((viewport, _)) =
-                    overview_layout(self.output.size, &self.workspace_active)
+                    overview_layout(self.output.primary_size(), &self.workspace_active)
                         .into_iter()
                         .find(|(_, index)| *index == edit.workspace)
             {
@@ -8211,7 +8446,7 @@ impl State {
             && self.overview_context_menu.is_none())
         .then(|| {
             overview_card_hit(
-                self.output.size,
+                self.output.primary_size(),
                 &self.workspace_active,
                 self.pointer_location,
             )
@@ -8419,6 +8654,7 @@ impl State {
             self.preferences.workspace_rails[index].0,
             self.preferences.workspace_rails[index].1,
         );
+        workspace.set_monitors(self.output.geometry());
         workspace.set_layout_mode(self.preferences.layouts[index]);
         workspace.set_focus_policy(self.preferences.focus[index]);
         workspace.set_new_window_placement(self.preferences.placements[index]);
@@ -8703,6 +8939,7 @@ impl State {
                     self.clear_snap_preview();
                     return;
                 };
+                self.workspace_models[workspace].move_to_monitor(window, pointer);
                 let moved = translated_geometry(geometry, start, pointer);
                 if self.workspace_models[workspace]
                     .set_floating_geometry(window, moved)
@@ -8714,7 +8951,7 @@ impl State {
                 let preview_from = self.workspace_models[workspace]
                     .window_geometry(window)
                     .unwrap_or(moved);
-                let work_area = self.workspace_models[workspace].work_area();
+                let work_area = self.workspace_models[workspace].window_work(window);
                 let placement = floating_snap_placement(
                     work_area,
                     pointer,
@@ -8770,6 +9007,11 @@ impl State {
                 let Some(pointer) = self.pointer_in_workspace(workspace) else {
                     return;
                 };
+                if self.workspace_models[workspace].move_to_monitor(window, pointer) {
+                    self.configure_workspace(workspace);
+                    self.damage_workspace(workspace, true);
+                    return;
+                }
                 let target = self.workspace_models[workspace].window_at(pointer);
                 if let Some(target) = target
                     && target != window
@@ -8823,7 +9065,12 @@ impl State {
         }
     }
 
-    fn set_requested_fullscreen(&mut self, surface: &ToplevelSurface, fullscreen: bool) {
+    fn set_requested_fullscreen(
+        &mut self,
+        surface: &ToplevelSurface,
+        fullscreen: bool,
+        output: Option<wl_output::WlOutput>,
+    ) {
         let Some(record) = self
             .surfaces
             .iter_mut()
@@ -8832,11 +9079,17 @@ impl State {
             return;
         };
         record.fullscreen_requested = fullscreen;
+        record.fullscreen_output = output;
         let SurfaceRole::Client(window) = record.role else {
             return; // Applied when the application's identity is classified.
         };
         let workspace = record.workspace;
-        let _ = self.workspace_models[workspace].set_fullscreen(window, fullscreen);
+        let target = record
+            .fullscreen_output
+            .as_ref()
+            .and_then(|output| self.monitors.iter().position(|m| m.output.owns(output)));
+        let _ =
+            self.workspace_models[workspace].set_fullscreen_on_monitor(window, fullscreen, target);
         self.configure_workspace(workspace);
         self.damage_workspace(workspace, true);
     }
@@ -8855,7 +9108,7 @@ impl State {
             return;
         }
         let applied = if let Some(size) = exact_toplevel_size(surface.wl_surface()) {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(window);
             let geometry = fixed_floating_placement_geometry(work_area, size, placement);
             self.workspace_models[workspace].set_floating_geometry(window, geometry)
         } else {
@@ -8998,12 +9251,11 @@ impl State {
                     }
                 }
             } else {
-                let scanout = &self.output.scanouts[self.output.front];
                 hardware_keys::Capture {
-                    pixels: scanout.pixels.clone(),
+                    pixels: self.output.canvas[self.output.front].clone(),
                     width: self.output.physical_size.w,
                     height: self.output.physical_size.h,
-                    stride: scanout.buffer.pitch() as i32,
+                    stride: self.output.physical_size.w * 4,
                 }
             };
             if let Some(cursor) = self.output.cursor.as_ref() {
@@ -9176,13 +9428,14 @@ impl State {
                 let key_code = event.key_code();
                 let key_state = event.state();
                 if let Some(keyboard) = self.seat.get_keyboard() {
+                    let mut requested_desktop = None;
                     keyboard.input::<(), _>(
                         self,
                         key_code,
                         key_state,
                         serial,
                         time,
-                        move |state, modifiers, key| {
+                        |state, modifiers, key| {
                             if state.global_settings_visible()
                                 && state
                                     .shortcut_recording_until
@@ -9245,6 +9498,22 @@ impl State {
                                 }
                                 return smithay::input::keyboard::FilterResult::Intercept(());
                             }
+                            if modifiers.ctrl
+                                && modifiers.logo
+                                && !modifiers.alt
+                                && !modifiers.shift
+                                && !state.greeter_mode
+                                && state.view_transition.is_none()
+                                && let ViewMode::Workspace(index) = state.view_mode
+                                && let Some(digit) =
+                                    keysym.filter(|k| (keysyms::KEY_1..=keysyms::KEY_9).contains(k))
+                            {
+                                if key_state == smithay::backend::input::KeyState::Pressed {
+                                    requested_desktop =
+                                        Some((index, (digit - keysyms::KEY_1 + 1) as u8));
+                                }
+                                return smithay::input::keyboard::FilterResult::Intercept(());
+                            }
                             if let Some(view) = keysym.and_then(|keysym| {
                                 if modifiers.ctrl && modifiers.shift && keysym == keysyms::KEY_space
                                 {
@@ -9269,6 +9538,10 @@ impl State {
                             }
                         },
                     );
+                    // Setting keyboard focus inside the input filter would re-enter Smithay.
+                    if let Some((workspace, desktop)) = requested_desktop {
+                        self.switch_local_desktop(workspace, desktop, time);
+                    }
                 }
             }
             InputEvent::PointerMotion { event } => {
@@ -9437,7 +9710,7 @@ impl State {
                 self.overview_click_intercepted = false;
                 return;
             }
-            let rect = overview_layout(self.output.size, &self.workspace_active)
+            let rect = overview_layout(self.output.primary_size(), &self.workspace_active)
                 .into_iter()
                 .find(|(_, index)| *index == edit.workspace)
                 .map(|(viewport, _)| overview_title_editor_rect(viewport));
@@ -9469,7 +9742,7 @@ impl State {
                     self.activate_notification_at_pointer(button);
                     return;
                 }
-                let target = self.view_target().map(|target| target.0);
+                let target = self.view_target().map(|target| target.surface);
                 let target_is_overlay_popup = target.as_ref().is_some_and(|target| {
                     self.popups
                         .iter()
@@ -9484,7 +9757,7 @@ impl State {
                 if let Some(confirmation) = self.workspace_close_confirmation {
                     self.overview_click_intercepted = true;
                     match workspace_close_confirmation_action(
-                        self.output.size,
+                        self.output.primary_size(),
                         self.pointer_location,
                         button,
                     ) {
@@ -9503,7 +9776,7 @@ impl State {
                 }
                 if self.view_mode == ViewMode::Overview
                     && let Some(workspace) = overview_close_hit(
-                        self.output.size,
+                        self.output.primary_size(),
                         &self.workspace_active,
                         self.pointer_location,
                         button,
@@ -9517,7 +9790,7 @@ impl State {
                     && let Some(workspace) = overview_title_hit(
                         &self.workspace_models,
                         &self.workspace_active,
-                        self.output.size,
+                        self.output.primary_size(),
                         self.pointer_location,
                         button,
                     )
@@ -9532,7 +9805,7 @@ impl State {
                     self.overview_context_menu = overview_context_target(
                         &self.workspace_models,
                         &self.workspace_active,
-                        self.output.size,
+                        self.output.primary_size(),
                         self.view_mode,
                         self.pointer_location,
                         button,
@@ -9548,8 +9821,12 @@ impl State {
                 }
                 if let Some(menu) = self.overview_context_menu {
                     self.overview_click_intercepted = true;
-                    let action =
-                        overview_menu_action(self.output.size, menu, self.pointer_location, button);
+                    let action = overview_menu_action(
+                        self.output.primary_size(),
+                        menu,
+                        self.pointer_location,
+                        button,
+                    );
                     self.overview_context_menu = None;
                     self.output_dirty = true;
                     self.full_output_damage = true;
@@ -9576,7 +9853,7 @@ impl State {
                 if let Some(view) = overview_click_target(
                     &self.workspace_models,
                     &self.workspace_active,
-                    self.output.size,
+                    self.output.primary_size(),
                     self.view_mode,
                     self.pointer_location,
                     button,
@@ -9587,17 +9864,17 @@ impl State {
                     return;
                 }
                 self.pressed_serial = Some(serial);
-                if let Some((surface, workspace_point, _, workspace, window)) = self.view_target() {
-                    if let Some(window) = window {
+                if let Some(target) = self.view_target() {
+                    let workspace = target.workspace;
+                    let workspace_point = target.workspace_point;
+                    if let Some(window) = input_window(target.scene) {
                         let _ = self.workspace_models[workspace].click_window(window);
                         self.damage_workspace(workspace, false);
                     }
-                    if let Some(keyboard) = self.seat.get_keyboard() {
-                        keyboard.set_focus(self, Some(surface), serial);
-                    }
+                    self.focus_input_target(&target, serial);
                     if button == 0x110
                         && self.workspace_models[workspace].layout_mode() == LayoutMode::Floating
-                        && let Some(window) = window
+                        && let SceneTarget::Client(window) = target.scene
                         && let Some(geometry) =
                             self.workspace_models[workspace].window_geometry(window)
                         && let Some(edges) = floating_resize_edge(
@@ -9694,14 +9971,12 @@ impl State {
     }
 
     fn clamp_pointer(&mut self) {
-        self.pointer_location.x = self
-            .pointer_location
-            .x
-            .clamp(0.0, self.output.size.w as f64);
-        self.pointer_location.y = self
-            .pointer_location
-            .y
-            .clamp(0.0, self.output.size.h as f64);
+        let monitors = if self.greeter_mode || self.session_lock.is_some() {
+            &self.monitors[..self.monitors.len().min(1)]
+        } else {
+            &self.monitors
+        };
+        self.pointer_location = displays::constrain(self.pointer_location, monitors);
     }
 
     fn send_pointer_motion(&mut self, time: u32) {
@@ -9738,22 +10013,19 @@ impl State {
             && self.notification_at_pointer().is_none())
         .then(|| self.view_target())
         .flatten();
-        if let Some((surface, _, _, workspace, Some(window))) = &target
-            && self.workspace_models[*workspace].focus_policy() == FocusPolicy::Pointer
+        if let Some(target) = &target
+            && let Some(window) = input_window(target.scene)
+            && self.workspace_models[target.workspace].focus_policy() == FocusPolicy::Pointer
         {
-            let _ = self.workspace_models[*workspace].pointer_enter(*window);
-            if let Some(keyboard) = self.seat.get_keyboard() {
-                keyboard.set_focus(self, Some(surface.clone()), SERIAL_COUNTER.next_serial());
-            }
+            let _ = self.workspace_models[target.workspace].pointer_enter(window);
+            self.focus_input_target(target, SERIAL_COUNTER.next_serial());
         }
         if let Some(pointer) = self.seat.get_pointer() {
             let event_location = target
                 .as_ref()
-                .map(|(_, workspace_point, _, _, _)| *workspace_point)
+                .map(|target| target.workspace_point)
                 .unwrap_or(self.pointer_location);
-            let under = target.and_then(|(surface, point, surface_origin, _, _)| {
-                surface_input::target(&surface, point, surface_origin)
-            });
+            let under = target.map(|target| (target.surface, target.surface_origin));
             pointer.motion(
                 self,
                 under,
@@ -10426,23 +10698,29 @@ fn workspace_views(
 ) -> Vec<WorkspaceView> {
     let output = core_rect(size);
     match view_mode {
-        ViewMode::Overview => overview_layout(size, active)
-            .into_iter()
-            .map(|(viewport, index)| WorkspaceView {
-                index,
-                rect: smithay_rect(viewport),
-                alpha: 1.0,
-                view: View {
-                    frame: FrameId {
-                        workspace: workspaces[index].id(),
-                        revision: workspaces[index].revision(),
-                    },
-                    mode: CoreViewMode::Overview,
-                    viewport,
-                    source: workspaces[index].output(),
+        ViewMode::Overview => overview_layout(
+            workspaces.first().map_or(size, |workspace| {
+                let primary = workspace.primary_output();
+                (primary.width, primary.height).into()
+            }),
+            active,
+        )
+        .into_iter()
+        .map(|(viewport, index)| WorkspaceView {
+            index,
+            rect: smithay_rect(viewport),
+            alpha: 1.0,
+            view: View {
+                frame: FrameId {
+                    workspace: workspaces[index].id(),
+                    revision: workspaces[index].revision(),
                 },
-            })
-            .collect(),
+                mode: CoreViewMode::Overview,
+                viewport,
+                source: workspaces[index].output(),
+            },
+        })
+        .collect(),
         ViewMode::Workspace(index) => workspaces
             .get(index)
             .filter(|_| active.get(index).copied().unwrap_or(false))
@@ -10879,7 +11157,7 @@ impl CompositorHandler for State {
                 .then_some((workspace, window, geometry, size))
         });
         if let Some((workspace, window, geometry, size)) = fixed_resize {
-            let work_area = self.workspace_models[workspace].work_area();
+            let work_area = self.workspace_models[workspace].window_work(window);
             let resized = centered_fixed_geometry(geometry, size, work_area);
             if self.workspace_models[workspace]
                 .set_floating_geometry(window, resized)
@@ -10917,6 +11195,7 @@ impl XdgShellHandler for State {
             workspace: 0,
             role: SurfaceRole::Pending,
             fullscreen_requested: false,
+            fullscreen_output: None,
         });
     }
 
@@ -10957,13 +11236,12 @@ impl XdgShellHandler for State {
     fn fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
-        _output: Option<wl_output::WlOutput>,
+        output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
-        self.set_requested_fullscreen(&surface, true);
+        self.set_requested_fullscreen(&surface, true, output);
     }
-
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.set_requested_fullscreen(&surface, false);
+        self.set_requested_fullscreen(&surface, false, None);
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -11089,9 +11367,22 @@ impl SeatHandler for State {
         set_data_device_focus(&self.display_handle, seat, client.clone());
         set_primary_focus(&self.display_handle, seat, client);
         // Use the callback surface: querying the keyboard here would re-lock it.
-        self.publish_window_focus(
-            focused.and_then(|surface| self.client_window_for_surface(surface)),
-        );
+        let focused_window = focused.and_then(|surface| self.client_window_for_surface(surface));
+        for record in &self.surfaces {
+            let SurfaceRole::Client(window) = record.role else {
+                continue;
+            };
+            if record.toplevel.with_pending_state(|state| {
+                update_client_activation(
+                    &mut state.states,
+                    (record.workspace, window),
+                    focused_window,
+                )
+            }) {
+                record.toplevel.send_pending_configure();
+            }
+        }
+        self.publish_window_focus(focused_window);
         for workspace in 0..self.workspace_models.len() {
             if self.workspace_active[workspace] {
                 self.damage_workspace(workspace, false);
@@ -11296,8 +11587,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (output, output_notifier) =
         create_direct_output(&mut session, &preferences.overview_background)?;
+    if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
+        event_loop.handle().insert_source(udev, |_, _, state| {
+            state.force_probe = true;
+            state.next_probe = Instant::now();
+        })?;
+    }
     let mut output = output;
-    let zoom_recalculated = preferences.resolve_output_zoom(output.physical_size);
+    let zoom_recalculated = preferences.resolve_output_zoom(output.heads[0].tile.area.size);
     output.set_zoom(preferences.zoom_percent)?;
     if zoom_recalculated {
         output.show_zoom_notice(&format!(
@@ -11309,11 +11606,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop
         .handle()
         .insert_source(output_notifier, |event, _, state| match event {
-            DrmEvent::VBlank(crtc) if crtc == state.output.crtc => {
-                state.output.flip_pending = false;
-                state.output.flip_deadline = None;
+            DrmEvent::VBlank(crtc) => {
+                let out = &mut state.output;
+                if let Some(gpu) = out.gpu.as_mut().filter(|g| g.scene.is_some()) {
+                    if let Some(i) = out.heads.iter().position(|h| h.crtc == crtc) {
+                        if let Err(error) = gpu.complete(&out.device, out.front, i, &out.heads[i]) {
+                            tracing::warn!(%error,"late display submission failed");
+                            out.flip_pending = true;
+                            out.flip_deadline = Some(Instant::now());
+                        } else {
+                            out.flip_pending = gpu.blocked();
+                            out.flip_deadline = gpu.deadline();
+                        }
+                    }
+                    return;
+                }
+                if let Some(index) = state.output.waiting.iter().position(|c| *c == crtc) {
+                    state.output.waiting.swap_remove(index);
+                    if state.output.waiting.is_empty() {
+                        state.output.flip_pending = false;
+                        state.output.flip_deadline = None;
+                    }
+                }
             }
-            DrmEvent::VBlank(_) => {}
             DrmEvent::Error(error) => tracing::warn!(?error, "DRM event error"),
         })?;
     let compositor_state = CompositorState::new::<State>(&display_handle);
@@ -11324,27 +11639,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_manager_state = OutputManagerState::new_with_xdg_output::<State>(&display_handle);
     let data_device_state = DataDeviceState::new::<State>(&display_handle);
     let primary_selection_state = PrimarySelectionState::new::<State>(&display_handle);
-    let mode = OutputMode {
-        size: output.physical_size,
-        refresh: 60_000,
-    };
-    let wl_output = Output::new(
-        "Outpost-1".to_string(),
-        PhysicalProperties {
-            size: (0, 0).into(),
-            subpixel: Subpixel::Unknown,
-            make: "Outpost".into(),
-            model: "QEMU".into(),
-        },
-    );
-    wl_output.create_global::<State>(&display_handle);
-    wl_output.change_current_state(
-        Some(mode),
-        Some(Transform::Normal),
-        Some(OutputScale::Fractional(output.scale)),
-        Some((0, 0).into()),
-    );
-    wl_output.set_preferred(mode);
+    let mut monitors = Vec::new();
+    displays::publish(&mut monitors, &output, &display_handle);
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&display_handle, "outpost");
     seat.add_keyboard(Default::default(), 200, 25)?;
@@ -11373,6 +11669,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cursor.invalidate();
                 }
                 state.output.device.pause();
+                if let Some(gpu) = &mut state.output.gpu {
+                    gpu.reset_pending();
+                }
+                state.output.waiting.clear();
                 state.output.flip_pending = false;
                 state.output.flip_deadline = None;
                 tracing::info!("seat paused; display and input suspended");
@@ -11394,6 +11694,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(cursor) = state.output.cursor.as_mut() {
                     cursor.invalidate();
                 }
+                state.force_probe = true;
+                state.next_probe = Instant::now();
                 state.output.flip_pending = true;
                 state.output.flip_deadline = Some(Instant::now());
                 state.recover_stalled_output();
@@ -11553,6 +11855,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect::<Vec<_>>();
     for (index, workspace) in workspace_models.iter_mut().enumerate() {
+        workspace.set_monitors(output.geometry());
         if !greeter_mode {
             workspace.set_rail(
                 preferences.workspace_rails[index].0,
@@ -11578,7 +11881,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scheduler.damage(workspace.id(), output_geometry, false);
         }
     }
-    let output_size = output.size;
+    let output_size = output.primary_size();
     let physical_output_size = output.physical_size;
     let workspace_active = if greeter_mode {
         vec![true]
@@ -11676,7 +11979,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session_handoff_announced: false,
         _session: session,
         output,
-        wl_output,
+        monitors,
+        force_probe: false,
+        next_probe: Instant::now(),
+        disconnected: false,
         workspace_models,
         workspace_active,
         workspace_supervisors: (0..workspace_count).map(|_| None).collect(),
@@ -11702,6 +12008,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         overview_hovered: None,
         overview_hover_animation: None,
         workspace_resource_samples: vec![None; workspace_count],
+        resource_sampler: ResourceSampler::default(),
         overview_context_menu: None,
         workspace_close_confirmation: None,
         workspace_creation: None,
@@ -11782,7 +12089,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     loop {
-        state.recover_stalled_output();
+        state.check_connectors();
+        if !state.disconnected {
+            state.recover_stalled_output();
+        }
         event_loop.dispatch(Some(state.render_timeout()), &mut state)?;
         state.advance_idle(Instant::now());
         state.advance_screensaver(Instant::now());
@@ -11795,6 +12105,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.begin_pending_clipboard_capture();
         state.finish_clipboard_captures();
         state.reap_exited_workspace_supervisors();
+        state.check_connectors();
+        state.sync_membership();
         state.render_if_dirty()?;
         state.display_handle.flush_clients()?;
     }
@@ -12340,8 +12652,11 @@ where
         )?;
     }
     draw_render_elements(&mut frame, scale, &rail_elements, &[damage])?;
-    let rail_edge = smithay_rect(rail_edge_rect(workspace.output(), workspace.work_area()))
-        .to_physical_precise_round(scale);
+    let rail_edge = smithay_rect(rail_edge_rect(
+        workspace.primary_output(),
+        workspace.work_area(),
+    ))
+    .to_physical_precise_round(scale);
     if let Some(rail_edge_damage) = rail_edge.intersection(damage) {
         let color = outpost_tokens::RAIL_EDGE.as_srgba_f32();
         frame.clear(
@@ -12359,8 +12674,14 @@ where
     }
     if modal_present {
         let scrim_color = outpost_tokens::Color(4, 5, 6, 184).as_srgba_f32();
-        let scrim = solid_color_rect_element(workspace.work_area(), scale, scrim_color);
-        draw_render_elements::<R, _, _>(&mut frame, scale, &[scrim], &[damage])?;
+        for entry in scene
+            .entries()
+            .iter()
+            .filter(|entry| entry.target == SceneTarget::Scrim)
+        {
+            let scrim = solid_color_rect_element(entry.geometry, scale, scrim_color);
+            draw_render_elements::<R, _, _>(&mut frame, scale, &[scrim], &[damage])?;
+        }
         draw_render_elements(&mut frame, scale, &modal_elements, &[damage])?;
     }
     frame.finish()?.wait()?;
@@ -12628,64 +12949,106 @@ fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
-    let path = primary_gpu(session.seat())?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no DRM GPU found"))?;
-    tracing::info!(device = %path.display(), "opening direct DRM device");
-    let fd = session.open(
-        &path,
-        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-    )?;
-    let fd = DrmDeviceFd::new(DeviceFd::from(fd));
-    let (device, notifier) = drm::DrmDevice::new(fd, false)?;
-
-    let resources = device.resource_handles()?;
-    let connector = resources
-        .connectors()
-        .iter()
-        .filter_map(|handle| device.get_connector(*handle, true).ok())
-        .find(|connector| connector.state() == connector::State::Connected)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no connected DRM output"))?;
-    let mode = connector
-        .modes()
-        .iter()
-        .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .or_else(|| connector.modes().first())
-        .copied()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "DRM output has no mode"))?;
-    let crtc = select_crtc(&device, &resources, &connector)?;
-    let (width, height) = mode.size();
-    let handoff_surface = load_login_handoff((i32::from(width), i32::from(height)).into());
-    let mut scanouts = [
-        create_scanout_buffer(&device, width, height)?,
-        create_scanout_buffer(&device, width, height)?,
-    ];
-    if let Some(surface) = handoff_surface.as_ref() {
-        for scanout in &mut scanouts {
-            prime_handoff_scanout(&device, scanout, surface)?;
+    let prefs = displays::Preferences::load()?;
+    let mut errors = Vec::new();
+    for path in displays::candidates(session, &prefs)? {
+        let fd = match session.open(
+            &path,
+            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+        ) {
+            Ok(fd) => fd,
+            Err(err) => {
+                errors.push(format!("{}: {err}", path.display()));
+                continue;
+            }
+        };
+        // Preserve the original seat descriptor until the probe succeeds so
+        // failed attempts can be released through libseat, even after modeset.
+        let attempt = fd
+            .try_clone()
+            .map_err(Box::<dyn std::error::Error>::from)
+            .and_then(|dup| try_card(dup, overview_background, &prefs));
+        match attempt {
+            Ok((mut output, notifier)) => {
+                tracing::info!(device=%path.display(), "selected DRM device");
+                output.seat_fd = Some(fd);
+                return Ok((output, notifier));
+            }
+            Err(err) => {
+                tracing::warn!(device=%path.display(),%err,"skipping unusable DRM device");
+                errors.push(format!("{}: {err}", path.display()));
+                session.close(fd)?;
+            }
         }
     }
-    device.set_crtc(
-        crtc,
-        Some(scanouts[0].framebuffer),
-        (0, 0),
-        &[connector.handle()],
-        Some(mode),
-    )?;
-    tracing::info!(?crtc, width, height, "Outpost direct framebuffer active");
+    Err(io::Error::other(format!(
+        "no usable display on seat {}: {}",
+        session.seat(),
+        errors.join("; ")
+    ))
+    .into())
+}
+
+fn try_card(
+    fd: OwnedFd,
+    overview_background: &str,
+    prefs: &displays::Preferences,
+) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
+    let (device, notifier) = drm::DrmDevice::new(DrmDeviceFd::new(DeviceFd::from(fd)), false)?;
+    let (output_size, mut heads) = displays::configure(&device, prefs)?;
+    let direct = heads.len() == 1 && heads[0].direct();
+    let (width, height) = (output_size.w, output_size.h);
+    let pitch = width as usize * 4;
+    let mut canvas = [
+        vec![0; pitch * height as usize],
+        vec![0; pitch * height as usize],
+    ];
+    let handoff_surface = load_login_handoff(output_size);
+    if let Some(surface) = handoff_surface.as_ref() {
+        surface.flush();
+        surface.with_data(|data| {
+            for pixels in &mut canvas {
+                for (source, dest) in data
+                    .chunks(surface.stride() as usize)
+                    .zip(pixels.chunks_mut(pitch))
+                {
+                    dest.copy_from_slice(&source[..pitch]);
+                }
+            }
+        })?;
+        for head in &mut heads {
+            for (index, pixels) in canvas.iter().enumerate() {
+                head.upload(
+                    &device,
+                    index,
+                    pixels,
+                    pitch,
+                    &[Rectangle::from_size(output_size)],
+                )?;
+            }
+        }
+    }
+    for head in &heads {
+        head.present(&device, 0, None)?;
+    }
+    tracing::info!(
+        width,
+        height,
+        outputs = heads.len(),
+        "Outpost direct framebuffer active"
+    );
     announce(&format!(
         "Outpost direct framebuffer active: {width}x{height}"
     ))?;
-    let output_size = (i32::from(width), i32::from(height)).into();
     let overview_chrome_state = OverviewChromeState {
         tint: workspace_tint(overview_background),
         captions: Vec::new(),
         active: vec![true, true],
-        hovered: None,
     };
     let overview_wallpaper = create_overview_wallpaper(output_size, overview_background)?;
     let overview_chrome = create_overview_chrome(
         output_size,
-        output_size,
+        heads[0].tile.area.size,
         1.0,
         &overview_wallpaper,
         overview_chrome_state.clone(),
@@ -12693,21 +13056,23 @@ fn create_direct_output(
 
     Ok((
         DirectOutput {
-            cursor: hardware_cursor::HardwareCursor::new(&device, crtc).ok(),
-            gpu: DesktopGpu::new(&device, output_size)
-                .map_err(|error| {
-                    tracing::info!(%error, "desktop CPU fallback");
-                    error
-                })
+            seat_fd: None,
+            privacy: false,
+            cursor: if direct {
+                hardware_cursor::HardwareCursor::new(&device, heads[0].crtc).ok()
+            } else {
+                None
+            },
+            gpu: DesktopGpu::new(&device, output_size, &heads)
+                .map_err(|error| tracing::info!(%error,"desktop CPU fallback"))
                 .ok(),
             device,
-            crtc,
-            scanouts,
+            heads,
+            canvas,
+            waiting: Vec::new(),
             front: 0,
             flip_pending: false,
             flip_deadline: None,
-            connector: connector.handle(),
-            mode,
             pending_damage: [Vec::new(), Vec::new()],
             physical_size: output_size,
             size: output_size,
@@ -12792,11 +13157,7 @@ fn create_overview_chrome(
 
         let views = overview_layout(size, &state.active);
         for (view, workspace) in &views {
-            draw_overview_card(
-                &context,
-                overview_card_frame(*view),
-                state.hovered == Some(*workspace),
-            )?;
+            draw_overview_card(&context, overview_card_frame(*view))?;
             if let Some((title, profile, count)) = state.captions.get(*workspace) {
                 draw_overview_caption(&context, *view, title, profile, *count)?;
             }
@@ -12850,26 +13211,6 @@ fn compose_handoff_image(
     context.paint()?;
     drop(context);
     Ok(surface)
-}
-
-fn prime_handoff_scanout(
-    device: &drm::DrmDevice,
-    scanout: &mut ScanoutBuffer,
-    surface: &cairo::ImageSurface,
-) -> Result<(), Box<dyn std::error::Error>> {
-    surface.flush();
-    surface.with_data(|data| {
-        for (source, dest) in data
-            .chunks(surface.stride() as usize)
-            .zip(scanout.pixels.chunks_mut(scanout.buffer.pitch() as usize))
-        {
-            let len = surface.width() as usize * 4;
-            dest[..len].copy_from_slice(&source[..len]);
-        }
-    })?;
-    let mut mapping = device.map_dumb_buffer(&mut scanout.buffer)?;
-    mapping.as_mut()[..scanout.pixels.len()].copy_from_slice(&scanout.pixels);
-    Ok(())
 }
 
 fn create_session_transition_overlay(
@@ -14684,11 +15025,7 @@ fn rounded_rectangle(context: &cairo::Context, rect: CoreRect, radius: f64) {
     context.close_path();
 }
 
-fn draw_overview_card(
-    context: &cairo::Context,
-    frame: CoreRect,
-    hovered: bool,
-) -> Result<(), cairo::Error> {
+fn draw_overview_card(context: &cairo::Context, frame: CoreRect) -> Result<(), cairo::Error> {
     // Build broad ambient depth beneath the explicit perimeter so the strong
     // mineral edge remains luminous instead of reading as a flat rule.
     for spread in (2..=18).rev().step_by(2) {
@@ -14706,25 +15043,6 @@ fn draw_overview_card(
         );
         context.set_source_rgba(0.0, 0.0, 0.0, 0.014);
         context.fill()?;
-    }
-
-    if hovered {
-        for spread in (2..=OVERVIEW_HOVER_GLOW_SPREAD).rev().step_by(2) {
-            let glow = CoreRect::new(
-                frame.x - spread,
-                frame.y - spread,
-                frame.width + spread * 2,
-                frame.height + spread * 2,
-            );
-            context.rectangle(
-                f64::from(glow.x),
-                f64::from(glow.y),
-                f64::from(glow.width),
-                f64::from(glow.height),
-            );
-            context.set_source_rgba(1.0, 0.67, 0.20, overview_hover_glow_alpha(spread));
-            context.fill()?;
-        }
     }
 
     context.rectangle(
@@ -14755,6 +15073,14 @@ fn draw_overview_card(
     context.set_source(&wash)?;
     context.fill()?;
 
+    draw_card_border(context, frame, false)
+}
+
+fn draw_card_border(
+    context: &cairo::Context,
+    frame: CoreRect,
+    hovered: bool,
+) -> Result<(), cairo::Error> {
     context.rectangle(
         f64::from(frame.x),
         f64::from(frame.y),
@@ -14829,160 +15155,220 @@ fn draw_close_control(context: &cairo::Context, button: CoreRect) -> Result<(), 
     context.stroke()
 }
 
+fn same_hover_content(a: Option<&OverviewHoverFrame>, b: Option<&OverviewHoverFrame>) -> bool {
+    fn content(f: &OverviewHoverFrame) -> (&OverviewWorkspaceSummary, OverviewWorkspaceStats) {
+        (&f.summary, f.stats)
+    }
+    a.map(content) == b.map(content)
+}
+
+type HoverOverlay = (Rectangle<i32, Physical>, MemoryRenderBuffer);
+
+fn hover_bounds(viewport: CoreRect, scale: f64) -> Rectangle<i32, Physical> {
+    let pad = OVERVIEW_CARD_INSET + OVERVIEW_HOVER_GLOW_SPREAD + 1;
+    smithay_rect(CoreRect::new(
+        viewport.x - pad,
+        viewport.y - pad,
+        viewport.width + 2 * pad,
+        viewport.height + 2 * pad,
+    ))
+    .to_physical_precise_round(scale)
+}
+
 fn create_overview_hover_overlay(
-    physical_size: Size<i32, Physical>,
     size: Size<i32, Physical>,
     scale: f64,
     active: &[bool],
-    frame: OverviewHoverFrame,
-) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
+    frame: &OverviewHoverFrame,
+) -> Result<Option<HoverOverlay>, Box<dyn std::error::Error>> {
+    let Some((viewport, _)) = overview_layout(size, active)
+        .into_iter()
+        .find(|(_, index)| *index == frame.summary.workspace)
+    else {
+        return Ok(None);
+    };
+    let bounds = hover_bounds(viewport, scale);
+    let physical_size = bounds.size;
     let mut surface =
         cairo::ImageSurface::create(cairo::Format::ARgb32, physical_size.w, physical_size.h)?;
     {
         let context = cairo::Context::new(&surface)?;
+        context.translate(-f64::from(bounds.loc.x), -f64::from(bounds.loc.y));
         context.scale(scale, scale);
-        if let Some((viewport, _)) = overview_layout(size, active)
-            .into_iter()
-            .find(|(_, index)| *index == frame.summary.workspace)
         {
-            let opacity = frame.opacity();
+            let frame = overview_card_frame(viewport);
+            // Clip the glow to the outside of the card so it cannot tint live windows.
+            context.save()?;
+            context.set_fill_rule(cairo::FillRule::EvenOdd);
+            let (x, y, r, b) = context.clip_extents()?;
+            context.rectangle(x, y, r - x, b - y);
             context.rectangle(
-                f64::from(viewport.x),
-                f64::from(viewport.y),
-                f64::from(viewport.width),
-                f64::from(viewport.height),
+                frame.x.into(),
+                frame.y.into(),
+                frame.width.into(),
+                frame.height.into(),
             );
-            context.set_source_rgba(0.008, 0.014, 0.015, OVERVIEW_HOVER_SCRIM_ALPHA * opacity);
-            context.fill()?;
+            context.clip();
 
-            let center_x = f64::from(viewport.x) + f64::from(viewport.width) / 2.0;
-            let center_y = f64::from(viewport.y) + f64::from(viewport.height) / 2.0;
-            let title = frame.summary.title.clone();
-            let apps = match frame.stats.app_count {
-                1 => "1 running".to_owned(),
-                count => format!("{count} running"),
-            };
-            let processes = frame.stats.process_count.to_string();
-            let cpu = frame.stats.cpu_tenths_percent.map_or_else(
-                || "0.0%".to_owned(),
-                |tenths| format!("{}.{:01}%", tenths / 10, tenths % 10),
-            );
-            let memory = format_memory_kib(frame.stats.memory_kib);
-            let rows = [
-                ("Profile", frame.summary.profile_label().to_owned()),
-                ("Apps", apps),
-                ("Processes", processes),
-                ("CPU", cpu),
-                ("Memory", memory),
-                ("Root", frame.summary.root_label().to_owned()),
-                ("Network", frame.summary.network_label().to_owned()),
-            ];
-            let panel_width = f64::from(viewport.width.saturating_sub(40).min(330));
-            let panel_left = center_x - panel_width / 2.0;
-            let panel_right = center_x + panel_width / 2.0;
-            let first_row_y = center_y
-                - if frame.summary.editing_title {
-                    25.0
-                } else {
-                    45.0
-                };
-
-            context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-            context.set_font_size(20.0);
-            let extents = context.text_extents(&title)?;
-            context.move_to(
-                center_x - extents.width() / 2.0 - extents.x_bearing(),
-                center_y - 78.0,
-            );
-            if !frame.summary.editing_title {
-                context.show_text(&title)?;
-            }
-
-            if frame.summary.editing_title {
-                let edit = overview_title_editor_rect(viewport);
-                rounded_rectangle(&context, edit, 7.0);
-                context.set_source_rgba(0.05, 0.07, 0.07, opacity * 0.96);
-                context.fill()?;
-                rounded_rectangle(&context, edit, 7.0);
-                context.set_source_rgba(0.97, 0.69, 0.28, opacity * 0.92);
-                context.set_line_width(1.4);
-                context.stroke()?;
-                context.save()?;
+            for spread in (2..=OVERVIEW_HOVER_GLOW_SPREAD).rev().step_by(2) {
+                let glow = CoreRect::new(
+                    frame.x - spread,
+                    frame.y - spread,
+                    frame.width + spread * 2,
+                    frame.height + spread * 2,
+                );
                 context.rectangle(
-                    f64::from(edit.x + 8),
-                    f64::from(edit.y + 3),
-                    f64::from(edit.width - 16),
-                    f64::from(edit.height - 6),
+                    f64::from(glow.x),
+                    f64::from(glow.y),
+                    f64::from(glow.width),
+                    f64::from(glow.height),
                 );
-                context.clip();
-                title_font(&context);
-                let (caret, anchor) = frame
-                    .summary
-                    .title_selection
-                    .unwrap_or((title.len(), title.len()));
-                let origin =
-                    f64::from(edit.x + 12) - title_scroll(&context, &title, caret, edit.width);
-                let text_x = |index| {
-                    context
-                        .text_extents(&title[..index])
-                        .map_or(0.0, |e| e.x_advance())
-                };
-                if caret != anchor {
-                    let left = text_x(caret.min(anchor));
-                    let right = text_x(caret.max(anchor));
-                    context.rectangle(origin + left, f64::from(edit.y + 8), right - left, 23.0);
-                    context.set_source_rgba(0.65, 0.43, 0.13, opacity);
-                    context.fill()?;
-                }
-                context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-                context.move_to(origin, f64::from(edit.y + 25));
-                context.show_text(&title)?;
-                let x = origin + text_x(caret);
-                context.set_line_width(1.4);
-                context.move_to(x, f64::from(edit.y + 8));
-                context.line_to(x, f64::from(edit.y + 30));
-                context.stroke()?;
-                context.restore()?;
-                context.set_font_size(11.0);
-                context.set_source_rgba(0.76, 0.76, 0.73, opacity);
-                context.move_to(f64::from(edit.x), f64::from(edit.bottom() + 16));
-                context.show_text("Enter to save · Esc to cancel")?;
+                context.set_source_rgba(1.0, 0.67, 0.20, overview_hover_glow_alpha(spread));
+                context.fill()?;
             }
 
-            context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-            context.set_font_size(13.0);
-            for (index, (label, value)) in rows.iter().enumerate() {
-                let baseline = first_row_y + index as f64 * 20.0;
-                context.set_source_rgba(0.76, 0.76, 0.73, opacity * 0.92);
-                context.move_to(panel_left, baseline);
-                context.show_text(label)?;
-                context.set_source_rgba(0.98, 0.97, 0.94, opacity);
-                let extents = context.text_extents(value)?;
-                context.move_to(
-                    panel_right - extents.width() - extents.x_bearing(),
-                    baseline,
-                );
-                context.show_text(value)?;
-            }
+            context.restore()?;
+            draw_card_border(&context, frame, true)?;
+        }
+        let opacity = 1.0;
+        context.rectangle(
+            f64::from(viewport.x),
+            f64::from(viewport.y),
+            f64::from(viewport.width),
+            f64::from(viewport.height),
+        );
+        context.set_source_rgba(0.008, 0.014, 0.015, OVERVIEW_HOVER_SCRIM_ALPHA * opacity);
+        context.fill()?;
 
-            if active.iter().filter(|active| **active).count() > 1 && opacity >= 0.5 {
-                draw_close_control(&context, overview_close_rect(viewport))?;
+        let center_x = f64::from(viewport.x) + f64::from(viewport.width) / 2.0;
+        let center_y = f64::from(viewport.y) + f64::from(viewport.height) / 2.0;
+        let title = frame.summary.title.clone();
+        let apps = match frame.stats.app_count {
+            1 => "1 running".to_owned(),
+            count => format!("{count} running"),
+        };
+        let processes = frame.stats.process_count.to_string();
+        let cpu = frame.stats.cpu_tenths_percent.map_or_else(
+            || "0.0%".to_owned(),
+            |tenths| format!("{}.{:01}%", tenths / 10, tenths % 10),
+        );
+        let memory = format_memory_kib(frame.stats.memory_kib);
+        let rows = [
+            ("Profile", frame.summary.profile_label().to_owned()),
+            ("Apps", apps),
+            ("Processes", processes),
+            ("CPU", cpu),
+            ("Memory", memory),
+            ("Root", frame.summary.root_label().to_owned()),
+            ("Network", frame.summary.network_label().to_owned()),
+        ];
+        let panel_width = f64::from(viewport.width.saturating_sub(40).min(330));
+        let panel_left = center_x - panel_width / 2.0;
+        let panel_right = center_x + panel_width / 2.0;
+        let first_row_y = center_y
+            - if frame.summary.editing_title {
+                25.0
+            } else {
+                45.0
+            };
+
+        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+        context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+        context.set_font_size(20.0);
+        let extents = context.text_extents(&title)?;
+        context.move_to(
+            center_x - extents.width() / 2.0 - extents.x_bearing(),
+            center_y - 78.0,
+        );
+        if !frame.summary.editing_title {
+            context.show_text(&title)?;
+        }
+
+        if frame.summary.editing_title {
+            let edit = overview_title_editor_rect(viewport);
+            rounded_rectangle(&context, edit, 7.0);
+            context.set_source_rgba(0.05, 0.07, 0.07, opacity * 0.96);
+            context.fill()?;
+            rounded_rectangle(&context, edit, 7.0);
+            context.set_source_rgba(0.97, 0.69, 0.28, opacity * 0.92);
+            context.set_line_width(1.4);
+            context.stroke()?;
+            context.save()?;
+            context.rectangle(
+                f64::from(edit.x + 8),
+                f64::from(edit.y + 3),
+                f64::from(edit.width - 16),
+                f64::from(edit.height - 6),
+            );
+            context.clip();
+            title_font(&context);
+            let (caret, anchor) = frame
+                .summary
+                .title_selection
+                .unwrap_or((title.len(), title.len()));
+            let origin = f64::from(edit.x + 12) - title_scroll(&context, &title, caret, edit.width);
+            let text_x = |index| {
+                context
+                    .text_extents(&title[..index])
+                    .map_or(0.0, |e| e.x_advance())
+            };
+            if caret != anchor {
+                let left = text_x(caret.min(anchor));
+                let right = text_x(caret.max(anchor));
+                context.rectangle(origin + left, f64::from(edit.y + 8), right - left, 23.0);
+                context.set_source_rgba(0.65, 0.43, 0.13, opacity);
+                context.fill()?;
             }
+            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+            context.move_to(origin, f64::from(edit.y + 25));
+            context.show_text(&title)?;
+            let x = origin + text_x(caret);
+            context.set_line_width(1.4);
+            context.move_to(x, f64::from(edit.y + 8));
+            context.line_to(x, f64::from(edit.y + 30));
+            context.stroke()?;
+            context.restore()?;
+            context.set_font_size(11.0);
+            context.set_source_rgba(0.76, 0.76, 0.73, opacity);
+            context.move_to(f64::from(edit.x), f64::from(edit.bottom() + 16));
+            context.show_text("Enter to save · Esc to cancel")?;
+        }
+
+        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+        context.set_font_size(13.0);
+        for (index, (label, value)) in rows.iter().enumerate() {
+            let baseline = first_row_y + index as f64 * 20.0;
+            context.set_source_rgba(0.76, 0.76, 0.73, opacity * 0.92);
+            context.move_to(panel_left, baseline);
+            context.show_text(label)?;
+            context.set_source_rgba(0.98, 0.97, 0.94, opacity);
+            let extents = context.text_extents(value)?;
+            context.move_to(
+                panel_right - extents.width() - extents.x_bearing(),
+                baseline,
+            );
+            context.show_text(value)?;
+        }
+
+        if active.iter().filter(|active| **active).count() > 1 {
+            draw_close_control(&context, overview_close_rect(viewport))?;
         }
     }
     surface.flush();
     let data = surface.data()?;
-    Ok(MemoryRenderBuffer::from_slice(
-        &data,
-        Fourcc::Argb8888,
-        (physical_size.w, physical_size.h),
-        1,
-        Transform::Normal,
-        Some(vec![Rectangle::from_size(
-            (physical_size.w, physical_size.h).into(),
-        )]),
-    ))
+    Ok(Some((
+        bounds,
+        MemoryRenderBuffer::from_slice(
+            &data,
+            Fourcc::Argb8888,
+            (physical_size.w, physical_size.h),
+            1,
+            Transform::Normal,
+            Some(vec![Rectangle::from_size(
+                (physical_size.w, physical_size.h).into(),
+            )]),
+        ),
+    )))
 }
 
 fn format_memory_kib(memory_kib: u64) -> String {
@@ -15443,17 +15829,17 @@ fn create_scanout_buffer(
         32,
     )?;
     let pitch = buffer.pitch() as usize;
-    let mut pixels = vec![0; pitch * usize::from(height)];
-    paint_startup_canvas(&mut pixels, pitch, width.into(), height.into());
-    {
-        let mut mapping = device.map_dumb_buffer(&mut buffer)?;
-        mapping.as_mut()[..pixels.len()].copy_from_slice(&pixels);
-    }
+    paint_startup_canvas(
+        device.map_dumb_buffer(&mut buffer)?.as_mut(),
+        pitch,
+        width.into(),
+        height.into(),
+    );
     let framebuffer = device.add_framebuffer(&buffer, 24, 32)?;
     Ok(ScanoutBuffer {
+        device: device.device_fd().clone(),
         framebuffer,
         buffer,
-        pixels,
     })
 }
 
@@ -15616,31 +16002,6 @@ fn announce(message: &str) -> io::Result<()> {
     stdout.flush()
 }
 
-fn select_crtc(
-    device: &drm::DrmDevice,
-    resources: &control::ResourceHandles,
-    connector: &connector::Info,
-) -> Result<crtc::Handle, Box<dyn std::error::Error>> {
-    if let Some(encoder) = connector
-        .current_encoder()
-        .and_then(|handle| device.get_encoder(handle).ok())
-        && let Some(crtc) = encoder.crtc()
-    {
-        return Ok(crtc);
-    }
-    for handle in connector.encoders() {
-        let encoder = device.get_encoder(*handle)?;
-        if let Some(crtc) = resources
-            .filter_crtcs(encoder.possible_crtcs())
-            .first()
-            .copied()
-        {
-            return Ok(crtc);
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::NotFound, "connector has no usable CRTC").into())
-}
-
 fn paint_startup_canvas(bytes: &mut [u8], pitch: usize, width: usize, height: usize) {
     let (red, green, blue) = (0, 0, 0);
     bytes.fill(0);
@@ -15781,6 +16142,61 @@ mod tests {
     }
 
     #[test]
+    fn activation_follows_one_focused_window_and_preserves_placement() {
+        let a = (0, WindowId(1));
+        let b = (0, WindowId(2));
+        let other = (1, WindowId(1));
+        let mut windows = [a, b, other].map(|id| {
+            (
+                id,
+                smithay::wayland::shell::xdg::ToplevelStateSet::default(),
+            )
+        });
+        windows[0].1.set(xdg_toplevel::State::Maximized);
+        for focused in [Some(a), Some(b), Some(a), Some(other), None] {
+            for (id, states) in &mut windows {
+                update_client_activation(states, *id, focused);
+                assert_eq!(
+                    states.contains(xdg_toplevel::State::Activated),
+                    Some(*id) == focused
+                );
+                assert!(!update_client_activation(states, *id, focused));
+            }
+            assert!(windows[0].1.contains(xdg_toplevel::State::Maximized));
+        }
+    }
+
+    #[test]
+    fn client_input_includes_subsurfaces_but_keeps_xdg_popups_in_the_scene() {
+        assert!(CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::TOPLEVEL));
+        assert!(CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::SUBSURFACE));
+        assert!(!CLIENT_INPUT_SURFACES.contains(WindowSurfaceType::POPUP));
+        let parent = SceneTarget::Client(WindowId(3));
+        assert_eq!(keyboard_scene_target(parent), parent);
+    }
+
+    #[test]
+    fn popup_pointer_crossing_keeps_keyboard_on_its_owner() {
+        let owner = WindowId(3);
+        let parent = SceneTarget::Client(owner);
+        let popup = SceneTarget::Popup {
+            surface: SurfaceId(36),
+            owner,
+        };
+        assert_eq!(keyboard_scene_target(parent), parent);
+        assert_eq!(keyboard_scene_target(popup), parent);
+        assert_eq!(input_window(popup), Some(owner));
+        for shell in [
+            SceneTarget::Rail,
+            SceneTarget::Overlay(SurfaceId(9)),
+            SceneTarget::Modal(SurfaceId(4)),
+        ] {
+            assert_eq!(keyboard_scene_target(shell), shell);
+            assert_eq!(input_window(shell), None);
+        }
+    }
+
+    #[test]
     fn constrained_popup_configure_matches_rendered_position() {
         let parent_origin = CorePoint::new(0.0, 0.0);
         let requested_local = Rectangle::new((72, -429).into(), (520, 1029).into());
@@ -15826,6 +16242,17 @@ mod tests {
             configured_local,
             Rectangle::new((72, 8).into(), (855, 640).into())
         );
+    }
+
+    #[test]
+    fn fractional_zoom_bottom_rail_accepts_the_shell_panel_request() {
+        let size = logical_output_size((3440, 1440).into(), 175);
+        assert_eq!(size, (1966, 823).into());
+        let work = CoreRect::new(0, 0, size.w, size.h - 56);
+        let requested = Rectangle::new((0, -690).into(), (1120, 690).into());
+        let (_, configured) =
+            rail_panel_geometry(CorePoint::new(0.0, f64::from(work.height)), requested, work);
+        assert_eq!(configured.size, requested.size);
     }
 
     #[test]
@@ -16194,11 +16621,48 @@ mod tests {
     }
 
     #[test]
-    fn overview_hover_reuses_immutable_wallpaper_pixels() {
+    fn hover_fade_reuses_card_pixels_and_bounds_include_glow() {
+        let mut frame = OverviewHoverFrame {
+            summary: OverviewWorkspaceSummary {
+                workspace: 0,
+                title: "Workspace 1".into(),
+                editing_title: false,
+                title_selection: None,
+                profile: WorkspaceProfile::HostAccess,
+                root_access: RootAccess::Allowed,
+                network_access: NetworkAccess::Enabled,
+            },
+            stats: OverviewWorkspaceStats::default(),
+            opacity_percent: 1,
+        };
+        let original = frame.clone();
+        frame.opacity_percent = 99;
+        assert!(same_hover_content(Some(&original), Some(&frame)));
+        assert!(!same_hover_content(Some(&frame), None));
+        frame.stats.app_count = 1;
+        assert!(!same_hover_content(Some(&original), Some(&frame)));
+        let size = (1965, 822).into();
+        let active = [true, true];
+        let (bounds, _) = create_overview_hover_overlay(size, 1.75, &active, &frame)
+            .unwrap()
+            .unwrap();
+        let card = smithay_rect(overview_card_frame(overview_layout(size, &active)[0].0))
+            .to_physical_precise_round(1.75);
+        assert_eq!(bounds.intersection(card), Some(card));
+        assert!(bounds.loc.x <= card.loc.x - 42);
+        assert!(bounds.size.w * bounds.size.h < 2_000_000);
+        assert!(
+            create_overview_hover_overlay(size, 1.75, &[false, true], &frame)
+                .unwrap()
+                .is_none()
+        );
+    }
+    #[test]
+    fn overview_chrome_preserves_immutable_wallpaper_pixels() {
         let size = Size::<i32, Physical>::from((640, 400));
         let mut wallpaper = create_overview_wallpaper(size, "ember-reach").unwrap();
         let original = wallpaper.data().unwrap().to_vec();
-        for hovered in [None, Some(0), Some(1), None] {
+        for _ in 0..2 {
             create_overview_chrome(
                 size,
                 size,
@@ -16211,7 +16675,6 @@ mod tests {
                         ("Workspace B".into(), "Sandboxed".into(), 0),
                     ],
                     active: vec![true, true],
-                    hovered,
                 },
             )
             .unwrap();
@@ -16550,7 +17013,6 @@ mod tests {
                 command: "app worker".to_owned(),
                 parent_pid: 7,
                 cpu_ticks: 24,
-                memory_kib: 0,
             })
         );
         assert_eq!(
@@ -16565,7 +17027,6 @@ mod tests {
                     command: "outpost-workspace-launcher".to_owned(),
                     parent_pid: 1,
                     cpu_ticks: 1,
-                    memory_kib: 10,
                 },
             ),
             (
@@ -16574,7 +17035,6 @@ mod tests {
                     command: "outpost-workspace-supervisor".to_owned(),
                     parent_pid: 100,
                     cpu_ticks: 2,
-                    memory_kib: 20,
                 },
             ),
             (
@@ -16583,7 +17043,6 @@ mod tests {
                     command: "ptyxis".to_owned(),
                     parent_pid: 101,
                     cpu_ticks: 3,
-                    memory_kib: 30,
                 },
             ),
             (
@@ -16592,7 +17051,6 @@ mod tests {
                     command: "shell".to_owned(),
                     parent_pid: 102,
                     cpu_ticks: 4,
-                    memory_kib: 40,
                 },
             ),
             (
@@ -16601,7 +17059,6 @@ mod tests {
                     command: "unrelated".to_owned(),
                     parent_pid: 1,
                     cpu_ticks: 99,
-                    memory_kib: 99,
                 },
             ),
         ]);
@@ -16629,9 +17086,7 @@ mod tests {
             HashSet::from([102, 103])
         );
 
-        let now = Instant::now();
         let previous = WorkspaceResourceSample {
-            captured_at: now,
             total_cpu_ticks: 1_000,
             workspace_cpu_ticks: 100,
             cpu_tenths_percent: None,
@@ -16809,7 +17264,7 @@ mod tests {
             (150, (2560, 1440)),
             (175, (2194, 1234)),
             (200, (1920, 1080)),
-            (225, (1706, 960)),
+            (225, (1707, 960)),
             (250, (1536, 864)),
         ] {
             assert_eq!(
@@ -19292,4 +19747,24 @@ fn fullscreen_configure_accepts_size_and_clears_conflicting_states() {
     assert!(!state.states.contains(xdg_toplevel::State::Fullscreen));
     assert!(state.states.contains(xdg_toplevel::State::Maximized));
     assert_eq!(state.size, Some((1280, 744).into()));
+}
+
+#[test]
+fn geometry_configures_preserve_seat_owned_activation() {
+    let mut state = smithay::wayland::shell::xdg::ToplevelState::default();
+    let area = CoreRect::new(800, 0, 800, 600);
+    for active in [false, true] {
+        update_client_activation(
+            &mut state.states,
+            (0, WindowId(1)),
+            active.then_some((0, WindowId(1))),
+        );
+        for fullscreen in [true, false] {
+            configure_client_window(&mut state, area, FloatingPlacement::Maximized, fullscreen);
+            assert_eq!(
+                state.states.contains(xdg_toplevel::State::Activated),
+                active
+            );
+        }
+    }
 }

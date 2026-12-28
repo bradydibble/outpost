@@ -707,3 +707,52 @@ fn fullscreen_keeps_modal_input_above_the_entire_game() {
         Some(SceneTarget::Modal(SurfaceId(2)))
     );
 }
+
+#[test]
+fn modal_blocks_secondary_clients_and_tracks_monitor_changes() {
+    let left = Rect::new(0, 0, 800, 600);
+    let right = Rect::new(800, 0, 800, 600);
+    let mut workspace = Workspace::new(WorkspaceId(1), "Work", left, 72);
+    workspace.set_monitors(vec![("A".into(), left), ("B".into(), right)]);
+    let client = WindowId(1);
+    let point = Point::new(1000.0, 200.0);
+    workspace
+        .map_window(client, Rect::new(900, 100, 300, 250))
+        .unwrap();
+    assert_eq!(workspace.window_at(point), Some(client));
+
+    let dialog = SurfaceId(2);
+    workspace.set_modal(Some((dialog, Rect::new(200, 100, 300, 250))));
+    let plan = workspace.scene_plan();
+    assert_eq!(plan.hit_test(point), Some(SceneTarget::Scrim));
+    assert_eq!(
+        plan.hit_test(Point::new(250.0, 150.0)),
+        Some(SceneTarget::Modal(dialog))
+    );
+    let rail = Point::new(10.0, 50.0);
+    assert_eq!(plan.hit_test(rail), Some(SceneTarget::Rail));
+
+    workspace.set_fullscreen(client, true).unwrap();
+    assert_eq!(
+        workspace.scene_plan().hit_test(point),
+        Some(SceneTarget::Scrim)
+    );
+    assert_eq!(
+        workspace.scene_plan().hit_test(rail),
+        Some(SceneTarget::Rail)
+    );
+    workspace.set_fullscreen(client, false).unwrap();
+
+    let portrait = Rect::new(800, 0, 600, 1000);
+    workspace.set_monitors(vec![("A".into(), left), ("B".into(), portrait)]);
+    assert_eq!(
+        workspace.scene_plan().hit_test(Point::new(900.0, 950.0)),
+        Some(SceneTarget::Scrim)
+    );
+    assert_eq!(
+        workspace.scene_plan().hit_test(Point::new(500.0, 950.0)),
+        None
+    );
+    workspace.set_monitors(vec![("A".into(), left)]);
+    assert_eq!(workspace.scene_plan().hit_test(point), None);
+}

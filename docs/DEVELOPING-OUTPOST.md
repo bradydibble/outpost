@@ -135,3 +135,76 @@ approved gate, but tests alone do not replace a required human checkpoint.
 - [Plan](../hdae/PLAN.md)
 - [Current status](../hdae/STATUS.md)
 - [Accepted gates](../hdae/gates-done/)
+
+## Direct display routing
+
+The greeter and desktop use the same optional machine configuration at
+`/etc/outpost/displays.conf`. With no file, the compositor probes cards on its
+seat, preferring connected displays, then the boot GPU. It tries another
+card on failure. It uses the connected outputs of one card in connector-name
+order at their preferred modes. Outputs require distinct CRTCs.
+
+Example for a landscape monitor followed by two portrait monitors, left to right:
+
+```
+# Optional. Use a stable card symlink from /dev/dri/by-path.
+card /dev/dri/by-path/pci-0000:00:02.0-card
+output HDMI-A-1 normal
+output DP-1 90
+output DP-2 90
+refresh DP-2 30
+```
+
+Replace the sample PCI address and connector names with local values. Read
+`/sys/class/drm/card*-*/status` for connection state. A card line restricts
+selection to that seat device. Output lines restrict the connector set and
+choose order and rotation (normal, Wayland 90 or 270). Missing outputs are skipped.
+If none match, the session cannot start. Remove the file from a TTY or SSH
+to restore automatic selection. The optional refresh line selects an advertised
+integer rate in Hz at the preferred resolution. Unsupported rates fall back
+to the preferred mode. The compositor checks connector settings every two
+seconds. Restart the session to change GPUs.
+
+Each connected monitor has its own Wayland output and native scanout.
+The first listed connected output hosts the rail, greeter and Overview controls.
+Displays are top-aligned. Add `zoom DP-2 125` to magnify one output by 125%
+of the desktop scale (100–300, default 100). This scales the composited scene
+at scanout, so text can soften.
+
+Inside a Workspace, point to a monitor and press Super+Ctrl+1 through
+Super+Ctrl+9 to switch its virtual desktop. Each monitor starts on desktop 1.
+The other monitors keep their windows. Selecting a hidden window from the
+rail returns its monitor to that window’s desktop. These desktops share the
+Workspace’s applications, clipboard and policy. They provide no extra isolation.
+
+New windows follow the pointer. Tiling, maximizing, snapping and fullscreen
+use individual monitor bounds. Drag windows between monitors to move them.
+Monitor changes preserve offsets by connector name and move orphaned windows
+onto the primary display. Losing all monitors after startup retains the session
+until an eligible output returns. Moving the whole desktop to another GPU
+still requires a new session.
+
+A single unrotated monitor can use direct GPU scanout and a hardware cursor.
+For multiple monitors or rotation, GLES copies native rectangles from the
+shared scene into separate double-buffered GBM scanouts. A slow output
+coalesces intermediate frames while faster outputs continue. CPU fallback
+uses synchronized page flips. The software cursor is part of the shared
+scene. The bounding rectangle is limited to 16,384 pixels wide and 32 Mi
+pixels in total, subject to device texture and memory limits.
+
+Check the journal for selected DRM device, desktop GPU selected, display
+topology updated and CPU fallback. Run the hardware test on a render node
+to exercise real GBM allocation and readback without changing display modes.
+
+```sh
+OUTPOST_RENDER_NODE=/dev/dri/renderD128 cargo test --locked \
+  --manifest-path crates/outpost-compositor/Cargo.toml monitor_gpu_parity \
+  -- --ignored --nocapture
+```
+
+For integration testing on a disposable VM, configure three connected
+VKMS heads (one normal and two rotated). Check the Wayland output globals,
+maximize a client, request fullscreen on the second head and disconnect it.
+Check the new fullscreen size and global removal. Cycle through one, zero
+and three outputs. Confirm the same compositor and shell processes survive
+and each active CRTC updates after returning to a workspace.
