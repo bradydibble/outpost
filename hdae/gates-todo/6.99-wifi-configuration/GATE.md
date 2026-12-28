@@ -8,7 +8,8 @@ forget and hidden-network setup. Use existing NetworkManager authority and stora
 
 ## Non-goals
 Enterprise credential/certificate editing, VPN, static IP editing, new system
-services, policy bypasses, deployment, publication and gate closure.
+services, policy bypasses, publication and gate closure. Owner subsequently
+authorized deployment to the RTX test laptop.
 
 ## Acceptance and verification plan
 - A: Native shared UI lists signal/security/connected status, supports radio,
@@ -65,4 +66,5 @@ No performance qualification or live Workspace policy-denial test is claimed.
 
 Actual commits: `0dfa7e6` contains the tightly coupled adapter/UI and initial tests;
 the follow-up verification/documentation commit adds failure recovery and evidence.
-No deployment, push, PR or gate closure performed.
+Owner-authorized deployment of `f1e63db` to the RTX laptop completed; see
+[deployment evidence](evidence/rtx-deployment.md). No push, PR or gate closure performed.

@@ -8,9 +8,12 @@ Native Rocky build, strict Clippy, 68 portable tests and isolated GTK Wi-Fi/Sett
 journeys pass. Read-only real NetworkManager inventory succeeds (zero Wi-Fi adapters).
 See the gate evidence for the themed native capture, commands and limitations.
 Gate is partial: physical association, restart persistence, pointer/keyboard and
-owner visual acceptance remain pending. No deployment, push or PR performed.
-Exact next action: owner reviews the UI; deploy for physical Wi-Fi testing when
-requested. No live network configuration was changed during fixture testing.
+owner visual acceptance remain pending. Owner-authorized RTX deployment of
+`f1e63db` completed at `10.10.1.201`; clean mock build and RPM integrity passed,
+OLM is active with zero restarts, and Wi-Fi remains connected. See the gate
+deployment evidence. No push or PR performed.
+Exact next action: owner logs in and reviews physical Wi-Fi UI and association.
+No live network configuration was changed during deployment.
 Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
 
 # Full Flatpak branch authorized for pull request
