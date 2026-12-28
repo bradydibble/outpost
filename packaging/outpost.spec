@@ -13,7 +13,7 @@ BuildRequires:  pkgconf-pkg-config gtk4-devel libdrm-devel pam-devel
 BuildRequires:  libinput-devel libseat-devel libxkbcommon-devel pixman-devel
 BuildRequires:  systemd-devel wayland-devel mesa-libgbm-devel
 # Direct resource compiler and linker inputs; do not rely on transitive devel RPMs.
-BuildRequires:  glib2-devel cairo-devel libselinux-devel
+BuildRequires:  glib2-devel cairo-devel libselinux-devel flatpak-devel
 BuildRequires:  coreutils findutils gawk grep tar gzip
 Requires:       systemd shadow-utils pam selinux-policy-devel policycoreutils-python-utils
 Requires:       NetworkManager nftables wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
@@ -24,6 +24,7 @@ Requires:       /usr/bin/xdg-dbus-proxy /usr/sbin/ip /usr/bin/nmcli /usr/bin/wpc
 Requires:       (/usr/bin/pw-play or /usr/bin/paplay)
 Requires:       sound-theme-freedesktop /usr/bin/bluetoothctl
 Requires:       gsettings-desktop-schemas systemd-pam systemd-udev sssd-client
+Requires:       flatpak fuse3 dbus-daemon /usr/bin/curl
 Requires:       dbus-broker pipewire pipewire-alsa pipewire-pulseaudio NetworkManager-wifi
 Requires:       mesa-libEGL mesa-libGLES mesa-dri-drivers dejavu-sans-fonts
 Requires:       /etc/pam.d/system-auth /etc/pam.d/postlogin
@@ -114,6 +115,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/wayland-sessions/outpost.desktop
 /usr/share/xdg-desktop-portal/outpost-portals.conf
 /usr/lib/systemd/system/outpost-login-manager.service
+/usr/lib/systemd/system/systemd-suspend.service.d/50-outpost-sleep.conf
 %dir /etc/outpost
 %config(noreplace) /etc/outpost/login-manager.conf
 %config(noreplace) /etc/pam.d/outpost

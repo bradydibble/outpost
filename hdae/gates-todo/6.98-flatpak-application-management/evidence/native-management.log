@@ -1,0 +1,22 @@
+PASS ['installed', 'user'] 
+PASS ['install', 'user', 'proof', 'app/org.outpost.Proof/aarch64/stable'] rejected
+PASS ['installed', 'user'] 
+PASS ['install', 'user', 'proof', 'app/org.outpost.Proof/aarch64/stable'] cancelled
+PASS ['install', 'user', 'proof', 'app/org.outpost.Proof/aarch64/stable'] 
+PASS ['installed', 'user'] 
+PASS ['updates', 'user'] 
+PASS ['update', 'user', 'app/org.outpost.Proof/aarch64/stable'] 
+PASS ['updates', 'user'] 
+PASS ['remove', 'user', 'app/org.outpost.Proof/aarch64/stable'] 
+PASS ['installed', 'user'] 
+PASS ['install', 'user', 'proof', 'app/../../bad'] 
+PASS signed install/reject/cancel/update/remove and inventory reconciliation
+PASS native installed inventory
+PASS native removal cancellation
+PASS native install/remove/confirmation/progress reconciliation
+PASS native sources
+PASS native search and typed Workspace launch intent
+PASS typed launch sandboxed editor under supervisor, NNP1, CapEff0
+PASS typed launch teardown sandboxed
+PASS typed launch ephemeral editor under supervisor, NNP1, CapEff0
+PASS typed launch teardown ephemeral

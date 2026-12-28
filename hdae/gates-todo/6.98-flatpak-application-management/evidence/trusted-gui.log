@@ -1,0 +1,41 @@
+Warning: Permanently added '[127.0.0.1]:2224' (ED25519) to the list of known hosts.
+
+Text Editor - Edit text files
+
+            ID: org.gnome.TextEditor
+           Ref: app/org.gnome.TextEditor/aarch64/stable
+          Arch: aarch64
+        Branch: stable
+       Version: 51.0
+       License: GPL-3.0-or-later
+        Origin: flathub
+    Collection: org.flathub.Stable
+  Installation: user
+Installed Size: 2.6 MB
+       Runtime: org.gnome.Platform/aarch64/51
+           Sdk: org.gnome.Sdk/aarch64/51
+
+        Commit: 7140864da12545692965872567115dce08e8a41551f5d6e0d0d85c7df696358c
+        Parent: d84e650b96b201b75043f70dedd842ab2749dbe48cf7e27f270487216f25a766
+       Subject: Merge pull request #56 from flathub/update-master-502031e (688c4b571983)
+          Date: 2026-11-08 08:12:28 +0000
+CASE profile=sandboxed mode=44
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=44 profile=sandboxed document mount ready; /dev/fuse removed
+PASS editor: supplied filename opened; app UID1000, NNP1, CapEff0 verified
+PASS real editor Open: selected file delivered, document contents verified
+PASS real editor Save As: destination created with exact expected content
+PASS constraints: root blocked, no FUSE device; document service prepared by trusted startup
+CASE profile=ephemeral mode=44
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=44 profile=ephemeral document mount ready; /dev/fuse removed
+PASS editor: supplied filename opened; app UID1000, NNP1, CapEff0 verified
+PASS real editor Open: selected file delivered, document contents verified
+PASS real editor Save As: destination created with exact expected content
+PASS constraints: root blocked, no FUSE device; document service prepared by trusted startup

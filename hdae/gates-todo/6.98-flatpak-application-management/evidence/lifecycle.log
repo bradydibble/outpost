@@ -1,0 +1,4 @@
+PASS signed discovery, cancellation, install and v1 launch
+PASS update changes deployment and preserves data
+PASS remove/reinstall retains data; unavailable remote returns failure without corrupting inventory
+Evidence scratch: /tmp/outpost-flatpak-lifecycle-07w1qq1u

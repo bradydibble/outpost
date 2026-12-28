@@ -449,10 +449,13 @@ impl Workspace {
         true
     }
 
-    pub fn set_fullscreen(&mut self, id: WindowId, enable: bool, target: Option<usize>) {
-        let Some(window) = self.windows.get(&id) else {
-            return;
-        };
+    pub fn set_fullscreen_on_monitor(
+        &mut self,
+        id: WindowId,
+        enable: bool,
+        target: Option<usize>,
+    ) -> Result<(), WorkspaceError> {
+        let window = self.windows.get(&id).ok_or(WorkspaceError::UnknownWindow)?;
         let monitor = target
             .filter(|&i| i < self.monitors.len())
             .unwrap_or(window.monitor);
@@ -474,9 +477,10 @@ impl Workspace {
             w.desktop = self.desktops[w.monitor];
         }
         self.bump();
+        Ok(())
     }
 
-    pub fn fullscreen(&self, id: WindowId) -> bool {
+    pub fn is_fullscreen(&self, id: WindowId) -> bool {
         self.windows
             .get(&id)
             .is_some_and(|w| w.fullscreen.is_some())
@@ -530,6 +534,11 @@ impl Workspace {
 
     pub fn floating_placement(&self, id: WindowId) -> Option<FloatingPlacement> {
         self.windows.get(&id).map(|window| window.placement)
+    }
+
+    /// Fullscreen retains the floating placement and tile tree for restoration.
+    pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) -> Result<(), WorkspaceError> {
+        self.set_fullscreen_on_monitor(id, fullscreen, None)
     }
 
     pub fn is_minimized(&self, id: WindowId) -> Option<bool> {
@@ -971,10 +980,10 @@ mod monitor_tests {
         ws.set_floating_placement(b, FloatingPlacement::Maximized)
             .unwrap();
         assert_eq!(ws.window_geometry(b), Some(right));
-        ws.set_fullscreen(b, true, Some(0));
+        ws.set_fullscreen_on_monitor(b, true, Some(0)).unwrap();
         assert_eq!(ws.window_geometry(b), Some(left));
         assert_eq!(ws.window_at(Point::new(10., 20.)), Some(b));
-        ws.set_fullscreen(b, false, None);
+        ws.set_fullscreen(b, false).unwrap();
         assert_eq!(ws.window_geometry(b), Some(right));
         ws.set_monitors(vec![("DP".into(), left)]);
         assert_eq!(ws.window_geometry(b), Some(ws.work_area()));
@@ -995,7 +1004,7 @@ fn local_desktops_preserve_other_monitors_and_window_state() {
     ws.map_window(y, Rect::new(900, 100, 200, 200)).unwrap();
     let p = Point::new(900., 100.);
     let original = ws.window_geometry(x);
-    ws.set_fullscreen(y, true, None);
+    ws.set_fullscreen(y, true).unwrap();
     assert!(ws.select_desktop(p, 2));
     assert_eq!(ws.window_geometry(y), None);
     assert_eq!(ws.focused(), None);

@@ -1,0 +1,4 @@
+   Compiling outpost-flatpak-api-probe v0.1.0 (/tmp/outpost-flatpak-a/hdae/gates-todo/6.98-flatpak-application-management/tools/api-probe)
+    Finished `dev` profile [unoptimized] target(s) in 1.96s
+     Running `hdae/gates-todo/6.98-flatpak-application-management/tools/api-probe/target/debug/outpost-flatpak-api-probe /tmp/outpost-flatpak-a/empty-installation`
+libflatpak Rust API: temporary installation and empty transaction constructed; no transaction run

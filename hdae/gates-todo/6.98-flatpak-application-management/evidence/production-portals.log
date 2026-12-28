@@ -1,0 +1,428 @@
+Warning: Permanently added '[127.0.0.1]:2224' (ED25519) to the list of known hosts.
+   Compiling outpost-workspace v0.1.0 (/tmp/production-src/crates/outpost-workspace)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running unittests src/lib.rs (crates/outpost-workspace/target/debug/build/outpost-workspace/46a6923e2734b033/out/outpost_workspace-46a6923e2734b033)
+
+running 38 tests
+test file_service::tests::hex_round_trip_and_limits_are_exact ... ok
+test file_service::tests::copy_preserves_files_and_directories_inside_the_authorized_scope ... ok
+test file_service::tests::move_and_bookmarks_stay_inside_the_authorized_scope ... ok
+test file_service::tests::response_preserves_non_utf8_names_and_bounded_errors ... ok
+test file_service::tests::scope_rejects_parent_escape_and_symlink_escape ... ok
+test file_service::tests::search_is_recursive_bounded_and_does_not_follow_symlinks ... ok
+test isolation::linux::tests::native_creation_os_control_child ... ignored, child of native_creation_os_controls
+test isolation::linux::tests::native_creation_os_controls ... ignored, requires root in a disposable Linux VM; child namespaces only
+test file_service::tests::locations_and_listing_are_real_sorted_and_hide_dotfiles ... ok
+test isolation::linux::tests::read_only_and_read_write_share_attributes_are_closed ... ok
+test isolation::tests::broker_and_root_network_combinations_are_explicit ... ok
+test isolation::tests::device_restrictions_force_a_mount_boundary_for_every_profile ... ok
+test isolation::tests::disabled_persistence_gives_host_access_an_ephemeral_root ... ok
+test isolation::tests::disposable_profiles_receive_private_process_and_writable_boundaries ... ok
+test isolation::tests::fuse_denial_keeps_root_blocked_and_masks_devices_in_every_profile ... ok
+test isolation::tests::host_default_uses_only_irreversible_privilege_blocking ... ok
+test isolation::tests::system_authority_restrictions_force_a_filtered_bus_boundary ... ok
+test isolation::tests::system_mutation_restrictions_force_mount_boundaries ... ok
+test isolation::linux::tests::system_bus_proxy_allows_only_services_backed_by_enabled_capabilities ... ok
+test network::linux::tests::resolver_configuration_fails_closed_without_a_routable_ipv4_server ... ok
+test network::linux::tests::resolvers_are_validated_deduplicated_and_bounded ... ok
+test network::linux::tests::stale_resource_names_are_exact_and_bounded ... ok
+test network::linux::tests::stale_table_lines_accept_only_fixed_outpost_ipv4_tables ... ok
+test portals::tests::service_identity_handoff_is_bounded_and_unambiguous ... ok
+test tests::application_protocol_is_an_enumeration_not_an_arbitrary_command ... ok
+test tests::desktop_launch_round_trip_accepts_only_bounded_desktop_ids ... ok
+test portals::linux::tests::bus_configuration_cannot_be_rewritten_or_truncated ... ok
+test tests::explicit_open_with_accepts_terminal_browser_and_editor ... ok
+test tests::file_query_protocol_is_bounded_and_typed ... ok
+test tests::launch_round_trip_transfers_exactly_one_owned_descriptor ... ok
+test tests::open_path_protocol_preserves_exact_bytes_and_rejects_empty_paths ... ok
+test tests::open_path_round_trip_transfers_only_the_wayland_socket ... ok
+test tests::file_query_round_trip_transfers_only_the_response_socket ... ok
+test tests::open_path_using_rejects_unbounded_or_command_like_application_ids ... ok
+test tests::open_path_with_round_trip_transfers_only_the_wayland_socket ... ok
+test tests::open_path_using_round_trip_transfers_the_compatible_application_id ... ok
+test tests::protocol_rejects_unknown_applications_versions_and_scales ... ok
+test tests::shutdown_round_trip_has_no_descriptor ... ok
+
+test result: ok. 36 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/bin/outpost-network-broker.rs (crates/outpost-workspace/target/debug/build/outpost-workspace/5a2579a24c946ae9/out/outpost_network_broker-5a2579a24c946ae9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/outpost-ptyxis-scope.rs (crates/outpost-workspace/target/debug/build/outpost-workspace/868d54bc9df8e271/out/outpost_ptyxis_scope-868d54bc9df8e271)
+
+running 1 test
+test tests::accepts_only_the_ptyxis_scope_shape ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/outpost-workspace-launcher.rs (crates/outpost-workspace/target/debug/build/outpost-workspace/c5abccc2d2357215/out/outpost_workspace_launcher-c5abccc2d2357215)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/outpost-workspace-supervisor.rs (crates/outpost-workspace/target/debug/build/outpost-workspace/8273d9cde8037624/out/outpost_workspace_supervisor-8273d9cde8037624)
+
+running 17 tests
+test tests::desktop_launch_requires_visible_outpost_application_configuration ... ok
+test tests::disposable_browser_uses_a_private_instance_on_the_named_session ... ok
+test tests::empty_text_content_and_text_named_files_use_editor_before_system_defaults ... ok
+test tests::every_application_receives_the_named_display_for_descendant_launches ... ok
+test tests::exact_path_commands_use_standard_openers_and_outpost_fallbacks ... ok
+test tests::explicit_file_targets_use_editor_and_workspace_browser_profiles ... ok
+test tests::first_host_browser_launch_establishes_a_workspace_instance ... ok
+test tests::gio_compatible_applications_include_default_registered_and_recommended_ids ... ok
+test tests::host_browser_receives_named_display_for_firefox_remote_helper ... ok
+test tests::host_terminal_keeps_the_normal_command_search_path ... ok
+test tests::mime_fallbacks_are_explicit_and_bounded ... ok
+test tests::private_appearance_settings_cover_gtk_and_supported_applications ... ok
+test tests::private_firefox_profile_inherits_display_scale_and_normal_density ... ok
+test tests::private_firefox_profiles_are_unique_and_follow_appearance ... ok
+test tests::private_terminal_uses_the_workspace_scope_adapter ... ok
+test tests::text_editor_uses_outpost_editor ... ok
+test tests::child_exit_reaps_and_shutdown_kills_daemonized_descendants ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+   Doc-tests outpost_workspace
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Checking outpost-workspace v0.1.0 (/tmp/production-src/crates/outpost-workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+   Compiling outpost-workspace v0.1.0 (/tmp/production-src/crates/outpost-workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.35s
+CASE production GUI sandboxed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:36.323: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+dbus-daemon[26]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=27 comm="/usr/libexec/xdg-desktop-portal-gtk" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+dbus-daemon[26]: Successfully activated service 'org.a11y.atspi.Registry'
+
+(/usr/libexec/xdg-desktop-portal:28): xdg-desktop-portal-WARNING **: 17:15:41.595: A backend call failed: Inhibiting other than idle not supported
+PASS editor: supplied filename opened; app UID1000, NNP1, CapEff0 verified
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:15:45.904: Unhandled parent window type 
+
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:15:45.904: Failed to associate portal window with parent window 
+error: invoking IsSupported() failed for remote volume monitor with dbus name org.gtk.vfs.UDisks2VolumeMonitor:: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.gtk.vfs.UDisks2VolumeMonitor was not provided by any .service files (g-dbus-error-quark, 2)
+
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.909: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.910: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.927: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.927: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.954: gdk_seat_get_pointer: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.954: gdk_device_get_window_at_position_double: assertion 'GDK_IS_DEVICE (device)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.954: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.954: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:45.954: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.691: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.693: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.693: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.698: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.699: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.699: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.699: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:48.699: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+error: org.gnome.TextEditor/*unspecified*/*unspecified* not installed
+
+(/usr/libexec/xdg-document-portal:4): GLib-CRITICAL **: 17:15:48.753: g_strchomp: assertion 'string != NULL' failed
+
+(/usr/libexec/xdg-desktop-portal:28): xdg-desktop-portal-WARNING **: 17:15:48.765: A backend call failed: Inhibiting other than idle not supported
+PASS real editor Open: selected file delivered, document contents verified
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:15:52.979: Unhandled parent window type 
+
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:15:52.979: Failed to associate portal window with parent window 
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:52.987: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:52.987: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_seat_get_pointer: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_device_get_window_at_position_double: assertion 'GDK_IS_DEVICE (device)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:53.005: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.255: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.258: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.259: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.268: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.268: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.268: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.268: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.268: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.269: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:56.269: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+error: org.gnome.TextEditor/*unspecified*/*unspecified* not installed
+
+(/usr/libexec/xdg-document-portal:4): GLib-CRITICAL **: 17:15:56.321: g_strchomp: assertion 'string != NULL' failed
+PASS real editor Save As: destination created with exact expected content
+PASS constraints: root blocked, no FUSE device; document service prepared by trusted startup
+CASE capability denial sandboxed
+
+(xdg-desktop-portal-gtk:13): Gdk-CRITICAL **: 17:15:59.125: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+dbus-daemon[12]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=13 comm="/usr/libexec/xdg-desktop-portal-gtk" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+dbus-daemon[12]: Successfully activated service 'org.a11y.atspi.Registry'
+PASS production FUSE denial: no device/document mount; private bus; root blocked
+CASE supervised service failure sandboxed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:59.309: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+dbus-daemon[26]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=27 comm="/usr/libexec/xdg-desktop-portal-gtk" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+dbus-daemon[26]: Successfully activated service 'org.a11y.atspi.Registry'
+outpost-workspace-supervisor: Workspace portal service exited; closing its application domain
+PASS supervisor detects service exit and tears down the domain
+CASE production GUI ephemeral
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:15:59.473: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(/usr/libexec/xdg-desktop-portal:28): xdg-desktop-portal-WARNING **: 17:15:59.482: Failed to create RealtimeKit proxy: Could not connect: No such file or directory
+dbus-daemon[26]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=27 comm="/usr/libexec/xdg-desktop-portal-gtk" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:15:59.492: error: Could not connect: No such file or directory
+
+dbus-daemon[26]: Successfully activated service 'org.a11y.atspi.Registry'
+
+(/usr/libexec/xdg-desktop-portal:28): xdg-desktop-portal-WARNING **: 17:16:04.685: A backend call failed: Inhibiting other than idle not supported
+PASS editor: supplied filename opened; app UID1000, NNP1, CapEff0 verified
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:16:09.016: Unhandled parent window type 
+
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:16:09.016: Failed to associate portal window with parent window 
+error: invoking IsSupported() failed for remote volume monitor with dbus name org.gtk.vfs.UDisks2VolumeMonitor:: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.gtk.vfs.UDisks2VolumeMonitor was not provided by any .service files (g-dbus-error-quark, 2)
+
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.020: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.038: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.038: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.066: gdk_seat_get_pointer: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.066: gdk_device_get_window_at_position_double: assertion 'GDK_IS_DEVICE (device)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.066: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.066: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:09.066: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.777: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.779: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.779: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.783: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.783: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.784: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.784: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:11.784: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+error: org.gnome.TextEditor/*unspecified*/*unspecified* not installed
+
+(/usr/libexec/xdg-document-portal:4): GLib-CRITICAL **: 17:16:11.785: g_strchomp: assertion 'string != NULL' failed
+
+(/usr/libexec/xdg-desktop-portal:28): xdg-desktop-portal-WARNING **: 17:16:11.867: A backend call failed: Inhibiting other than idle not supported
+PASS real editor Open: selected file delivered, document contents verified
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:16:16.063: Unhandled parent window type 
+
+
+(xdg-desktop-portal-gtk:27): xdg-desktop-portal-gtk-WARNING **: 17:16:16.063: Failed to associate portal window with parent window 
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.071: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.072: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_seat_get_pointer: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_device_get_window_at_position_double: assertion 'GDK_IS_DEVICE (device)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:16.089: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.344: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.347: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.348: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+error: org.gnome.TextEditor/*unspecified*/*unspecified* not installed
+
+(/usr/libexec/xdg-document-portal:4): GLib-CRITICAL **: 17:16:19.356: g_strchomp: assertion 'string != NULL' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.356: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.357: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.357: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.358: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.358: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.359: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(xdg-desktop-portal-gtk:27): Gdk-CRITICAL **: 17:16:19.359: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+PASS real editor Save As: destination created with exact expected content
+PASS constraints: root blocked, no FUSE device; document service prepared by trusted startup
+CASE capability denial ephemeral
+
+(xdg-desktop-portal-gtk:13): Gdk-CRITICAL **: 17:16:22.229: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(/usr/libexec/xdg-desktop-portal:14): xdg-desktop-portal-WARNING **: 17:16:22.231: Failed to create RealtimeKit proxy: Could not connect: No such file or directory
+dbus-daemon[12]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=13 comm="/usr/libexec/xdg-desktop-portal-gtk" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+
+(xdg-desktop-portal-gtk:13): xdg-desktop-portal-gtk-WARNING **: 17:16:22.248: error: Could not connect: No such file or directory
+
+dbus-daemon[12]: Successfully activated service 'org.a11y.atspi.Registry'
+PASS production FUSE denial: no device/document mount; private bus; root blocked
+CASE supervised service failure ephemeral
+
+(/usr/libexec/xdg-desktop-portal:29): xdg-desktop-portal-WARNING **: 17:16:22.347: Failed to create RealtimeKit proxy: Could not connect: No such file or directory
+
+(xdg-desktop-portal-gtk:28): Gdk-CRITICAL **: 17:16:22.350: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+outpost-workspace-supervisor: Workspace portal service exited; closing its application domain
+PASS supervisor detects service exit and tears down the domain
+CASE missing document executable
+outpost-workspace-launcher: No such file or directory (os error 2)
+PASS startup fails before application readiness

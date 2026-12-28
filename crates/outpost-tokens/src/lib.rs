@@ -651,8 +651,9 @@ pub fn runtime_path(name: &str) -> PathBuf {
     runtime_dir().join(name)
 }
 
+// Standard prefix/share layout also supports GTK_DATA_PREFIX inside Flatpak.
 pub fn gtk_theme_data_dir() -> PathBuf {
-    runtime_path("outpost-theme")
+    runtime_path("outpost-theme").join("share")
 }
 
 pub const fn gtk_theme_name(appearance: Appearance) -> &'static str {
@@ -930,6 +931,35 @@ pub fn shell_stylesheet() -> String {
          .outpost-applications-panel .outpost-tab {{ min-width: 68px; margin: 0 3px 0 0; border-radius: 7px 7px 0 0; }}\n\
          .outpost-applications-panel .outpost-tab:hover {{ background: rgba(255, 255, 255, 0.045); }}\n\
          .outpost-applications-panel .outpost-tab.active {{ background: rgba(247, 175, 71, 0.10); box-shadow: inset 0 -2px #f7af47; }}\n\
+         button.outpost-app-launcher {{ min-width:110px; min-height:108px; padding:16px 8px; background:transparent; border:1px solid transparent; border-radius:12px; box-shadow:none; }}\n\
+         button.outpost-app-launcher:hover, button.outpost-app-launcher:focus-visible {{ background:rgba(255,255,255,0.065); }}\n\
+         .outpost-app-actions {{ opacity:0; }}\n\
+         .outpost-app-tile:hover .outpost-app-actions, .outpost-app-tile:focus-within .outpost-app-actions {{ opacity:1; }}\n\
+         .outpost-app-actions button {{ min-width:24px; min-height:24px; padding:4px; background:transparent; border:none; box-shadow:none; }}\n\
+         .outpost-app-actions image {{ -gtk-icon-size:16px; }}\n\
+         .outpost-app-actions button:hover {{ background:rgba(255,255,255,0.10); }}\n\
+         .outpost-app-navigation {{ padding:3px; border-radius:10px; background:rgba(255,255,255,0.04); }}\n\
+         .outpost-app-navigation button {{ min-width:0; min-height:30px; padding:5px 14px; border:none; border-radius:7px; background:transparent; box-shadow:none; }}\n\
+         .outpost-app-navigation button.active {{ background:rgba(247,175,71,0.16); color:#f7af47; }}\n\
+         button.outpost-app-filter {{ min-width:0; min-height:28px; padding:4px 12px; border:none; border-radius:18px; background:transparent; box-shadow:none; }}\n\
+         button.outpost-app-filter.active {{ background:rgba(255,255,255,0.10); }}\n\
+         button.outpost-store-category {{ min-height:130px; padding:24px; border:1px solid rgba(255,255,255,0.08); border-radius:14px; background:rgba(255,255,255,0.025); box-shadow:none; }}\n\
+         button.outpost-store-category:hover, button.outpost-store-category.active {{ background:rgba(247,175,71,0.08); border-color:rgba(247,175,71,0.35); }}\n\
+         .outpost-category-heading {{ margin-top:12px; }}\n\
+         .outpost-storefront button.outpost-software-action {{ min-height:30px; min-width:0; padding:5px 12px; border-radius:8px; }}\n\
+         .outpost-storefront button.suggested-action {{ background:#f7af47; color:#101719; }}\n\
+         .outpost-storefront .outpost-tab {{ min-width:0; padding:6px 12px; background:transparent; }}\n\
+         .outpost-store-content {{ padding:8px 2px; }}\n\
+         .outpost-store-card {{ padding:12px; border-radius:12px; background:rgba(255,255,255,0.025); }}\n\
+         .outpost-store-card button.flat {{ padding:0; background:transparent; border:none; box-shadow:none; }}\n\
+         button.outpost-store-feature {{ padding:0; background:transparent; border:none; border-radius:12px; box-shadow:none; }}\n\
+         .outpost-store-feature-caption {{ padding:16px; background:linear-gradient(to bottom,transparent,rgba(0,0,0,0.85)); }}\n\
+         .outpost-store-feature-caption label {{ color:#fffaf4; }}\n\
+         .outpost-store-feature-caption .outpost-section-title {{ font-size:19px; }}\n\
+         .outpost-store-activity {{ padding:12px 0; border-top:1px solid rgba(255,255,255,0.12); }}\n\
+         .outpost-store-consent {{ padding:14px; border:1px solid rgba(247,175,71,0.35); border-radius:10px; }}\n\
+         .outpost-storefront progressbar trough {{ min-height:5px; }}\n\
+         .outpost-storefront progressbar progress {{ min-height:5px; background:#f7af47; }}\n\
          .outpost-application-results {{ margin-top: 12px; }}\n\
          .outpost-application-favorites-section {{ margin-top: 0; }}\n\
          .outpost-application-favorites {{ min-height: 96px; }}\n\

@@ -462,31 +462,6 @@ pub fn search_field(placeholder: &str) -> SearchEntry {
     search
 }
 
-pub fn card(icon: &str, title: &str, detail: &str) -> Button {
-    let content = GtkBox::new(Orientation::Vertical, 8);
-    content.set_halign(Align::Center);
-    content.set_valign(Align::Center);
-    let image = Image::from_icon_name(icon);
-    image.set_pixel_size(36);
-    content.append(&image);
-    let title_label = Label::new(Some(title));
-    title_label.add_css_class("outpost-card-title");
-    let detail_label = Label::new(Some(detail));
-    detail_label.add_css_class("outpost-card-detail");
-    detail_label.set_wrap(true);
-    detail_label.set_justify(gtk::Justification::Center);
-    content.append(&title_label);
-    if !detail.is_empty() {
-        content.append(&detail_label);
-    }
-
-    let button = Button::new();
-    button.add_css_class("outpost-card");
-    button.set_child(Some(&content));
-    button.set_size_request(153, 110);
-    button
-}
-
 pub fn section_title(text: &str) -> Label {
     let title = Label::new(Some(text));
     title.add_css_class("outpost-section-title");

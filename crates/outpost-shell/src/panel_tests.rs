@@ -507,3 +507,89 @@ fn global_panel_refits_when_logical_output_changes() {
     window.close();
     settle();
 }
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
+fn applications_use_equal_full_width_tiles_and_reset_favorites() {
+    gtk::init().unwrap();
+    let control = || {
+        ui::panel_button(
+            901,
+            "folder-symbolic",
+            "Fixture",
+            &GtkBox::new(Orientation::Vertical, 0),
+        )
+    };
+    let (panel, _) = applications_panel(901, &control(), &control(), &control());
+    let window = show(&panel);
+    let button = |name: &str| {
+        descendants(panel.upcast_ref())
+            .into_iter()
+            .find_map(|w| {
+                w.downcast::<Button>()
+                    .ok()
+                    .filter(|b| b.label().as_deref() == Some(name))
+            })
+            .unwrap()
+    };
+    assert!(button("Favorites").has_css_class("active"));
+    button("All").emit_clicked();
+    settle();
+    let flow = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::FlowBox>().ok())
+        .unwrap();
+    let mut children = Vec::new();
+    let mut child = flow.first_child();
+    while let Some(c) = child {
+        children.push(c.clone());
+        child = c.next_sibling();
+    }
+    assert!(button("Favorites").has_css_class("outpost-app-filter"));
+    assert!(button("Your apps").has_css_class("outpost-nav-button"));
+    let widgets = descendants(flow.upcast_ref());
+    assert!(!widgets.iter().any(|w| w.is::<gtk::MenuButton>()));
+    assert!(
+        widgets
+            .iter()
+            .any(|w| w
+                .clone()
+                .downcast::<Button>()
+                .is_ok_and(|b| b.tooltip_text().as_deref()
+                    == Some("Managed by the operating system")
+                    && !b.is_sensitive()))
+    );
+    assert!(widgets.iter().any(|w| {
+        w.clone()
+            .downcast::<Button>()
+            .is_ok_and(|b| b.tooltip_text().as_deref() == Some("Add to favorites"))
+    }));
+    assert!(children.len() >= 6);
+    let width = children[0].width();
+    assert!(children.iter().all(|c| (c.width() - width).abs() <= 1));
+    let row: Vec<_> = children
+        .iter()
+        .filter(|c| c.allocation().y() == children[0].allocation().y())
+        .collect();
+    let last = row.last().unwrap().allocation();
+    assert!(
+        flow.width() - last.x() - last.width() < 16,
+        "grid leaves unused width"
+    );
+    window.set_visible(false);
+    window.present();
+    settle();
+    assert!(button("Favorites").has_css_class("active"));
+    let search = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    search.set_text("terminal");
+    settle();
+    assert!(descendants(panel.upcast_ref()).iter().any(|w| {
+        w.clone()
+            .downcast::<Label>()
+            .is_ok_and(|l| l.text() == "Terminal")
+    }));
+    window.close();
+}

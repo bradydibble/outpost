@@ -1,4 +1,54 @@
-//! Shared, bounded global idle and hot-corner preferences.
+/// Kernel suspend-to-RAM selection. Hibernation is deliberately excluded.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SleepMode {
+    System,
+    #[default]
+    Deep,
+    Light,
+}
+impl SleepMode {
+    pub const ALL: [Self; 3] = [Self::System, Self::Deep, Self::Light];
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Deep => "deep",
+            Self::Light => "s2idle",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System default",
+            Self::Deep => "Deep sleep",
+            Self::Light => "Light sleep",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.id() == value)
+    }
+    pub fn supported(self, available: &str) -> bool {
+        self == Self::System
+            || available
+                .split_whitespace()
+                .any(|word| word.trim_matches(['[', ']']) == self.id())
+    }
+    pub fn resolve(self, available: &str, original: &str) -> Result<String, &'static str> {
+        let requested = if self == Self::System {
+            original
+        } else {
+            self.id()
+        };
+        if !matches!(requested, "deep" | "s2idle" | "shallow")
+            || !available
+                .split_whitespace()
+                .any(|word| word.trim_matches(['[', ']']) == requested)
+        {
+            return Err("Selected sleep mode is not supported by this system.");
+        }
+        Ok(requested.to_owned())
+    }
+}
+
+// Shared, bounded global idle and hot-corner preferences.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CornerAction {
     #[default]
@@ -64,6 +114,7 @@ pub const CORNERS: [(&str, &str); 4] = [
 ];
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Settings {
+    pub sleep_mode: SleepMode,
     pub corners: [CornerAction; 4],
     pub dwell_seconds: u32,
     pub display_sleep_seconds: Option<u32>,
@@ -73,6 +124,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            sleep_mode: SleepMode::Deep,
             corners: [CornerAction::None; 4],
             dwell_seconds: 2,
             display_sleep_seconds: Some(1800),
@@ -105,6 +157,9 @@ impl Settings {
     }
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), &'static str> {
         match key {
+            "sleep-mode" => {
+                self.sleep_mode = SleepMode::parse(value).ok_or("Invalid sleep mode.")?
+            }
             "hot-corner-dwell-seconds" => {
                 self.dwell_seconds = value
                     .parse::<u32>()
@@ -134,7 +189,8 @@ impl Settings {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "hot-corner-dwell-seconds={}\ndisplay-sleep-seconds={}\nsleep-ac-seconds={}\nsleep-battery-seconds={}\n",
+            "sleep-mode={}\nhot-corner-dwell-seconds={}\ndisplay-sleep-seconds={}\nsleep-ac-seconds={}\nsleep-battery-seconds={}\n",
+            self.sleep_mode.id(),
             self.dwell_seconds,
             timeout_label(self.display_sleep_seconds),
             timeout_label(self.sleep_ac_seconds),
@@ -146,9 +202,102 @@ impl Settings {
         text
     }
 }
+/// Reapply and verify on every request. The caller owns privilege and fixed paths.
+pub fn apply_sleep_mode(
+    mode: SleepMode,
+    original: &str,
+    mut read: impl FnMut() -> std::io::Result<String>,
+    mut write: impl FnMut(&str) -> std::io::Result<()>,
+) -> std::io::Result<String> {
+    let requested = mode
+        .resolve(&read()?, original)
+        .map_err(std::io::Error::other)?;
+    write(&requested)?;
+    if !read()?
+        .split_whitespace()
+        .any(|word| word == format!("[{requested}]"))
+    {
+        return Err(std::io::Error::other(
+            "Kernel did not select the requested sleep mode.",
+        ));
+    }
+    Ok(requested)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sleep_mode_defaults_and_roundtrips() {
+        assert_eq!(
+            Settings::parse("sleep-ac-seconds=600").sleep_mode,
+            SleepMode::Deep
+        );
+        for mode in SleepMode::ALL {
+            let mut s = Settings::default();
+            s.set("sleep-mode", mode.id()).unwrap();
+            assert_eq!(Settings::parse(&s.serialize()), s);
+        }
+        assert!(Settings::default().set("sleep-mode", "hibernate").is_err());
+        assert_eq!(
+            SleepMode::System
+                .resolve("s2idle [deep]", "s2idle")
+                .unwrap(),
+            "s2idle"
+        );
+        assert!(!SleepMode::Deep.supported("[s2idle]"));
+    }
+    #[test]
+    fn every_sleep_reapplies_and_verifies_even_after_external_change() {
+        use std::cell::RefCell;
+        let state = RefCell::new("[s2idle] deep".to_owned());
+        let writes = RefCell::new(Vec::new());
+        for _ in 0..2 {
+            apply_sleep_mode(
+                SleepMode::Deep,
+                "s2idle",
+                || Ok(state.borrow().clone()),
+                |value| {
+                    writes.borrow_mut().push(value.to_owned());
+                    *state.borrow_mut() = "s2idle [deep]".into();
+                    Ok(())
+                },
+            )
+            .unwrap();
+            *state.borrow_mut() = "[s2idle] deep".into();
+        }
+        assert_eq!(*writes.borrow(), ["deep", "deep"]);
+    }
+    #[test]
+    fn unavailable_denied_and_unverified_modes_fail() {
+        assert!(
+            apply_sleep_mode(
+                SleepMode::Deep,
+                "s2idle",
+                || Ok("[s2idle]".into()),
+                |_| panic!("unsupported mode must not be written")
+            )
+            .is_err()
+        );
+        assert!(
+            apply_sleep_mode(
+                SleepMode::Deep,
+                "s2idle",
+                || Ok("[s2idle] deep".into()),
+                |_| Err(std::io::Error::other("denied"))
+            )
+            .is_err()
+        );
+        assert!(
+            apply_sleep_mode(
+                SleepMode::Deep,
+                "s2idle",
+                || Ok("[s2idle] deep".into()),
+                |_| Ok(())
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn defaults_bounds_and_roundtrip() {
         let mut s = Settings::default();

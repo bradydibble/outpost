@@ -54,6 +54,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?;
     let child_events = child_exit_events()?;
     let file_scope = FileScope::from_environment(policy.shares())?;
+    let portal_pids = outpost_workspace::portals::parse_service_pids(
+        &env::var(outpost_workspace::portals::SERVICE_PIDS_ENV).unwrap_or_default(),
+    )?;
     let mut children = Vec::new();
     let mut launch_sequence = 0_u64;
     let mut host_browser_instance = None;
@@ -62,6 +65,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         let reaped = reap_finished(&mut children)?;
+        if reaped.iter().any(|pid| portal_pids.contains(pid)) {
+            shutdown_children(&mut children)?;
+            return Err("Workspace portal service exited; closing its application domain".into());
+        }
         if host_browser_instance.is_some_and(|pid| reaped.contains(&pid)) {
             host_browser_instance = None;
         }
@@ -114,6 +121,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     host_browser_instance = Some(child.id());
                 }
                 children.push(child);
+            }
+            SupervisorRequest::LaunchFlatpak(request) => {
+                let socket = received
+                    .wayland_socket
+                    .ok_or("Flatpak launch omitted Wayland socket")?;
+                set_close_on_exec(socket.as_raw_fd())?;
+                let mut command = Command::new("flatpak");
+                command.arg("run").arg(format!("--{}", request.scope));
+                configure_flatpak_theme(
+                    &mut command,
+                    &outpost_tokens::gtk_theme_data_dir(),
+                    env::var("GTK_THEME").ok().as_deref(),
+                );
+                command.arg(&request.reference);
+                children.push(spawn_path_command(
+                    command,
+                    policy.profile().is_disposable(),
+                    request.application_scale_percent,
+                    request.appearance,
+                    socket.as_raw_fd(),
+                    wayland_display.as_deref(),
+                )?);
             }
             SupervisorRequest::LaunchDesktop(request) => {
                 launch_sequence = launch_sequence.wrapping_add(1);
@@ -501,6 +530,28 @@ fn spawn_path_with(
     )
 }
 
+// Flatpak resets XDG_DATA_DIRS. Use GTK's theme prefix without replacing its
+// runtime/app search paths or exposing other Workspace themes and runtime files.
+fn configure_flatpak_theme(command: &mut Command, data_dir: &std::path::Path, theme: Option<&str>) {
+    let Some(theme) = theme.filter(|name| {
+        name.strip_prefix("Outpost-Workspace-")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+    }) else {
+        return;
+    };
+    let Some(prefix) = data_dir.parent() else {
+        return;
+    };
+    let directory = data_dir.join("themes").join(theme);
+    if !directory.join("gtk-3.0/gtk.css").is_file() {
+        return;
+    }
+    command
+        .arg(format!("--filesystem={}:ro", directory.display()))
+        .arg(format!("--env=GTK_DATA_PREFIX={}", prefix.display()))
+        .arg(format!("--env=GTK_THEME={theme}"));
+}
+
 fn spawn_path_command(
     mut command: Command,
     private_runtime: bool,
@@ -534,6 +585,12 @@ fn spawn_path_command(
     if private_runtime {
         command.env("GSETTINGS_BACKEND", "keyfile");
     }
+    // Flatpak owns the nested sandbox's descriptors. Its Wayland permission
+    // exposes the existing Workspace-named socket; do not pass an invalid fd.
+    if command.get_program() == "flatpak" {
+        command.env_remove("WAYLAND_SOCKET");
+    }
+
     command
         .process_group(0)
         .stdin(Stdio::null())
@@ -1091,6 +1148,42 @@ fn signal_process_group(pid: u32, signal: i32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatpak_theme_exposes_only_selected_generated_theme() {
+        let root =
+            std::env::temp_dir().join(format!("outpost-flatpak-theme-{}", std::process::id()));
+        let data = root.join("share");
+        let theme = data.join("themes/Outpost-Workspace-2");
+        fs::create_dir_all(theme.join("gtk-3.0")).unwrap();
+        fs::write(theme.join("gtk-3.0/gtk.css"), "window { color: red; }").unwrap();
+        let mut command = Command::new("flatpak");
+        configure_flatpak_theme(&mut command, &data, Some("Outpost-Workspace-2"));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                format!("--filesystem={}:ro", theme.display()),
+                format!("--env=GTK_DATA_PREFIX={}", root.display()),
+                "--env=GTK_THEME=Outpost-Workspace-2".to_string(),
+            ]
+        );
+        for name in [
+            None,
+            Some("Adwaita"),
+            Some("Outpost-Workspace-"),
+            Some("Outpost-Workspace-../2"),
+            Some("Outpost-Workspace-3"),
+        ] {
+            let mut command = Command::new("flatpak");
+            configure_flatpak_theme(&mut command, &data, name);
+            assert_eq!(command.get_args().count(), 0);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn desktop_launch_requires_visible_outpost_application_configuration() {

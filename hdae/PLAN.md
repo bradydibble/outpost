@@ -164,3 +164,22 @@ Gate 1 establishes the standalone Outpost repository on local `main`. Before
 implementation of any later gate, its dedicated branch, intended base, commit
 sequence, and pull request intent must be confirmed and recorded. No push,
 merge, close, release, or publication is implied by this plan.
+
+## Flatpak application-management workstream
+
+[Turnkey Flatpak application management](gates-todo/6.98-flatpak-application-management/GATE.md)
+follows the merged session/Workspace/shell foundations and precedes integrated
+alpha acceptance. The owner approved preparation on a dedicated branch for a
+future PR. Architecture/policy alignment precedes an integration proof; human
+review of that proof precedes full native UI implementation, followed by clean
+installation and final human acceptance. Deferred portal mediation and privileged
+transaction work require explicit scope reconciliation, not implicit activation.
+The gate manifest owns tasks, acceptance mapping and outstanding choices.
+
+## Workspace local-process investigation withdrawn
+
+Owner clarified that the owning host user is trusted with Workspace access.
+The 6.975 host-to-Workspace investigation used the wrong threat-model assumption;
+it is stopped and no longer blocks Flatpak. Preserve its record as superseded,
+not as a passed security gate. Continue 6.98 B with Workspace-to-host confinement
+and the approved default-on, administrator-restrictable FUSE capability.

@@ -300,6 +300,9 @@ impl View {
                 }
                 let click = gtk::GestureClick::new();
                 click.set_button(gdk::BUTTON_SECONDARY);
+                // Handle secondary presses before GtkButton's own gesture can
+                // claim the sequence, including repeated clicks without motion.
+                click.set_propagation_phase(gtk::PropagationPhase::Capture);
                 {
                     let view = Rc::clone(self);
                     click.connect_pressed(move |gesture, _, _, _| {

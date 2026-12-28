@@ -551,6 +551,40 @@ pub struct Focus {
 }
 impl Art {
     pub fn paint(&self, c: &Context, g: &Game, l: Layout, f: &Focus, t: f64) {
+        let width = l.edge * 2. + 6. * l.pitch + l.w;
+        if width <= 0.
+            || l.canvas_height <= 0.
+            || !width.is_finite()
+            || !l.canvas_height.is_finite()
+        {
+            return;
+        }
+        if g.board.won() {
+            // Keep the animated transforms and glows off GTK's recording target.
+            // Each published frame owns its pixels; GTK may retain older frames.
+            let (sx, sy) = c.target().device_scale();
+            let image = ImageSurface::create(
+                cairo::Format::ARgb32,
+                (width * sx).ceil() as i32,
+                (l.canvas_height * sy).ceil() as i32,
+            )
+            .unwrap();
+            image.set_device_scale(sx, sy);
+            {
+                let frame = Context::new(&image).unwrap();
+                self.paint_frame(&frame, g, l, f, t);
+            }
+            c.save().unwrap();
+            c.rectangle(0., 0., width, l.canvas_height);
+            c.clip();
+            c.set_source_surface(&image, 0., 0.).unwrap();
+            c.paint().unwrap();
+            c.restore().unwrap();
+        } else {
+            self.paint_frame(c, g, l, f, t);
+        }
+    }
+    fn paint_frame(&self, c: &Context, g: &Game, l: Layout, f: &Focus, t: f64) {
         let frame = f.flight.as_ref().and_then(Flight::frame);
         let b = frame.as_ref().map_or(&g.board, |m| m.to);
         let width = l.edge * 2. + 6. * l.pitch + l.w;

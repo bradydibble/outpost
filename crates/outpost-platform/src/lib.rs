@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod flatpak;
 pub mod idle;
 pub mod shortcuts;
 
@@ -656,6 +657,13 @@ fn discover_selinux_from(
         }
         Err(error) => return Err(error),
     };
+    let process_context = std::fs::read_to_string(context_path)?;
+    let process_context = process_context.trim().trim_end_matches('\0').trim_end();
+    // Until a policy is loaded, the kernel gives every process this label and
+    // allows everything.
+    if !enforcing && process_context == "kernel" {
+        return Ok(SelinuxState::disabled());
+    }
     let config = std::fs::read_to_string(config_path)?;
     let policy_name = config.lines().find_map(|line| {
         let line = line.trim();
@@ -665,8 +673,6 @@ fn discover_selinux_from(
             .filter(|(key, _)| key.trim() == "SELINUXTYPE")
             .and_then(|(_, value)| parse_policy_name(value.trim()).ok().flatten())
     });
-    let process_context = std::fs::read_to_string(context_path)?;
-    let process_context = process_context.trim().trim_end_matches('\0').trim_end();
     if policy_name.is_none()
         || process_context.is_empty()
         || process_context.len() > 1024
@@ -734,6 +740,7 @@ impl NetworkAccess {
 pub enum WorkspaceCapability {
     AccountManagement,
     Camera,
+    Fuse,
     Keybindings,
     Microphone,
     NetworkConfiguration,
@@ -752,9 +759,10 @@ pub enum WorkspaceCapability {
 }
 
 impl WorkspaceCapability {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::AccountManagement,
         Self::Camera,
+        Self::Fuse,
         Self::Keybindings,
         Self::Microphone,
         Self::NetworkConfiguration,
@@ -776,6 +784,7 @@ impl WorkspaceCapability {
         match value {
             "account-management" => Some(Self::AccountManagement),
             "camera" => Some(Self::Camera),
+            "fuse" => Some(Self::Fuse),
             "keybindings" => Some(Self::Keybindings),
             "microphone" => Some(Self::Microphone),
             "network-configuration" => Some(Self::NetworkConfiguration),
@@ -799,6 +808,7 @@ impl WorkspaceCapability {
         match self {
             Self::AccountManagement => "account-management",
             Self::Camera => "camera",
+            Self::Fuse => "fuse",
             Self::Keybindings => "keybindings",
             Self::Microphone => "microphone",
             Self::NetworkConfiguration => "network-configuration",
@@ -831,6 +841,10 @@ pub const fn workspace_os_capability_control(
         WorkspaceCapability::Camera => Some((
             "Camera devices",
             "Expose video device nodes to this Workspace.",
+        )),
+        WorkspaceCapability::Fuse => Some((
+            "Allow FUSE mounts",
+            "Enable Workspace-managed document mounts for application file dialogs. Does not grant root access or arbitrary mount authority.",
         )),
         WorkspaceCapability::Microphone => Some((
             "Audio devices and services",
@@ -1943,6 +1957,46 @@ mod tests {
     }
 
     #[test]
+    fn fuse_defaults_on_but_explicit_workspace_and_admin_denials_survive_roundtrip() {
+        let requested = WorkspacePolicy::new(WorkspaceId::new(1).unwrap());
+        assert!(MachinePolicy::default().capability_allowed(WorkspaceCapability::Fuse));
+        assert!(
+            requested
+                .clone()
+                .seal()
+                .unwrap()
+                .capability_allowed(WorkspaceCapability::Fuse)
+        );
+        let denied = requested
+            .clone()
+            .with_capability_disabled(WorkspaceCapability::Fuse)
+            .seal()
+            .unwrap();
+        assert!(
+            !WorkspacePolicy::parse(denied.canonical())
+                .unwrap()
+                .capability_allowed(WorkspaceCapability::Fuse)
+        );
+        let mut admin = MachinePolicy::default();
+        admin
+            .allowed_capabilities
+            .remove(&WorkspaceCapability::Fuse);
+        let admin = MachinePolicy::parse(&admin.canonical()).unwrap();
+        assert_eq!(
+            admin.capability_source(&requested, WorkspaceCapability::Fuse),
+            CapabilityRestrictionSource::Administrator
+        );
+        assert!(
+            !admin
+                .restrict(requested)
+                .unwrap()
+                .seal()
+                .unwrap()
+                .capability_allowed(WorkspaceCapability::Fuse)
+        );
+    }
+
+    #[test]
     fn legacy_machine_and_workspace_policies_upgrade_without_granting_new_authority() {
         let legacy_machine = "version=1\nallowed-profiles=sandboxed\nallow-root=no\nallow-network=no\nallow-read-write-shares=no\nrequire-selinux-enforcing=yes\nrequired-selinux-policy=mls\n";
         let machine = MachinePolicy::parse(legacy_machine).unwrap();
@@ -2153,6 +2207,22 @@ mod tests {
             permissive.satisfies(&required),
             Err(ContractError::SelinuxRequirementNotMet)
         );
+
+        // No policy was ever loaded: a distribution without SELinux.
+        std::fs::remove_file(&config).unwrap();
+        assert!(discover_selinux_from(&enforce, &config, &context).is_err());
+        std::fs::write(&context, "kernel\0").unwrap();
+        let unused = discover_selinux_from(&enforce, &config, &context).unwrap();
+        assert_eq!(unused, SelinuxState::disabled());
+        assert!(unused.satisfies(&required).is_err());
+        std::fs::write(&config, "SELINUX=permissive\nSELINUXTYPE=mls\n").unwrap();
+        assert_eq!(
+            discover_selinux_from(&enforce, &config, &context).unwrap(),
+            SelinuxState::disabled()
+        );
+        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&enforce, "1\n").unwrap();
+        assert!(discover_selinux_from(&enforce, &config, &context).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

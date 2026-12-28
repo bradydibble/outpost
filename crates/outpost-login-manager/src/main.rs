@@ -66,7 +66,17 @@ mod linux {
         if unsafe { libc::geteuid() } != 0 {
             return Err("OLM must run as root".into());
         }
+        match std::env::args().nth(1).as_deref() {
+            Some("--prepare-sleep") => {
+                return outpost_login_manager::sleep::prepare().map_err(Into::into);
+            }
+            Some(_) => return Err("unknown login-manager argument".into()),
+            None => {}
+        }
         fs::create_dir_all("/run/outpost")?;
+        if let Err(error) = outpost_login_manager::sleep::capture_default() {
+            log_event("sleep-default-unavailable", &error.to_string());
+        }
         remove_socket()?;
         match cleanup_recorded_session(Path::new(ACTIVE_SESSION_PATH)) {
             Ok(Some(record)) => log_event(
@@ -734,6 +744,11 @@ mod linux {
             start_time: process_start_time(child.id())?,
         };
         write_active_session(Path::new(ACTIVE_SESSION_PATH), &record)?;
+        if let Err(error) =
+            outpost_login_manager::sleep::configure_session(&record, login.identity())
+        {
+            log_event("sleep-preferences-unavailable", &error.to_string());
+        }
         log_event(
             "session-started",
             &format!(

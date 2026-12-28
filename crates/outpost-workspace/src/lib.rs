@@ -14,6 +14,7 @@ use outpost_platform::SealedWorkspacePolicy;
 pub mod file_service;
 pub mod isolation;
 pub mod network;
+pub mod portals;
 
 pub const WORKSPACE_RUNTIME_PROTOCOL_VERSION: u16 = 2;
 const MAX_MESSAGE_BYTES: usize = 16 * 1024;
@@ -87,6 +88,37 @@ pub struct LaunchRequest {
     pub application: ApplicationLaunch,
     pub application_scale_percent: u16,
     pub appearance: ApplicationAppearance,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FlatpakLaunchRequest {
+    pub scope: String,
+    pub reference: String,
+    pub application_scale_percent: u16,
+    pub appearance: ApplicationAppearance,
+}
+impl FlatpakLaunchRequest {
+    pub fn new(
+        scope: String,
+        reference: String,
+        application_scale_percent: u16,
+        appearance: ApplicationAppearance,
+    ) -> Result<Self, ProtocolError> {
+        if !outpost_platform::flatpak::valid_scope(&scope)
+            || !outpost_platform::flatpak::valid_ref(&reference)
+        {
+            return Err(ProtocolError::UnknownApplication);
+        }
+        if !(85..=115).contains(&application_scale_percent) {
+            return Err(ProtocolError::InvalidScale);
+        }
+        Ok(Self {
+            scope,
+            reference,
+            application_scale_percent,
+            appearance,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,6 +279,7 @@ impl LaunchRequest {
 pub enum SupervisorRequest {
     Launch(LaunchRequest),
     LaunchDesktop(DesktopLaunchRequest),
+    LaunchFlatpak(FlatpakLaunchRequest),
     FileQuery(FileQuery),
     OpenPath(OpenPathRequest),
     OpenPathWith(OpenPathWithRequest),
@@ -262,6 +295,13 @@ impl SupervisorRequest {
                 request.application.label(),
                 request.application_scale_percent,
                 request.appearance.label(),
+            ),
+            Self::LaunchFlatpak(request) => format!(
+                "v{WORKSPACE_RUNTIME_PROTOCOL_VERSION} launch-flatpak {} {} {} {}",
+                request.scope,
+                request.reference,
+                request.application_scale_percent,
+                request.appearance.label()
             ),
             Self::LaunchDesktop(request) => format!(
                 "v{WORKSPACE_RUNTIME_PROTOCOL_VERSION} launch-desktop {} {} {}",
@@ -315,6 +355,22 @@ impl SupervisorRequest {
                     application,
                     scale,
                     appearance,
+                )?))
+            }
+            [
+                version,
+                "launch-flatpak",
+                scope,
+                reference,
+                scale,
+                appearance,
+            ] if *version == format!("v{WORKSPACE_RUNTIME_PROTOCOL_VERSION}") => {
+                Ok(Self::LaunchFlatpak(FlatpakLaunchRequest::new(
+                    (*scope).to_owned(),
+                    (*reference).to_owned(),
+                    scale.parse().map_err(|_| ProtocolError::InvalidScale)?,
+                    ApplicationAppearance::parse(appearance)
+                        .ok_or(ProtocolError::InvalidAppearance)?,
                 )?))
             }
             [version, "launch-desktop", application_id, scale, appearance]
@@ -477,6 +533,18 @@ impl SupervisorChannel {
         )
     }
 
+    pub fn send_launch_flatpak(
+        &self,
+        request: FlatpakLaunchRequest,
+        wayland_socket: RawFd,
+    ) -> io::Result<()> {
+        send_record(
+            self.socket.as_raw_fd(),
+            SupervisorRequest::LaunchFlatpak(request),
+            Some(wayland_socket),
+        )
+    }
+
     pub fn send_shutdown(&self) -> io::Result<()> {
         send_record(self.socket.as_raw_fd(), SupervisorRequest::Shutdown, None)
     }
@@ -545,6 +613,23 @@ impl WorkspaceSupervisor {
         wayland_display: &OsStr,
         gtk_theme: &OsStr,
     ) -> io::Result<Self> {
+        // Create the empty account store as the unprivileged session user before
+        // private domains bind it. Later installs then appear in existing domains.
+        let store = std::env::var_os("FLATPAK_USER_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("XDG_DATA_HOME")
+                    .map(|p| std::path::PathBuf::from(p).join("flatpak"))
+            })
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|p| std::path::PathBuf::from(p).join(".local/share/flatpak"))
+            })
+            .ok_or_else(|| io::Error::other("Account home unavailable"))?;
+        if !store.is_absolute() {
+            return Err(io::Error::other("Invalid Flatpak store path"));
+        }
+        std::fs::create_dir_all(store)?;
         let (parent, child_channel) = SupervisorChannel::pair()?;
         let (mut readiness, child_readiness) = UnixStream::pair()?;
         clear_close_on_exec(child_channel.as_raw_fd())?;
@@ -614,6 +699,14 @@ impl WorkspaceSupervisor {
         wayland_socket: RawFd,
     ) -> io::Result<()> {
         self.channel.send_launch_desktop(request, wayland_socket)
+    }
+
+    pub fn launch_flatpak(
+        &self,
+        request: FlatpakLaunchRequest,
+        wayland_socket: RawFd,
+    ) -> io::Result<()> {
+        self.channel.send_launch_flatpak(request, wayland_socket)
     }
 
     pub fn file_query(&self, query: FileQuery, response_socket: RawFd) -> io::Result<()> {
@@ -806,6 +899,7 @@ fn receive_record(socket: RawFd) -> Result<ReceivedRequest, ReceiveError> {
         (
             SupervisorRequest::Launch(_)
             | SupervisorRequest::LaunchDesktop(_)
+            | SupervisorRequest::LaunchFlatpak(_)
             | SupervisorRequest::OpenPath(_)
             | SupervisorRequest::OpenPathWith(_)
             | SupervisorRequest::OpenPathUsing(_),
@@ -823,6 +917,7 @@ fn receive_record(socket: RawFd) -> Result<ReceivedRequest, ReceiveError> {
         (
             SupervisorRequest::Launch(_)
             | SupervisorRequest::LaunchDesktop(_)
+            | SupervisorRequest::LaunchFlatpak(_)
             | SupervisorRequest::OpenPath(_)
             | SupervisorRequest::OpenPathWith(_)
             | SupervisorRequest::OpenPathUsing(_),
@@ -903,6 +998,37 @@ mod tests {
     use std::{fs::File, os::fd::AsRawFd};
 
     use super::*;
+
+    #[test]
+    fn flatpak_launch_roundtrips_and_rejects_untrusted_fields() {
+        let request = FlatpakLaunchRequest::new(
+            "user".into(),
+            "app/org.gnome.TextEditor/aarch64/stable".into(),
+            100,
+            ApplicationAppearance::Dark,
+        )
+        .unwrap();
+        let record = SupervisorRequest::LaunchFlatpak(request);
+        assert_eq!(
+            SupervisorRequest::parse(&record.clone().encode()).unwrap(),
+            record
+        );
+        for (scope, reference) in [
+            ("--command=sh", "app/org.example.App/aarch64/stable"),
+            ("user", "app/org.example.App/aarch64/.."),
+            ("user", "org.example.App"),
+        ] {
+            assert!(
+                FlatpakLaunchRequest::new(
+                    scope.into(),
+                    reference.into(),
+                    100,
+                    ApplicationAppearance::Dark
+                )
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn launch_round_trip_transfers_exactly_one_owned_descriptor() {

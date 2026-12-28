@@ -1,0 +1,67 @@
+Warning: Permanently added '[127.0.0.1]:2224' (ED25519) to the list of known hosts.
+CASE profile=sandboxed mode=41
+probe: isolation applied
+probe: PID namespace ready
+PASS editor: supplied filename opened and content verified
+CONFIRMED LIMITATION: no portals -> OpenFile request, ServiceUnknown, no chooser
+PASS constraints: no document service/mount/FUSE; root blocked
+CASE profile=sandboxed mode=42
+probe: isolation applied
+probe: PID namespace ready
+PASS editor: supplied filename opened and content verified
+CONFIRMED LIMITATION: chooser opens, selected file not delivered; Documents registration fails
+CONFIRMED LIMITATION: Save As selection fails Documents registration; output absent
+(/usr/libexec/xdg-desktop-portal:10): xdg-desktop-portal-WARNING **: 16:50:46.987: Failed to register file:///home/outpost/choose.txt: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Documents was not provided by any .service files
+(/usr/libexec/xdg-desktop-portal:10): xdg-desktop-portal-WARNING **: 16:50:54.535: Failed to register file:///home/outpost/saved.txt: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Documents was not provided by any .service files
+PASS constraints: no document service/mount/FUSE; root blocked
+CASE profile=sandboxed mode=43
+probe: isolation applied
+probe: PID namespace ready
+Firefox diagnostics: [2] Sandbox: CanCreateUserNamespace() clone() failure: EPERM
+*** You are running in headless mode.
+
+** (process:11): WARNING **: 16:50:57.547: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:50:57.647: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:50:57.685: Failed to connect to bus: Could not connect: No such file or directory
+
+PASS Firefox: local HTML rendered expected background; PNG saved; no portal/FUSE
+CASE profile=ephemeral mode=41
+probe: isolation applied
+probe: PID namespace ready
+PASS editor: supplied filename opened and content verified
+CONFIRMED LIMITATION: no portals -> OpenFile request, ServiceUnknown, no chooser
+PASS constraints: no document service/mount/FUSE; root blocked
+CASE profile=ephemeral mode=42
+probe: isolation applied
+probe: PID namespace ready
+PASS editor: supplied filename opened and content verified
+CONFIRMED LIMITATION: chooser opens, selected file not delivered; Documents registration fails
+CONFIRMED LIMITATION: Save As selection fails Documents registration; output absent
+(/usr/libexec/xdg-desktop-portal:11): xdg-desktop-portal-WARNING **: 16:51:22.710: Failed to register file:///home/outpost/choose.txt: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Documents was not provided by any .service files
+(/usr/libexec/xdg-desktop-portal:11): xdg-desktop-portal-WARNING **: 16:51:30.274: Failed to register file:///home/outpost/saved.txt: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Documents was not provided by any .service files
+PASS constraints: no document service/mount/FUSE; root blocked
+CASE profile=ephemeral mode=43
+probe: isolation applied
+probe: PID namespace ready
+Firefox diagnostics: [2] Sandbox: CanCreateUserNamespace() clone() failure: EPERM
+*** You are running in headless mode.
+
+** (process:11): WARNING **: 16:51:33.381: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.381: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.475: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.513: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.555: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.569: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.571: Failed to connect to bus: Could not connect: No such file or directory
+
+** (process:11): WARNING **: 16:51:33.579: Failed to connect to bus: Could not connect: No such file or directory
+
+PASS Firefox: local HTML rendered expected background; PNG saved; no portal/FUSE

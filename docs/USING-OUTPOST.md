@@ -85,6 +85,15 @@ sleep. Display sleep defaults to thirty minutes. Power controls system sleep,
 which defaults to Never on AC power or systems without a battery and ten
 minutes on battery.
 
+Power also offers **Sleep mode**: **Deep sleep** (the default), **Light sleep**,
+and **System default**. Hibernation is not offered. Unsupported modes are omitted,
+except an already selected unsupported mode remains visible but disabled with an
+explanation. Choose a supported mode to enable sleep on such a machine.
+Outpost reapplies the choice before each system suspend, including lid closure.
+If applying or verifying it fails, suspend is aborted. System default restores
+the kernel mode captured when the login manager first started; the snapshot
+survives login-manager restarts within its runtime-directory lifetime.
+
 Automatic system sleep locks first and honors operating-system inhibitors.
 Waking the display never unlocks the session. Administrators may require
 locking or impose maximum delays.
@@ -108,3 +117,35 @@ or click to focus and keep the window raised. Each window retains its own icon.
 
 New profiles inherit the first-boot login design, or the background selected on
 the login form at first sign-in. Existing saved background choices are retained.
+
+## Installing Flatpak applications
+
+Open **Applications**. **Your apps** starts on **Favorites** every time. Choose
+**All** to browse installed apps, or search to find any installed app regardless
+of the selected category. An app's options menu offers favorites and uninstall;
+OS-managed apps explain why uninstall is unavailable here.
+
+**Discover** browses the complete enabled catalog by category. Choose **See all**
+or **Browse all apps**, or search across the catalog. Select an app for its
+description and publisher screenshots, when provided; screenshot arrows navigate
+the gallery and selecting an image enlarges it. Collections are alphabetical;
+no ratings or popularity numbers are inferred from missing source data.
+Choose **Install**, review the actual source, download and requested access,
+then **Confirm**. **Open** launches the installed app in the current Workspace.
+Installations are shared across your account; isolated Workspaces retain their
+private app data.
+
+**Updates** searches available updates and offers individual updates or
+**Update all**. **Uninstall** asks for confirmation and keeps application data.
+Closing the panel does not cancel a download. **Cancel operation** explicitly
+interrupts pending work; completed operations may remain. Errors offer retry.
+
+New unmanaged accounts receive Flathub on first use when no repository is
+configured. **Software settings → Add source…** accepts a `.flatpakrepo` file and
+asks for confirmation; **Refresh catalog** fetches new metadata. **Your account**
+is the default installation scope; system-wide changes use the operating
+system's authorization. Existing sources are preserved.
+
+This is the first functional management checkpoint. Automatic update scheduling,
+explicit Workspace-data deletion, authenticated enterprise-source qualification,
+and the full portal compatibility matrix remain under development.

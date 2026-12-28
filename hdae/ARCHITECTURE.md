@@ -200,6 +200,15 @@ while locked or in the greeter; no second rendering path or privileged broker
 is introduced. Sidebar panels leave the surrounding live Workspace undimmed;
 actual modal and security covers remain separate.
 
+Sleep-mode selection uses the existing global preference path and defaults to
+deep suspend; hibernation is excluded. OLM captures the initial kernel selection
+and the authenticated session's preference path in root-owned runtime records.
+A root-only OLM command runs as systemd-suspend.service ExecStartPre, validates
+that exact active session, reads bounded owner-checked preferences, and reapplies
+and verifies the selected mem_sleep value on each suspend, including lid events.
+Failed preparation aborts suspend and is journaled; no new service, client sysfs
+permission, shell evaluation, or general privileged command endpoint is added.
+
 Session-wide controls, including input, audio, host networking, display scaling,
 clock, power, notifications, accessibility, screensaver selection and lock timing,
 are owned by Overview System Settings. Workspace appearance, background, window
@@ -383,3 +392,62 @@ Cancellation, consumed wake input, locks, greeter, native Overview modals, scene
 transitions and competing interactions discard the pending sequence. Existing
 touch cancellation lifecycle hooks also cancel trackpad navigation on seat pause,
 device removal and geometry/view changes. No new renderer or gesture dependency.
+
+## Planned Flatpak integration boundary
+
+Outpost owns the native Rust/GTK 4 management interface, policy presentation and
+Workspace-aware discovery/launch integration. Flatpak owns package transactions,
+dependency resolution and sandbox implementation. Package operations remain
+outside the compositor render loop. The existing Applications experience and
+shared design tokens remain authoritative. Installation scope, writable data,
+portal routing, activation and enterprise enforcement require an accepted
+architecture and integration proof in [the Flatpak gate](gates-todo/6.98-flatpak-application-management/GATE.md)
+before implementation; existing portal dependencies alone establish no such
+support. No host-launch fallback may silently bypass Workspace boundaries.
+
+## Owner clarification: host trust and FUSE
+
+Workspace isolation confines applications launched through that Workspace. The
+owning user's host processes are trusted with access to Workspace state; host-to-
+Workspace inspection is not itself an isolation defect or a Flatpak blocker.
+Workspace-to-host restrictions and cross-isolated-Workspace separation remain
+required. This supersedes the rejected two-way host-protection interpretation
+in the 6.975 investigation.
+
+Owner approved an "Allow FUSE mounts" capability, on by default and subject to
+administrator restriction. Device exposure alone does not supply mount authority
+under the existing root/capability restrictions. The Flatpak gate owns verification
+and integration of capability-gated trusted mount setup; no general root access,
+Flatpak replacement or upstream patch is authorized. The launcher now starts scoped
+services before finalizing application privileges. Only document mount preparation
+runs without the application's no-new-privileges restriction; the device is removed
+before applications start. A sealed private bus configuration disables implicit
+service activation. Accessibility starts before GTK. The existing supervisor owns
+service teardown and closes the domain on a required service exit. Ephemeral
+preserves the staged runtime mounts across its root overlay.
+
+Private Workspace startup stages the account Flatpak installation read-only,
+nosuid and nodev before hiding the host home. Services and applications receive
+that staged installation path; writable application data stays in the private
+home. This shares package availability, not an installation-management service.
+The normal host user remains the installation owner; inventory, transaction and
+launch UI integration still belongs to the open Flatpak gate.
+
+The native application manager now uses an on-demand, unprivileged
+`outpost-flatpak` worker linked to pristine libflatpak 0.7.0. Its GLib 0.21
+stays outside the GTK shell's GLib 0.22 process. Direct inherited pipes carry
+versioned, bounded records, progress and explicit consent/cancellation; there
+is no public worker socket or shell command evaluation. Flatpak owns dependency
+resolution, signatures and transactions. quick-xml 0.41.0 parses bounded AppStream
+catalogs; GIO handles gzip. Outpost integration maintainers own updates to these
+pinned adapters and lockfiles. Removing the adapters removes native management,
+not the existing application renderer or Workspace supervisor. The bundled Flathub
+repository descriptor comes from https://dl.flathub.org/repo/flathub.flatpakrepo;
+its signing key is used through Flatpak's normal signature verification.
+
+A validated installation scope and full application ref reach the existing
+supervisor. Flatpak uses the existing Workspace-named Wayland socket; compositor
+attribution still requires the connecting process's supervisor ancestry. The
+session user creates the empty account store before private Workspace setup,
+allowing later installs to appear through the existing read-only mount. No
+host-launch fallback or document-portal privilege change is introduced here.

@@ -26,6 +26,7 @@ pub struct IsolationPlan {
     pub camera_access: bool,
     pub microphone_access: bool,
     pub usb_access: bool,
+    pub fuse_access: bool,
     pub system_bus_proxy: bool,
     pub account_management: bool,
     pub system_configuration: bool,
@@ -44,8 +45,10 @@ impl IsolationPlan {
         let camera_access = policy.capability_allowed(WorkspaceCapability::Camera);
         let microphone_access = policy.capability_allowed(WorkspaceCapability::Microphone);
         let usb_access = policy.capability_allowed(WorkspaceCapability::Usb);
+        let fuse_access = policy.capability_allowed(WorkspaceCapability::Fuse);
         let persistent_storage = policy.capability_allowed(WorkspaceCapability::PersistentStorage);
-        let restricted_devices = !camera_access || !microphone_access || !usb_access;
+        let restricted_devices =
+            !camera_access || !microphone_access || !usb_access || !fuse_access;
         let system_bus_proxy = [
             WorkspaceCapability::AccountManagement,
             WorkspaceCapability::NetworkConfiguration,
@@ -92,6 +95,7 @@ impl IsolationPlan {
             camera_access,
             microphone_access,
             usb_access,
+            fuse_access,
             system_bus_proxy,
             account_management,
             system_configuration,
@@ -547,6 +551,9 @@ mod linux {
     }
 
     fn mount_overlay_root(plan: IsolationPlan) -> io::Result<()> {
+        // OverlayFS does not reproduce nested mounts from its lower tree. Keep
+        // the staged display/media sockets as mounts, rather than lower files.
+        let runtime = clone_mount(Path::new("/run/outpost"), true)?;
         let lower = clone_root_mount()?;
         mount(
             Some(OsStr::new("tmpfs")),
@@ -586,6 +593,9 @@ mod linux {
             Some(OsStr::new(&options)),
         )?;
         label_private_root(&merged)?;
+        let runtime_path = merged.join("run/outpost");
+        fs::create_dir_all(&runtime_path)?;
+        move_detached_mount(&runtime, &runtime_path)?;
         apply_mount_attributes(&lower_path, MOUNT_ATTR_RDONLY, 0)?;
         mount_private_devices(&merged, plan)?;
         pivot_to_root(&merged)
@@ -974,6 +984,9 @@ mod linux {
             libc::MS_NOSUID | libc::MS_NODEV,
             Some(OsStr::new(&options)),
         )?;
+        if plan.private_writable_paths {
+            stage_flatpak_installation(path)?;
+        }
         if let Some(display) = env::var_os("OUTPOST_WAYLAND_DISPLAY") {
             let runtime = invoking_runtime_dir();
             let source = runtime.join(&display);
@@ -986,6 +999,37 @@ mod linux {
             }
         }
         Ok(())
+    }
+
+    fn stage_flatpak_installation(runtime: &Path) -> io::Result<()> {
+        let source = env::var_os("FLATPAK_USER_DIR")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("XDG_DATA_HOME").map(|p| PathBuf::from(p).join("flatpak")))
+            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share/flatpak")))
+            .ok_or_else(|| io::Error::other("Flatpak installation home is absent"))?;
+        if !source.is_absolute() {
+            return Err(io::Error::other(
+                "Flatpak installation path must be absolute",
+            ));
+        }
+        if !source.try_exists()? {
+            return Ok(());
+        }
+        let target = runtime.join("flatpak");
+        fs::create_dir(&target)?;
+        mount(
+            Some(source.as_os_str()),
+            &target,
+            None,
+            libc::MS_BIND | libc::MS_REC,
+            None,
+        )?;
+        // Share package availability, never writable host installation state.
+        apply_mount_attributes(
+            &target,
+            MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV,
+            0,
+        )
     }
 
     fn link_private_wayland_socket() -> io::Result<()> {
@@ -1731,6 +1775,32 @@ mod tests {
         assert!(host_root_airgap.network_namespace);
         assert!(!host_root_airgap.user_namespace);
         assert!(!host_root_airgap.no_new_privileges);
+    }
+
+    #[test]
+    fn fuse_denial_keeps_root_blocked_and_masks_devices_in_every_profile() {
+        for profile in [
+            WorkspaceProfile::HostAccess,
+            WorkspaceProfile::Sandboxed,
+            WorkspaceProfile::Ephemeral,
+        ] {
+            let allowed = IsolationPlan::from_policy(&policy(
+                profile,
+                RootAccess::Blocked,
+                NetworkAccess::Disabled,
+            ))
+            .unwrap();
+            assert!(allowed.fuse_access);
+            let denied = IsolationPlan::from_policy(&policy_with_disabled_capabilities(
+                profile,
+                [WorkspaceCapability::Fuse],
+            ))
+            .unwrap();
+            assert!(!denied.fuse_access);
+            assert!(denied.private_devices);
+            assert!(denied.mount_namespace);
+            assert!(denied.no_new_privileges);
+        }
     }
 
     #[test]

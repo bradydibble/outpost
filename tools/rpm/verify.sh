@@ -10,7 +10,7 @@ binary_rpm=$2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0 HUP INT TERM
 rpm -qpl "$binary_rpm" > "$work/files"
-for file in /usr/local/bin/outpost-compositor /usr/local/bin/outpost-shell \
+for file in /usr/local/bin/outpost-flatpak /usr/local/bin/outpost-compositor /usr/local/bin/outpost-shell \
     /usr/local/bin/outpost-editor /usr/local/bin/outpost-minesweeper \
     /usr/local/bin/outpost-pinball /usr/local/bin/outpost-solitaire \
     /usr/local/sbin/outpost-login-manager /etc/pam.d/outpost \

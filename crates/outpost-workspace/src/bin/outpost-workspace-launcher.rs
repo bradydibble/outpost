@@ -11,6 +11,7 @@ use outpost_workspace::{
     },
     network::NetworkLease,
     owned_fd_from_argument,
+    portals::{PRIVATE_FLATPAK_DIR, PortalSession, SERVICE_PIDS_ENV},
 };
 
 fn main() {
@@ -57,11 +58,14 @@ fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
         let status = wait_for_namespace_child(child)?;
         return Ok(Some(wait_status_code(status)));
     }
+    let portals =
+        PortalSession::prepare(plan, system_bus_proxy.as_ref().map(|proxy| proxy.address()))?;
     finalize_privileges(plan)?;
 
     let mut command = Command::new(supervisor_program()?);
     command
         .env_remove("OUTPOST_TEST_WORKSPACE_SUPERVISOR")
+        .env_remove(SERVICE_PIDS_ENV)
         .env(
             "OUTPOST_WORKSPACE_CONTROL_FD",
             control.as_raw_fd().to_string(),
@@ -79,6 +83,16 @@ fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
     }
     if let Some(system_bus_proxy) = system_bus_proxy.as_ref() {
         command.env("DBUS_SYSTEM_BUS_ADDRESS", system_bus_proxy.address());
+    }
+    if plan.private_writable_paths {
+        // Never retain a host-user installation path inside a private home.
+        command.env_remove("FLATPAK_USER_DIR");
+        if std::path::Path::new(PRIVATE_FLATPAK_DIR).is_dir() {
+            command.env("FLATPAK_USER_DIR", PRIVATE_FLATPAK_DIR);
+        }
+    }
+    if let Some(portals) = portals.as_ref() {
+        portals.configure(&mut command);
     }
     let error = command.exec();
     Err(error.into())

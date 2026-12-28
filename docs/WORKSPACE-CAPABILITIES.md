@@ -11,6 +11,7 @@ sealed when the Workspace starts. Administrator restrictions remain authoritativ
 | Account database writes | Read-only account file mounts; AccountsService system-bus filtering | Live read-only opens of passwd/group; proxy allowlist tests |
 | System package changes | Read-only system software/package database mounts; PackageKit filtering | Live read-only open in /usr; sealed-policy install/update coupling tests |
 | System configuration writes | Read-only /etc; hostname/locale/time service filtering | Live read-only open of /etc/hostname; proxy allowlist tests |
+| Allow FUSE mounts | Default-on, administrator-restrictable trusted document-mount setup in isolated Workspaces; device removed before application launch | Production-launcher Open/Save, denial and service-failure checks in Sandboxed and Ephemeral profiles |
 | Camera devices | Private /dev with video nodes excluded | Live private-device tree probe; plan tests |
 | Audio devices and services | Sound devices excluded; PipeWire/PulseAudio sockets masked | Live private-device tree probe and plan tests; capture hardware absent from VM |
 | USB device access | USB nodes excluded from private /dev | Live private-device tree probe and plan tests; USB hardware absent from VM |
@@ -23,6 +24,14 @@ functional enforcement checks, not a claim of a comprehensive security audit.
 Installation and updates share one boundary and one checkbox. This restricts
 system package changes, not executing scripts or software in writable home/share
 folders. Disabling audio also blocks playback; it is not a microphone-only filter.
+
+The FUSE switch controls Outpost-managed document mounts. It does not grant root
+access or arbitrary application-requested mounts. Host Access retains normal host
+session services; disabling FUSE masks its device but does not revoke an existing
+host document portal. Isolated Workspaces receive their own session bus, document
+and permission stores, GTK portal, and accessibility bus. A required service failure
+closes that Workspace's application domain. File dialog services see the same
+private filesystem and explicit shares as its applications.
 
 ## Controls withheld pending separate backend work
 

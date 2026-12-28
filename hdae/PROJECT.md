@@ -82,3 +82,12 @@ whose idle and active performance meet recorded budgets; and whose code and proc
 boundaries are small enough to test independently. Overview must remain an
 always-live view of every Workspace, and Workspace isolation must prevent
 undeclared process or resource access across Workspace boundaries.
+
+## Turnkey application management
+
+The owner-approved direction is a native Rust/GTK 4 application-management
+interface within Applications, backed by Flatpak. A clean installation must
+support the complete install/use/update/remove journey without terminal setup,
+while preserving Workspace boundaries and explicit administrator restrictions.
+The preparation, open policy decisions and acceptance contract live in
+[the Flatpak gate](gates-todo/6.98-flatpak-application-management/GATE.md).

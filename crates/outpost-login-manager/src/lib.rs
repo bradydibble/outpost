@@ -17,6 +17,8 @@ pub mod handoff;
 #[cfg(target_os = "linux")]
 pub mod pam;
 #[cfg(target_os = "linux")]
+pub mod sleep;
+#[cfg(target_os = "linux")]
 pub mod supervisor;
 
 pub use authentication::{

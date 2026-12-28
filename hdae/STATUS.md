@@ -1,3 +1,564 @@
+# Full Flatpak branch authorized for pull request
+
+Owner confirmed the deployed LTris fullscreen correction and requested a PR,
+then explicitly chose the entire Flatpak system so far. Publish the existing
+hdae/flatpak-application-management branch against main, including its existing
+sleep-mode and first-party game fixes. No merge, release or gate closure authorized.
+Gate 6.98 remains partial for remaining integration, recovery, clean-install and
+human acceptance criteria. Prior recorded test and deployment evidence remains
+applicable; this delivery checkpoint changes documentation only.
+Published [PR #33](https://github.com/gmkurtzer/outpost/pull/33) against main.
+Next: owner PR review; remaining gate acceptance work stays open.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
+# LTris fullscreen correction deployed
+
+Owner authorized the VM restart and update. Review VM 2222 recovered after an
+authorized QEMU reset. The interrupted log stopped at compiler output, before
+any test results; its failure cause remains unknown. With one compiler job and
+temporary swap, the final native fullscreen configure regression, three existing
+fixed-size regressions, decoration input regression and strict compositor Clippy
+pass. The 26 core runtime tests passed locally.
+
+Standard make qemu-redeploy installed
+outpost-0.1.0-0.1.git0c182e3530ef.el10.aarch64. Package integrity passes; OLM is
+active; running greeter and compositor hashes match installed executables.
+The owner's latest title-only screenshot arrived during compilation, before
+this package was installed. Next: owner logs in and opens regular LTris2 to
+verify game rendering and fullscreen/windowed return. Visual success is pending.
+Temporary diagnostic launcher/scripts, build swap and RPM job macro removed.
+Matching RPMs and logs retained in .cache/outpost-rpm/ltris-fullscreen/.
+Gate 6.98 stays open on hdae/flatpak-application-management. No push/merge/closure.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shift.
+
+# LTris fullscreen correction awaiting VM recovery
+
+Owner authorized fixing the LTris title-only bug. Correction is implemented on
+hdae/flatpak-application-management using the existing model/scene/xdg path.
+26 core tests pass; initial native compositor compilation passed. The full native
+test invocation left review VM 2222 unresponsive to SSH; test outcome unknown.
+QEMU PID 4058 is running. User was asked for restart permission (pending) because
+open applications may have unsaved work. Do not force restart without the answer.
+The final configure-state regression has not run yet. No corrected deployment.
+See gates-todo/6.98-flatpak-application-management/evidence/ltris-fullscreen.md.
+Next: recover VM with owner permission, inspect /home/outpost/ltris-compositor-tests.log,
+run bounded focused tests/Clippy, build/install RPM, remove temporary diagnostic
+launcher/script, and return for owner game review. Native test target is
+/home/outpost/ltris-test-target. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload after context shift. Gate 6.98 stays open; no push/merge/closure.
+
+# LTris diagnostic trace received
+
+Owner ran the temporary diagnostic successfully. VM log
+`/home/outpost/ltris-diagnostic.log` records continuous buffer commits, but the
+game buffers and viewport destination are 1x1. Decoration geometry is 112x38.
+The game requests fullscreen at startup; Outpost replies with a normal 912x600
+configure, then later 112x38. The compositor has no application fullscreen
+request handler. This is a concrete compatibility lead, not yet a proven cause:
+SDL/libdecor fixed-size handling and missing surface/output enter events also
+need isolated reproduction. No production fix or deployment has been made.
+Next: reproduce fullscreen versus windowed startup in an isolated compositor
+fixture before choosing the smallest correction. The owner need not repeat the
+same diagnostic. The temporary launcher initially lacked the required Icon key;
+that metadata was corrected before this successful capture. Gate 6.98 remains
+open on the same branch. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload skill and authoritative checkpoint after a context shift.
+
+# LTris2 title-only window investigation
+
+Owner reports LTris2 shows only its small title bar. VM 2222 has
+net.sourceforge.lgames.LTris 2.0.4 (runtime 26.08); game PID 2134042 is alive.
+It loads SDL2 compatibility plus SDL3, EGL/Mesa and libdecor GTK. Current app
+stdout/stderr are /dev/null; no launch error is present in recent journal.
+The owning compositor is PID 1402893, Workspace display wayland-14. No root
+cause or production fix is established yet.
+
+A temporary user desktop entry `outpost-ltris-diagnostic.desktop` launches
+`/home/outpost/ltris-diagnostic.sh` through the normal Workspace launcher. It
+runs a diagnostic copy with WAYLAND_DEBUG=client and dummy audio for 12 seconds,
+logging to `/home/outpost/ltris-diagnostic.log`. The SSH control request was
+correctly rejected as unattributed; do not bypass that boundary. Native computer
+controls cannot see the QEMU app. Next: owner opens LTris diagnostic once from
+Applications; then inspect trace and remove the temporary desktop entry/script.
+Original game remains untouched. No source change or deployment for this report.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload on context shift.
+Gate 6.98 remains open, same branch, no push/merge/closure.
+
+# Category visibility correction deployed
+
+Utilities expanded outside the viewport. Explicit category selection now brings
+its result heading and first apps into view after native GTK layout. The last-row
+visibility regression and both GTK journeys pass, as do 62 portable shell tests
+and strict Clippy. Source correction: 1004f87 on hdae/flatpak-application-management.
+
+Standard RPM deployment installed `outpost-0.1.0-0.1.git1004f876dd21.el10.aarch64`
+on VM 2222. Package integrity passes, OLM is active, and running greeter identity
+matches the installed executable. Temporary build settings removed. Matching
+RPMs, capture, regression and deployment logs retained under
+`.cache/outpost-rpm/category-scroll/`. VM is back at login; next: owner retries
+Discover > Utilities. Gate 6.98 remains open/partial for remaining B/D criteria.
+No push, merge or closure. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload skill, required reference and authoritative checkpoint after context shifts.
+
+# Applications refinement deployed for owner review
+
+Owner-approved quieter category browsing, separate navigation/filter hierarchy,
+hover/focus star and remove actions, and concise install confirmation are deployed
+on review VM 2222 as `outpost-0.1.0-0.1.gitaa1730ca95e0.el10.aarch64`.
+Package integrity passes, OLM is active, and the running greeter matches the
+installed executable. Existing apps and preferences were retained; VM is at login.
+
+[Evidence](gates-todo/6.98-flatpak-application-management/evidence/storefront-refinement.md):
+62 portable shell tests, strict shell/worker Clippy, RPM checks, both isolated
+native GTK journeys, and real installed-worker install/remove confirmation
+rejections pass. The rejections leave installed inventory unchanged. Discover
+uses real category counts and A–Z/Z–A ordering; source ranking metrics are absent.
+Matching RPMs/captures/logs retained in `.cache/outpost-rpm/storefront-refinement/`.
+
+Implementation commit aa1730c on hdae/flatpak-application-management. Next: owner
+UI/UX review after login. Gate 6.98 remains partial/open for remaining B/D criteria;
+no push, merge or closure. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload full skill, reference and authoritative checkpoint after context shifts.
+
+# Applications storefront deployed for owner review
+
+The approved Applications interface is deployed on review VM 2222 as
+`outpost-0.1.0-0.1.git713fb49ea0d3.el10.aarch64`. Package integrity passes;
+OLM is active and the running greeter hash matches the installed executable.
+The VM is back at login. Existing apps/preferences were retained, and the obsolete
+Applications Design Preview account launcher was removed.
+
+Your apps opens Favorites every time, with equal full-width tiles and installed
+search across categories. Options distinguish Flatpak uninstall from disabled
+OS-managed removal. Discover has illustrated categories, horizontal collections,
+complete-catalog browsing, publisher screenshot galleries and actual transactions.
+Search spans the full enabled catalog even within a category. No fake rankings.
+Older asynchronous responses cannot replace a newly selected page.
+
+[Evidence](gates-todo/6.98-flatpak-application-management/evidence/storefront.md):
+62 portable shell tests, 5 protocol tests, 4 Linux parser tests, strict shell/worker
+Clippy, RPM checks, and both final isolated native GTK journeys pass. Installed
+worker reports 3,086 apps with GNOME Text Editor present. Matching RPMs and logs
+are retained in `.cache/outpost-rpm/storefront-review/`. Temporary swap, job limit
+and build/test caches were removed; VM has 5.3 GiB available.
+
+Implementation commits: c56fa97, 78816c4, 6bb9c6b, 713fb49. Same branch:
+hdae/flatpak-application-management. Next: owner UI/UX review in Applications.
+Gate 6.98 remains partial/open for its remaining integration/release criteria;
+no push, merge or closure. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload after context shifts.
+
+# Sleep-mode preference implemented on the current branch
+
+Owner requested Global Settings → Power sleep-mode selection, Deep sleep as
+factory default, no hibernation, and reapplication before every suspend. Owner
+explicitly directed this bounded change onto the current Flatpak branch.
+
+Implemented shared typed/persisted settings, capability-filtered native dropdown,
+Power Actions authorization, and an OLM root-only preparation command installed
+as systemd-suspend.service ExecStartPre. It covers lid and idle requests, validates
+the active session and bounded owner-checked preferences, writes/verifies only
+mem_sleep, and aborts suspend on failure. The original mode is captured in OLM's
+root-owned runtime directory for System default. No new service or SELinux grants.
+User/admin documentation describes runtime lifetime and competing systemd policy.
+
+Evidence: platform tests 32+2 passed; Rocky login-manager tests 30+5 passed;
+strict matched-toolchain Linux OLM Clippy passed; native shell/compositor checks
+passed; compositor Power Actions regression passed; RPM staging/scriptlet checks
+passed. Host formatting and diff checks pass. Initial laptop build lacked devel
+headers; validation moved to the existing Rocky VM. Mixed distro/rustup compiler
+lint artifacts were resolved using a separate matched-toolchain lint cache.
+No product installation, desktop restart, actual sleep, or UI acceptance occurred.
+Next: owner-authorized deployment, then inspect Power dropdown and validate
+successive mode changes/lid sleep on hardware. Flatpak gate remains unchanged.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shifts.
+
+# Applications experience mockups ready for review
+
+Owner confirmed the deployed game close-button fix, then requested investigation
+and UI/UX mockups for application installation, removal and updates. The
+[proposal and five native GTK captures](gates-todo/6.98-flatpak-application-management/mockups/experience-v2/README.md)
+use shared Outpost tokens and a review-only prototype. Current findings come from
+source and owner screenshots. Locked native build and capture inspection pass.
+No production code or VM configuration changed; package controls are fixtures.
+Next: owner feedback on the proposed unified Your apps / Discover / Updates flow.
+Gate 6.98 remains partial; no implementation approval, push, merge or closure.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shifts.
+
+# Close-button fix deployed for owner verification
+
+Owner requested deployment. Review VM 2222 now has RPM
+`outpost-0.1.0-0.1.git695909b4d146.el10.aarch64`, including pointer subsurface
+routing plus the earlier theme/grid fixes. Source/payload verification and
+installed RPM integrity pass; OLM is active, and the running greeter/compositor
+match installed binaries. Maelstrom and configuration were preserved. Left at
+login for owner close-button UI verification; no visual acceptance claimed.
+
+The first build was killed by the VM OOM killer. Retried the same source/spec
+with the distribution toolchain, two build jobs and temporary 2 GiB swap. Build
+and standard install-test-rpm.sh completed, OLM restarted, and temporary swap
+was disabled/removed. Source/binary RPMs retained locally; build cache removed.
+Next: owner launch Maelstrom and click its title-bar X. Gate 6.98 stays partial.
+No push, merge or closure. Active skill: .agents/skills/hdae-development/SKILL.md;
+reload after context shifts.
+
+# Game title-bar pointer fix ready
+
+Owner reported Maelstrom's close button did nothing before the theme fix.
+Compositor pointer routing targeted the root surface instead of libdecor's
+subsurfaces. Existing scene selection now resolves pointer input via Smithay's
+surface-tree lookup; keyboard focus/Workspace identity still use the root.
+No force-kill, application patch or new production dependency.
+
+Real Wayland subsurface regression and targeted pointer/popup/geometry/focus
+checks pass on Rocky; strict all-target compositor Clippy passes. Full-suite
+attempts were stopped in unrelated slow cosmic simulations, not claimed passed.
+See [evidence](gates-todo/6.98-flatpak-application-management/evidence/close-button.md).
+This new pointer fix is not deployed. VM 2222 retains the successfully deployed
+theme/grid RPM 95e66b09bb75. Next: deploy this pointer fix when requested and
+verify Maelstrom's close button in the live UI. Gate 6.98 remains partial.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shifts.
+
+# Theme and Applications grid fixes deployed
+
+Owner requested deployment of both fixes. Review VM 2222 now runs
+`outpost-0.1.0-0.1.git95e66b09bb75.el10.aarch64`, containing 95e66b0 (Flatpak
+GTK theme mapping) and f7a7724 (installed Flatpak Applications grid discovery).
+RPM source/payload verification, installed integrity, active OLM and active
+greeter/compositor executable comparison all pass. Maelstrom remains installed.
+Configuration preserved; left at login for owner UI review.
+
+Initial standard redeploy built successfully but exhausted disk during packaging.
+Removed obsolete guest RPM copies, retaining the prior installed rollback RPM;
+rebuilt the same generated spec/source, verified both artifacts, then used the
+standard install-test-rpm.sh and restarted OLM. Source/binary artifacts retained
+locally; completed guest build cache removed. No source behavior changed here.
+Next: owner log in, verify Maelstrom appears in Applications and launch it to
+review the Workspace-colored title bar. Gate 6.98 remains partial; no visual
+acceptance, push, merge or closure implied.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shifts.
+
+# Flatpak Workspace theme follow-up
+
+Owner requested fixing Maelstrom's light title bar. Live maps identify SDL3,
+libdecor GTK3 and an inherited Outpost-Workspace-1 theme name, but the theme
+files were unavailable inside Flatpak. Generated themes now use prefix/share,
+and typed supervisor launches add only the selected theme directory read-only
+plus GTK_DATA_PREFIX/GTK_THEME. Flatpak retains its own XDG data paths and the
+existing Workspace ancestry/privilege boundary. No global overrides or app edits.
+
+Actual Maelstrom runtime GTK probe loads the generated dark palette; see
+[theme evidence](gates-todo/6.98-flatpak-application-management/evidence/flatpak-theme.md).
+Workspace tests and strict Linux Clippy pass. Tokens: 33 pass; one existing
+geometry test fails identically at HEAD before this change. This fix and the
+previous installed-app tile fix are not deployed; owner desktop was not restarted.
+Next: next authorized RPM deployment, then visible Maelstrom title-bar and tile
+review. Gate 6.98 remains partial; no push, merge or closure.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload after context shifts.
+
+# Installed Flatpak launcher tile fix
+
+Owner found installed Maelstrom in management but absent from Applications grid.
+Verified actual user installation and exported desktop entry on review VM 2222.
+Root cause: grid discovers only Outpost-tagged entries, omitting Flatpak exports.
+Source fix reads user/default-system exports and validates current deployment refs,
+adds exported icon paths, preserves Games filtering and separate scope identities,
+and uses the existing typed Workspace launch. Refresh on panel open/back includes
+new installations and removes deleted exports. No Exec command interpretation.
+
+Host and Linux catalog tests: 12 passed. Native shell strict Clippy passed.
+Read-only probe using the fixed catalog finds the user's real Maelstrom export
+and correct scoped launch target. Favorite-ID validation also checked.
+This follow-up is not deployed; review VM retains the previous functional manager
+and the owner can continue using its Open button without a session restart.
+Next: include this fix in the next review deployment, then verify the visible tile
+and actual activation in the compositor. Gate 6.98 remains partial; UI redesign
+is explicitly deferred by owner. Same branch, no push/merge/closure.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload required after
+context shifts along with authoritative project files and gate.
+
+# Functional native Applications checkpoint
+
+Owner assigned backend tests to the agent and authorized the next UI stage.
+Implemented real GTK catalog/search, install/update/remove, source import, scope,
+consent/cancel/progress and typed Workspace launch. Agent-run worker lifecycle,
+native GTK controls and real isolated editor launches pass; see
+[gated evidence](gates-todo/6.98-flatpak-application-management/evidence/native-management.md).
+Gate remains partial: first UI/UX review is next, full B/D compatibility and
+final turnkey criteria remain open. No push, merge or closure.
+
+Same branch: hdae/flatpak-application-management. Standard `make qemu-redeploy`
+installed and verified `outpost-0.1.0-0.1.git02d63895e21e.el10.aarch64` on review
+VM 2222. OLM is active and the VM is at login. The worker is owned by that RPM
+and resolves libflatpak normally. Configuration was preserved. Completed build
+caches were removed, leaving 5.2 GiB free. Disposable verification VM 2224 was
+shut down and its task overlay removed. Signed implementation commits: 3f58b3b,
+02d6389. Exact next action: owner graphical review through Applications ->
+Install and manage applications -> Discover. No terminal tests assigned to owner.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload complete skill,
+required reference and authoritative files after every context shift.
+
+# Review VM deployment complete
+
+Owner explicitly requested deployment. `make qemu-redeploy` built and installed
+outpost-0.1.0-0.1.gite0f6fda21876.el10.aarch64 on the existing review VM (SSH 2222),
+then restarted OLM successfully. RPM integrity verification passed; active OLM
+greeter matches the installed executable. Flatpak, fuse3, dbus-daemon and at-spi2-core
+are installed; fusermount3 retains its distribution setuid mode. VM left running
+at login for owner testing. No configuration reset, push or merge performed.
+
+This deploys the portal/FUSE and read-only package mapping implementation. Full
+native application-management UI and remaining gate criteria are still incomplete.
+Next: owner test new isolated Workspaces, then resume the remaining Flatpak work.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload skill, required
+reference and authoritative checkpoint after context shifts. Same branch.
+
+# Production portal lifecycle integrated; Flatpak gate remains partial
+
+Owner authorized “then make it so” on hdae/flatpak-application-management.
+The actual launcher now prepares scoped bus/document/GTK/accessibility services,
+removes the FUSE device before app execution, and hands service identities to the
+actual supervisor for failure/teardown. Policy and native capability catalog expose
+default-on, administrator-restrictable FUSE. Ephemeral preserves staged runtime
+mounts through OverlayFS. Host processes remain trusted; no host-secrecy detour.
+
+[Production evidence](gates-todo/6.98-flatpak-application-management/evidence/production-portals.md)
+passes real editor Open/Save with UID1000/NNP1/CapEff0, FUSE denial, supervised crash
+cleanup and missing executable rejection. Linux tests/Clippy, host portable tests
+and rpm-check pass. Read-only account Flatpak installation mapping also passes both profiles,
+including EROFS writes, private home marker checks and normal shutdown cleanup.
+Compositor and GTK shell checks pass. Full B/C/D remain partial. Next: typed
+inventory/launch and native transactions;
+other portal workflows and clean-RPM acceptance still required. No visual acceptance,
+push, merge or review VM deployment. Disposable VM 2224 is shut down and its overlay removed. Review VM 2222 remains untouched.
+Signed production commits: e3ba1fd and 617ac25.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload complete skill,
+required reference and authoritative project files after context shifts.
+
+# Trusted portal startup: real Open/Save passed
+
+Owner authorized trying trusted document-portal preparation after the no-Documents
+compatibility failure. GNOME Text Editor Open and Save As now pass in both
+Sandboxed and Ephemeral profiles. Exact resulting contents and the actual editor's
+UID1000, NoNewPrivs=1 and zero effective capabilities are checked. The FUSE device
+is removed before application launch; the prepared document mount serves the app.
+See [evidence](gates-todo/6.98-flatpak-application-management/evidence/trusted-gui.md).
+
+This is test-only work, not fully rootless startup or production integration.
+B remains partial. Next: approved capability-gated trusted startup/service lifecycle
+integration, then remaining B checks and owner review before full C work. The
+Firefox internal namespace warning from prior testing remains unqualified.
+No production deploy, push or merge; review VM 2222 untouched. Same branch.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload it, its reference
+and authoritative project checkpoint after context shifts.
+
+# Flatpak real-app portal compatibility checked
+
+Owner authorized continuing the direct-home experiment. The six-case real-app
+matrix covers both Sandboxed and Ephemeral profiles with root blocked.
+GNOME Text Editor loads a supplied file; Firefox renders local HTML and writes a
+verified PNG. Editor Open/Save As fail without Documents: even a running GTK
+chooser/frontend attempts document registration and cannot return the selection.
+See [results and limits](gates-todo/6.98-flatpak-application-management/evidence/real-home.md).
+
+B remains partial. This is test-only work; production policy and review VM 2222
+are unchanged. Next: real-app Open/Save verification with the previously proven
+trusted document-portal setup, keeping application root escalation blocked.
+Do not present direct home access as universal GUI compatibility. Firefox reports
+an internal user-namespace EPERM warning; its full sandbox/GUI is not qualified.
+Same branch; no push, deployment or merge. Active skill:
+.agents/skills/hdae-development/SKILL.md; reload skill, reference and authoritative
+project checkpoint after context shifts.
+
+# Flatpak direct-home experiment passed
+
+Owner authorized testing explicit home access without the document portal.
+Both Sandboxed and Ephemeral profiles passed with root blocked: real Flatpak
+file I/O works, the unshared host home remains hidden, and recreated homes are
+clean. No portal, session bus or FUSE device was exposed. Two concurrent
+Workspaces per profile and two recreation attempts passed in each of two runs.
+See [evidence](gates-todo/6.98-flatpak-application-management/evidence/direct-home.md).
+
+Only gate test tools and evidence changed. B remains partial; no production
+portal policy change or universal compatibility claim. Next: representative
+real-app/file-dialog compatibility under this setup, before choosing production
+integration. Existing privileged Workspace creation remains unchanged.
+Review VM 2222 was not modified. No deployment, push or merge.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload the skill,
+reference and project checkpoint after context shifts. Same branch retained.
+
+# Flatpak FUSE confirmation complete; host-boundary detour stopped
+
+Owner clarified that the owning host user is trusted with Workspace access.
+The reverse-boundary interpretation was incorrect; 6.975 is withdrawn as a
+Flatpak blocker. No more SELinux/identity experiments are authorized by this work.
+Owner approved default-on, administrator-restrictable FUSE capability and asked
+for root-blocked confirmation before integration. Same branch retained.
+
+Two 12-case FUSE matrix runs passed: absent-device and device-only setup fail as
+expected in both isolated profiles, with root allowed or blocked. Trusted portal
+startup works; later root-blocked apps keep NoNewPrivs=1 and zero capabilities.
+Locked build and strict Clippy passed. See
+[gates-todo/6.98-flatpak-application-management/evidence/fuse-startup.md](gates-todo/6.98-flatpak-application-management/evidence/fuse-startup.md).
+This confirms mount setup, not general arbitrary FUSE requests or full Flatpak B.
+Next: wire capability-gated trusted setup into the existing launcher/service
+lifecycle and native capability controls; complete remaining B integration checks.
+No production deployment, push or merge. Review VM 2222 unchanged.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload skill, reference and
+project checkpoint after context shifts. Historical entries below are superseded
+where they describe host-to-Workspace inspection as a defect or dependency.
+
+# Workspace corrective architecture ready for review
+
+Owner authorized gate/architecture preparation and then explicitly required the
+same branch: hdae/flatpak-application-management. Created
+[gates-todo/6.975-workspace-host-boundary/GATE.md](gates-todo/6.975-workspace-host-boundary/GATE.md).
+Its architecture compares OS policy confinement preserving current identities/root
+with distinct kernel identities that would change isolated root semantics.
+Recommendation: bounded policy feasibility first, subject to owner approval.
+No corrective runtime implementation, policy mutation or deployment is authorized
+or performed. Exact next action: owner architecture choice; then implement only
+the accepted scope. Flatpak 6.98 B/AC3 remains partial at this dependency.
+
+Functional portal proof and regression are committed as c728f5b. Eight isolated
+Workspace document runs, strict Clippy and package lifecycle regression passed;
+these are not security acceptance. Detailed local-caller/control evidence remains
+private at /tmp/outpost-flatpak-private-review. Disposable VM 2224 and its overlay
+are removed; review VM 2222 is unchanged. Nothing pushed or merged.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload full skill, required
+reference and authoritative checkpoint after every context shift.
+
+# Flatpak B: document feasibility passes; isolation follow-up needs direction
+
+Approved trusted startup now has real document-grant evidence in two concurrent
+Sandboxed and Ephemeral Workspaces, repeated after teardown. Apps retain root
+blocking, zero effective capabilities and no fuse device. Locked build and Clippy
+pass. This is gate-only proof code, not product integration or deployment.
+
+A separate local-caller check failed; an unchanged-launcher/no-Flatpak control
+reproduced the same pre-existing boundary failure. Detailed evidence is retained
+outside Git at /tmp/outpost-flatpak-private-review for private review. A service-
+group experiment did not solve it and was removed. Do not promote the proof as safe.
+
+Proposed corrective scope/branch/review boundaries:
+[gates-todo/6.98-flatpak-application-management/evidence/isolation-followup.md](gates-todo/6.98-flatpak-application-management/evidence/isolation-followup.md).
+Owner authorized corrective gate/architecture preparation and explicitly kept it
+on this branch. Implementation still awaits architecture review. Keep Flatpak B/AC3
+partial; next action is prepare that review. No upstream
+patch, runtime replacement, production deployment or publication. The retained
+review VM on 2222 is unchanged; disposable 2224 is shut down and its overlay was removed after evidence retrieval.
+
+Active skill: .agents/skills/hdae-development/SKILL.md. Reload the complete skill,
+required reference and authoritative project files after every context shift.
+
+# Flatpak B partial: real lifecycle passed; portal topology needs adjustment
+
+Owner explicitly deferred/rejected layout and authorized functional work first.
+Owner then chose "Install anything": no application/repository allowlisting or
+OS-wide execution lockdown; AC5 was revised. Existing Workspace isolation stays.
+
+Rust libflatpak transaction proof passes signed discovery, pre-cancellation,
+install/v1 execution, v2 update preserving data, removal/reinstall retention and
+missing-remote errors. Uninstall exposed a null-commit panic in binding 0.7's
+operation-done signal conversion; use nullable getters after run without patching
+upstream. Lifecycle regression now passes, as does Clippy with warnings denied.
+
+Unchanged debug Workspace launcher runs the payload with root blocked under Host
+Access, Sandboxed and Ephemeral. Repeated isolated launches start with absent
+profile markers and retain writes only within that domain. This is an isolation
+feasibility probe using its existing test-supervisor hook, not compositor/window
+integration. Document portal fails in Sandboxed/Ephemeral: /dev/fuse exists on host
+but is absent from private devices. No permissions were relaxed. B is partial,
+not passed; portals, GUI apps, audio/capture and full launcher integration remain.
+See [proof and proposed resolution](gates-todo/6.98-flatpak-application-management/evidence/functional-proof.md).
+
+The missing close/header issue was corrected with standard GtkHeaderBar (0db0045)
+and deployed to the review VM on port 2222; reopen Applications Design Preview.
+It remains a mockup, with no functional package buttons. The separate proof VM on
+2224 was shut down; its temporary overlay can be discarded. No production desktop
+binary changed, no push/merge. Active branch hdae/flatpak-application-management.
+Next: review the trusted Workspace-scoped document-portal startup boundary, then
+finish B before C. Active skill .agents/skills/hdae-development/SKILL.md; reload
+it, reference and project checkpoint after context shift.
+
+# Flatpak functional proof authorized; layout deferred
+
+Owner rejected the prototype layout but explicitly directed functionality first.
+Proceed with B on hdae/flatpak-application-management; retain the B proof review
+before full C implementation and final visual acceptance. Start with controlled
+installation/lifecycle and Workspace launch proof. Policy scope question remains
+pending; do not weaken AC5 or claim enterprise enforcement from GUI checks.
+The design prototype was deployed under the VM user's .local/bin with its own
+Applications Design Preview entry; search/package controls remain inert fixtures.
+
+Active skill: .agents/skills/hdae-development/SKILL.md. Reload skill/reference and
+project records after context shift. Next: construct a disposable functional proof
+VM and deterministic Flatpak fixture, then exercise the real backend and isolation.
+
+# Flatpak checkpoint A ready for review
+
+Owner authorized completing A. On hdae/flatpak-application-management, the isolated
+libflatpak 0.7.0 probe built and ran on Rocky ARM64, constructing only an empty
+transaction. Its GLib 0.21 dependency motivates a separate unprivileged worker from
+Outpost GTK/GLib 0.22. Native gtk4 0.11.5 mockups built and produced five page captures.
+[Review package](gates-todo/6.98-flatpak-application-management/evidence/architecture-proposal.md)
+includes screenshots, storage/activation/portal design, dependencies, lifecycle,
+performance targets and reproducible probe instructions. No production code,
+installed VM binary/configuration, or Flatpak transaction was changed/run.
+
+A awaits human design/architecture acceptance. AC5's alternate-store/local-bundle
+wording raises an explicit scope decision: managed installation service versus
+OS-enforced execution lockdown. Recommendation and limits are documented; AC5 was
+not silently narrowed. B proof and all runtime acceptance remain unrun. Keep the
+review VM; use a separate disposable VM for B clean-install/failure work.
+Next: owner reviews A and that scope boundary, then authorize B. No push/merge.
+Active skill: .agents/skills/hdae-development/SKILL.md; reload it, required reference,
+project checkpoint and active gate after every context shift.
+
+# Flatpak checkpoint A in progress
+
+Owner approved notification/Update all defaults, optional administrator-configurable
+automatic updates, no interruption of running apps, and data retention by default
+with explicit Workspace-scoped deletion. Architecture investigation has begun.
+[Proposal and findings](gates-todo/6.98-flatpak-application-management/evidence/architecture-proposal.md)
+record native UI structure, component responsibilities and actual VM inventory.
+The VM has Flatpak 1.18.0 but no development headers; its GTK backend has no
+ScreenCast interface. Existing custom desktop-entry requirements and launch
+search paths need explicit Flatpak integration. No VM changes were made.
+
+Next: dependency compatibility probe, precise portal/policy boundary and native
+visual design; checkpoint A is not complete. Review architecture before B, and
+stop after integration proof B before full UI. Retain current review VM; use a
+separate disposable environment for clean-install/failure tests. No deployment,
+push, merge or runtime implementation. Skill: .agents/skills/hdae-development/SKILL.md;
+reload it and required reference/project records after context shift.
+
+# Flatpak application-management gate prepared
+
+Active gate: [Turnkey Flatpak application management](gates-todo/6.98-flatpak-application-management/GATE.md).
+Owner approved preparing the gate and clarified a Rust/GTK 4 interface inside
+Applications backed by Flatpak. Dedicated branch hdae/flatpak-application-management
+starts at origin/main 37f2f04 (merged RPM discovery PR #28). Earlier UX PR #27 is
+also merged; historical checkpoints below retain their original observations.
+
+Planning only: inspected package portal dependencies, supervisor environment and
+deferred portal/broker scope. Runtime implementation, installation and tests have
+not begun. Owner approved Flathub enabled on unmanaged systems, per-user
+installation by default, and administrator-managed system-wide installs.
+Update policy and other explicitly listed A decisions remain open.
+Next: owner reviews gate and resolves A decisions before architecture/proof
+execution. Stop after proof B and final acceptance D for human review. No push,
+deployment, merge or release performed in this preparation pass.
+
+Planning validation: required gate headings, all eight criterion-to-verification
+mappings, newly added documentation links and unique gate position passed;
+git diff --check passed. An initial whole-document link scan found an existing
+historical STATUS link to the old 6.57 todo path; unchanged and outside this pass.
+No runtime checks were run for this planning-only change.
+
+Active skill: .agents/skills/hdae-development/SKILL.md; required reference:
+references/hdae-method.md. Reload after context shift: required.
+
 # UX sprint published for review
 
 Published PR #27: https://github.com/gmkurtzer/outpost/pull/27

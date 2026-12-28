@@ -8,3 +8,4 @@ applications/editor/Cargo.toml
 applications/minesweeper/Cargo.toml
 applications/pinball/Cargo.toml
 applications/solitaire/Cargo.toml
+crates/outpost-flatpak/Cargo.toml

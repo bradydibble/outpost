@@ -13,6 +13,7 @@ pub struct ApplicationSpec {
 pub enum ApplicationLaunch {
     BuiltIn(&'static str),
     Desktop(String),
+    Flatpak { scope: String, reference: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,7 +101,81 @@ pub fn application(id: &str) -> Option<ApplicationSpec> {
 }
 
 pub fn application_catalog() -> Vec<CatalogApplication> {
-    application_catalog_from_dirs(application_data_dirs())
+    let mut catalog = application_catalog_from_dirs(application_data_dirs());
+    for (scope, root) in flatpak_installations() {
+        catalog.extend(flatpak_catalog_from(&scope, &root));
+    }
+    catalog.sort_by_cached_key(|app| app.title.to_lowercase());
+    catalog
+}
+
+/// Exported desktop entries are presentation only. Activation always uses the
+/// validated current deployment ref through the Workspace supervisor, never Exec.
+pub fn flatpak_installations() -> Vec<(String, PathBuf)> {
+    let mut roots = Vec::new();
+    let user = env::var_os("FLATPAK_USER_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+                .map(|p| p.join("flatpak"))
+        });
+    if let Some(path) = user.filter(|p| p.is_absolute()) {
+        roots.push(("user".into(), path));
+    }
+    roots.push(("system".into(), PathBuf::from("/var/lib/flatpak")));
+    roots
+}
+
+fn flatpak_catalog_from(scope: &str, root: &std::path::Path) -> Vec<CatalogApplication> {
+    let mut result = Vec::new();
+    let Ok(entries) = fs::read_dir(root.join("exports/share/applications")) else {
+        return result;
+    };
+    for entry in entries.flatten() {
+        let Some(desktop_id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_desktop_id(&desktop_id) {
+            continue;
+        }
+        let Ok(contents) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let fields = desktop_fields(&contents);
+        let Some(app_id) = fields.get("X-Flatpak") else {
+            continue;
+        };
+        if !outpost_platform::flatpak::valid_name(app_id) {
+            continue;
+        }
+        let current = root.join("app").join(app_id).join("current");
+        let Ok(target) = fs::read_link(&current) else {
+            continue;
+        };
+        let Some(target) = target.to_str() else {
+            continue;
+        };
+        let reference = format!("app/{app_id}/{target}");
+        if !outpost_platform::flatpak::valid_ref(&reference)
+            || !current.join("active/metadata").is_file()
+        {
+            continue;
+        }
+        let Some(mut app) =
+            parse_outpost_desktop_entry_with_id(&desktop_id, &contents, Some(app_id))
+        else {
+            continue;
+        };
+        app.id = format!("flatpak-{scope}-{app_id}");
+        app.launch = ApplicationLaunch::Flatpak {
+            scope: scope.into(),
+            reference,
+        };
+        result.push(app);
+    }
+    result
 }
 
 fn application_data_dirs() -> Vec<PathBuf> {
@@ -156,13 +231,6 @@ fn application_catalog_from_dirs(directories: Vec<PathBuf>) -> Vec<CatalogApplic
     applications
 }
 
-pub fn favorites_in_catalog_order<'a>(
-    catalog: &'a [CatalogApplication],
-    ids: &'a [String],
-) -> impl Iterator<Item = &'a CatalogApplication> {
-    catalog.iter().filter(|app| ids.contains(&app.id))
-}
-
 fn catalog_from_static(spec: ApplicationSpec) -> CatalogApplication {
     CatalogApplication {
         id: spec.id.to_owned(),
@@ -182,7 +250,7 @@ fn catalog_from_static(spec: ApplicationSpec) -> CatalogApplication {
     }
 }
 
-fn parse_outpost_desktop_entry(desktop_id: &str, contents: &str) -> Option<CatalogApplication> {
+fn desktop_fields(contents: &str) -> BTreeMap<&str, &str> {
     let mut fields = BTreeMap::new();
     let mut in_desktop_entry = false;
     for line in contents.lines().map(str::trim) {
@@ -198,19 +266,37 @@ fn parse_outpost_desktop_entry(desktop_id: &str, contents: &str) -> Option<Catal
         };
         fields.entry(key).or_insert(value);
     }
+    fields
+}
+
+fn parse_outpost_desktop_entry(desktop_id: &str, contents: &str) -> Option<CatalogApplication> {
+    parse_outpost_desktop_entry_with_id(desktop_id, contents, None)
+}
+
+fn parse_outpost_desktop_entry_with_id(
+    desktop_id: &str,
+    contents: &str,
+    flatpak_id: Option<&str>,
+) -> Option<CatalogApplication> {
+    let fields = desktop_fields(contents);
     if fields.get("Type") != Some(&"Application")
         || fields.get("NoDisplay") == Some(&"true")
         || fields.get("Hidden") == Some(&"true")
     {
         return None;
     }
-    let id = *fields.get("X-Outpost-Application-ID")?;
-    if !valid_identifier(id) || !valid_desktop_id(desktop_id) {
+    let id = flatpak_id.or_else(|| fields.get("X-Outpost-Application-ID").copied())?;
+    let valid_id = if flatpak_id.is_some() {
+        outpost_platform::flatpak::valid_name(id)
+    } else {
+        valid_identifier(id)
+    };
+    if !valid_id || !valid_desktop_id(desktop_id) {
         return None;
     }
     let title = fields.get("Name")?.trim();
     let icon = fields.get("Icon")?.trim();
-    if title.is_empty() || icon.is_empty() {
+    if title == "Applications Design Preview" || title.is_empty() || icon.is_empty() {
         return None;
     }
     let categories = split_list(
@@ -346,19 +432,19 @@ pub fn matches_catalog_application(spec: &CatalogApplication, category: &str, qu
         && matches_owned_text(&spec.title, &spec.keywords, query)
 }
 
-pub fn application_tiles<'a, T>(
-    cards: &'a [(CatalogApplication, T)],
-    category: &'a str,
-    query: &'a str,
-) -> impl Iterator<Item = (i32, i32, &'a T)> {
-    cards
-        .iter()
-        .filter(move |(spec, _)| matches_catalog_application(spec, category, query))
-        .enumerate()
-        .map(|(index, (_, card))| {
-            let index = i32::try_from(index).expect("application count fits i32");
-            (index % 4, index / 4, card)
-        })
+pub fn launcher_matches(
+    spec: &CatalogApplication,
+    favorites: &[String],
+    category: &str,
+    query: &str,
+) -> bool {
+    if !query.is_empty() {
+        matches_catalog_application(spec, "All", query)
+    } else if category == "Favorites" {
+        favorites.contains(&spec.id)
+    } else {
+        matches_catalog_application(spec, category, "")
+    }
 }
 
 pub fn opens_files_panel(spec: ApplicationSpec) -> bool {
@@ -379,10 +465,7 @@ fn matches_text(title: &str, keywords: &[&str], query: &str) -> bool {
 }
 
 fn matches_owned_text(title: &str, keywords: &[String], query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    query.is_empty()
-        || title.to_ascii_lowercase().contains(&query)
-        || keywords.iter().any(|keyword| keyword.contains(&query))
+    outpost_platform::flatpak::matches_query(&format!("{title} {}", keywords.join(" ")), query)
 }
 
 #[cfg(test)]
@@ -394,6 +477,63 @@ mod tests {
         application, application_catalog_from_dirs, matches_application, matches_search_result,
         opens_files_panel,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_search_includes_apps_outside_favorites() {
+        let catalog = application_catalog_from_dirs(vec![]);
+        let app = catalog.iter().find(|a| a.id == "terminal").unwrap();
+        assert!(!super::launcher_matches(app, &[], "Favorites", ""));
+        assert!(super::launcher_matches(app, &[], "Favorites", "terminal"));
+        assert!(super::launcher_matches(app, &[], "Games", "terminal"));
+    }
+    #[test]
+    fn flatpak_exports_refresh_and_keep_scoped_launch_identity() {
+        use std::os::unix::fs::symlink;
+        let root =
+            std::env::temp_dir().join(format!("outpost-flatpak-grid-{}", std::process::id()));
+        let exports = root.join("exports/share/applications");
+        fs::create_dir_all(&exports).unwrap();
+        let app = root.join("app/org.libsdl.Maelstrom");
+        fs::create_dir_all(app.join("aarch64/stable/active")).unwrap();
+        fs::write(
+            app.join("aarch64/stable/active/metadata"),
+            "[Application]\nname=org.libsdl.Maelstrom\n",
+        )
+        .unwrap();
+        symlink("aarch64/stable", app.join("current")).unwrap();
+        let desktop = exports.join("org.libsdl.Maelstrom.desktop");
+        let text = "[Desktop Entry]\nType=Application\nName=Maelstrom\nIcon=org.libsdl.Maelstrom\nCategories=Game;ArcadeGame;\nX-Flatpak=org.libsdl.Maelstrom\nExec=/arbitrary/command\n";
+        assert!(super::flatpak_catalog_from("user", &root).is_empty());
+        fs::write(&desktop, text).unwrap();
+        let entries = super::flatpak_catalog_from("user", &root);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "Maelstrom");
+        assert_eq!(entries[0].icon, "org.libsdl.Maelstrom");
+        assert!(super::matches_catalog_application(
+            &entries[0],
+            "Games",
+            "mael"
+        ));
+        assert_eq!(
+            entries[0].launch,
+            ApplicationLaunch::Flatpak {
+                scope: "user".into(),
+                reference: "app/org.libsdl.Maelstrom/aarch64/stable".into(),
+            }
+        );
+        assert_ne!(
+            entries[0].id,
+            super::flatpak_catalog_from("system", &root)[0].id
+        );
+        fs::write(&desktop, format!("{text}Hidden=true\n")).unwrap();
+        assert!(super::flatpak_catalog_from("user", &root).is_empty());
+        fs::write(&desktop, text).unwrap();
+        fs::remove_file(app.join("current")).unwrap();
+        symlink("../../outside", app.join("current")).unwrap();
+        assert!(super::flatpak_catalog_from("user", &root).is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn application_filter_combines_category_and_query() {
@@ -501,26 +641,12 @@ mod tests {
     }
 
     #[test]
-    fn filtered_tiles_fill_each_row_from_the_left() {
-        let cards: Vec<_> = application_catalog_from_dirs(vec![])
-            .into_iter()
-            .map(|app| (app, ()))
-            .collect();
-        let positions = |category: &str, query: &str| {
-            super::application_tiles(&cards, category, query)
-                .map(|(x, y, _)| (x, y))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(positions("Games", ""), [(0, 0), (1, 0)]);
-        assert_eq!(positions("All", "pinball"), [(0, 0)]);
-        assert_eq!(positions("All", "")[4], (0, 1));
-    }
-
-    #[test]
     fn favorites_follow_display_order_after_starring_and_unstarring() {
         let catalog = application_catalog_from_dirs(vec![]);
         let titles = |ids: &[String]| {
-            super::favorites_in_catalog_order(&catalog, ids)
+            catalog
+                .iter()
+                .filter(|app| super::launcher_matches(app, ids, "Favorites", ""))
                 .map(|app| app.title.clone())
                 .collect::<Vec<_>>()
         };

@@ -27,6 +27,7 @@ use gtk::{
 use outpost_tokens::{Appearance, RAIL_WIDTH};
 use system_status::{BatteryState, parse_audio_state, parse_network_state, read_battery_state};
 
+mod applications;
 mod background_preview;
 mod file_client;
 mod idle_settings;
@@ -1123,218 +1124,203 @@ fn applications_panel(
     let panel = ui::large_panel("Applications", "");
     panel.add_css_class("outpost-wide-panel");
     panel.add_css_class("outpost-applications-panel");
-    let search = ui::search_field("Search applications");
-    panel.append(&search);
-    let favorites = GtkBox::new(Orientation::Horizontal, 12);
-    favorites.add_css_class("outpost-application-favorites");
-    let favorites_section = GtkBox::new(Orientation::Vertical, 5);
-    favorites_section.add_css_class("outpost-application-favorites-section");
-    favorites_section.append(&favorites);
-    let categories = GtkBox::new(Orientation::Horizontal, 28);
-    let active_category = std::rc::Rc::new(std::cell::RefCell::new("Favorites".to_owned()));
-    let category_buttons = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Button>::new()));
-    for category in ["Favorites", "All", "Work", "Create", "Games", "System"] {
-        let button = Button::with_label(category);
-        button.add_css_class("outpost-tab");
-        if category == "Favorites" {
-            button.add_css_class("active");
+    let search = ui::search_field("Search installed apps");
+    let manager = applications::Manager::new(workspace, &search);
+    manager.attach_to(&panel);
+    let launcher = manager.launcher();
+    let categories = GtkBox::new(Orientation::Horizontal, 8);
+    launcher.append(&categories);
+    let category = Rc::new(std::cell::RefCell::new("Favorites".to_owned()));
+    let buttons = Rc::new(std::cell::RefCell::new(Vec::<Button>::new()));
+    for name in ["Favorites", "All", "Work", "Create", "Games", "System"] {
+        let b = Button::with_label(name);
+        b.add_css_class("outpost-app-filter");
+        if name == "Favorites" {
+            b.add_css_class("active");
         }
-        category_buttons.borrow_mut().push(button.clone());
-        categories.append(&button);
-    }
-    let tabs = GtkBox::new(Orientation::Vertical, 0);
-    tabs.append(&categories);
-    tabs.append(&ui::divider());
-    let results_region = GtkBox::new(Orientation::Vertical, 0);
-    results_region.add_css_class("outpost-application-results-region");
-    results_region.set_valign(Align::Start);
-    results_region.set_vexpand(false);
-    results_region.append(&tabs);
-    favorites_section.add_css_class("outpost-application-results");
-    favorites_section.set_valign(Align::Start);
-    favorites_section.set_vexpand(false);
-    results_region.append(&favorites_section);
-    let status = workflow_status();
-    let favorite_ids = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-    let favorite_buttons = Rc::new(std::cell::RefCell::new(Vec::<(String, Button)>::new()));
-    let catalog = Rc::new(std::cell::RefCell::new(
-        Vec::<workflows::CatalogApplication>::new(),
-    ));
-    let render_favorites: Rc<dyn Fn()> = {
-        let favorites = favorites.clone();
-        let favorite_ids = Rc::clone(&favorite_ids);
-        let catalog = Rc::clone(&catalog);
-        let status = status.clone();
-        let files_button = files_button.clone();
-        let settings_button = settings_button.clone();
-        let date_button = date_button.clone();
-        Rc::new(move || {
-            remove_box_children(&favorites);
-            for spec in
-                workflows::favorites_in_catalog_order(&catalog.borrow(), &favorite_ids.borrow())
-            {
-                let button = ui::card(&spec.icon, &spec.title, "");
-                button.add_css_class("outpost-favorite-card");
-                button.add_css_class("outpost-application-card");
-                connect_catalog_application_action(
-                    &button,
-                    &status,
-                    workspace,
-                    spec,
-                    &files_button,
-                    &settings_button,
-                    &date_button,
-                );
-                add_catalog_application_file_drop(&button, &status, workspace, spec);
-                favorites.append(&button);
+        categories.append(&b);
+        buttons.borrow_mut().push(b.clone());
+        let selected = category.clone();
+        let all = buttons.clone();
+        let m = manager.clone();
+        b.connect_clicked(move |b| {
+            *selected.borrow_mut() = name.into();
+            for button in all.borrow().iter() {
+                button.remove_css_class("active");
             }
-            favorites.set_visible(favorites.first_child().is_some());
-        })
-    };
-    let grid = gtk::Grid::new();
-    grid.set_row_spacing(14);
-    grid.set_column_spacing(14);
-    grid.set_halign(Align::Start);
-    grid.set_margin_top(9);
-    grid.set_margin_bottom(18);
-    grid.set_valign(Align::Start);
-    grid.add_css_class("outpost-application-results");
-    grid.set_vexpand(false);
-    grid.set_visible(false);
-    results_region.append(&grid);
-    results_region.append(&status);
-    panel.append(&results_region);
-    let results_spacer = GtkBox::new(Orientation::Vertical, 0);
-    results_spacer.set_vexpand(true);
-    panel.append(&results_spacer);
-
-    let filter_cards = Rc::new(std::cell::RefCell::new(Vec::<(
-        workflows::CatalogApplication,
-        gtk::Overlay,
-    )>::new()));
-    let apply_filter: std::rc::Rc<dyn Fn()> = {
-        let filter_cards = std::rc::Rc::clone(&filter_cards);
-        let active_category = std::rc::Rc::clone(&active_category);
-        let search = search.clone();
-        let favorites_section = favorites_section.clone();
-        let grid = grid.clone();
-        std::rc::Rc::new(move || {
-            let category = active_category.borrow();
-            let query = search.text();
-            let favorites_selected = category.as_str() == "Favorites";
-            remove_grid_children(&grid);
-            for (column, row, card) in
-                workflows::application_tiles(&filter_cards.borrow(), &category, &query)
-            {
-                grid.attach(card, column, row, 1, 1);
-            }
-            favorites_section.set_visible(favorites_selected);
-            grid.set_visible(!favorites_selected);
-        })
-    };
-    search.connect_search_changed({
-        let apply_filter = std::rc::Rc::clone(&apply_filter);
-        move |_| apply_filter()
-    });
-    for button in category_buttons.borrow().iter() {
-        button.connect_clicked({
-            let category_buttons = std::rc::Rc::clone(&category_buttons);
-            let active_category = std::rc::Rc::clone(&active_category);
-            let apply_filter = std::rc::Rc::clone(&apply_filter);
-            move |selected| {
-                for button in category_buttons.borrow().iter() {
-                    button.remove_css_class("active");
-                }
-                selected.add_css_class("active");
-                *active_category.borrow_mut() = selected
-                    .label()
-                    .map_or_else(|| "All".to_owned(), |label| label.to_string());
-                apply_filter();
-            }
+            b.add_css_class("active");
+            m.refresh_launcher();
         });
     }
+    let grid = gtk::FlowBox::new();
+    grid.set_selection_mode(gtk::SelectionMode::None);
+    grid.set_homogeneous(true);
+    grid.set_min_children_per_line(2);
+    grid.set_max_children_per_line(6);
+    grid.set_column_spacing(12);
+    grid.set_row_spacing(12);
+    grid.set_halign(Align::Fill);
+    grid.set_valign(Align::Start);
+    grid.set_hexpand(true);
+    let scroll = ScrolledWindow::builder()
+        .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&grid)
+        .build();
+    launcher.append(&scroll);
+    let status = workflow_status();
+    launcher.append(&status);
+    let find = Button::with_label("Find more applications in Discover →");
+    let m = manager.clone();
+    find.connect_clicked(move |_| m.discover());
+    launcher.append(&find);
     let refresh: Rc<dyn Fn()> = {
-        let favorite_ids = Rc::clone(&favorite_ids);
-        let favorite_buttons = Rc::clone(&favorite_buttons);
-        let catalog = Rc::clone(&catalog);
-        let filter_cards = Rc::clone(&filter_cards);
-        let render_favorites = Rc::clone(&render_favorites);
-        let apply_filter = Rc::clone(&apply_filter);
-        let status = status.clone();
+        let search = search.clone();
+        let category = category.clone();
+        let manager = manager.clone();
         let files_button = files_button.clone();
         let settings_button = settings_button.clone();
         let date_button = date_button.clone();
         Rc::new(move || {
-            let refreshed_catalog = workflows::application_catalog();
-            favorite_buttons.borrow_mut().clear();
-            filter_cards.borrow_mut().clear();
-            for spec in refreshed_catalog.iter().cloned() {
-                let card = ui::card(&spec.icon, &spec.title, "");
-                card.add_css_class("outpost-application-card");
-                connect_catalog_application_action(
-                    &card,
-                    &status,
-                    workspace,
-                    &spec,
-                    &files_button,
-                    &settings_button,
-                    &date_button,
-                );
+            while let Some(child) = grid.first_child() {
+                grid.remove(&child);
+            }
+            let favorites = favorite_application_ids().unwrap_or_default();
+            let query = search.text();
+            let selected = category.borrow().clone();
+            let catalog = workflows::application_catalog();
+            if let Some(display) = gdk::Display::default() {
+                let theme = gtk::IconTheme::for_display(&display);
+                for (_, root) in workflows::flatpak_installations() {
+                    let icons = root.join("exports/share/icons");
+                    if !theme.search_path().iter().any(|p| p == &icons) {
+                        theme.add_search_path(icons);
+                    }
+                }
+            }
+            let mut count = 0;
+            for spec in catalog {
+                let matches = workflows::launcher_matches(&spec, &favorites, &selected, &query);
+                if !matches {
+                    continue;
+                }
+                count += 1;
+                let card = Button::new();
+                card.add_css_class("outpost-app-launcher");
+                let content = GtkBox::new(Orientation::Vertical, 8);
+                content.set_halign(Align::Center);
+                content.set_valign(Align::Center);
+                let image = Image::from_icon_name(&spec.icon);
+                image.set_pixel_size(48);
+                content.append(&image);
+                let name = Label::new(Some(&spec.title));
+                name.set_ellipsize(pango::EllipsizeMode::End);
+                name.set_max_width_chars(16);
+                name.set_width_chars(12);
+                name.add_css_class("outpost-card-title");
+                content.append(&name);
+                card.set_tooltip_text(Some(&spec.title));
+                card.set_child(Some(&content));
+                if spec.id == "software" {
+                    let m = manager.clone();
+                    card.connect_clicked(move |_| m.discover());
+                } else {
+                    connect_catalog_application_action(
+                        &card,
+                        &status,
+                        workspace,
+                        &spec,
+                        &files_button,
+                        &settings_button,
+                        &date_button,
+                    );
+                }
                 add_catalog_application_file_drop(&card, &status, workspace, &spec);
                 let overlay = gtk::Overlay::new();
                 overlay.set_child(Some(&card));
-                let star = Button::from_icon_name("non-starred-symbolic");
-                star.set_tooltip_text(Some(&format!("Star {}", spec.title)));
-                star.add_css_class("outpost-application-star");
-                star.set_halign(Align::End);
-                star.set_valign(Align::Start);
-                overlay.add_overlay(&star);
-                favorite_buttons
-                    .borrow_mut()
-                    .push((spec.id.clone(), star.clone()));
-                star.connect_clicked({
-                    let id = spec.id.clone();
-                    let favorite_ids = Rc::clone(&favorite_ids);
-                    let favorite_buttons = Rc::clone(&favorite_buttons);
-                    let render_favorites = Rc::clone(&render_favorites);
-                    let status = status.clone();
-                    move |_| {
-                        let enabled = !favorite_ids.borrow().iter().any(|known| known == &id);
-                        let command = format!(
-                            "v1 favorite-application {id} {}\n",
-                            if enabled { "enabled" } else { "disabled" }
-                        );
-                        match send_command(&command) {
-                            Ok(()) => {
-                                favorite_ids.borrow_mut().retain(|known| known != &id);
-                                if enabled {
-                                    favorite_ids.borrow_mut().push(id.clone());
-                                }
-                                update_favorite_buttons(
-                                    &favorite_buttons.borrow(),
-                                    &favorite_ids.borrow(),
-                                );
-                                render_favorites();
-                            }
-                            Err(message) => show_workflow_error(&status, &message),
-                        }
+                overlay.add_css_class("outpost-app-tile");
+                let options = GtkBox::new(Orientation::Horizontal, 4);
+                options.add_css_class("outpost-app-actions");
+                options.set_halign(Align::End);
+                options.set_valign(Align::Start);
+                let starred = favorites.contains(&spec.id);
+                let star = Button::from_icon_name(if starred {
+                    "starred-symbolic"
+                } else {
+                    "non-starred-symbolic"
+                });
+                star.set_tooltip_text(Some(if starred {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                }));
+                let id = spec.id.clone();
+                let m = manager.clone();
+                let status = status.clone();
+                star.connect_clicked(move |_| {
+                    let command = format!(
+                        "v1 favorite-application {id} {}\n",
+                        if starred { "disabled" } else { "enabled" }
+                    );
+                    match send_command(&command) {
+                        Ok(()) => m.refresh_launcher(),
+                        Err(e) => show_workflow_error(&status, &e),
                     }
                 });
-                filter_cards.borrow_mut().push((spec, overlay));
-            }
-            *catalog.borrow_mut() = refreshed_catalog;
-            match favorite_application_ids() {
-                Ok(ids) => {
-                    *favorite_ids.borrow_mut() = ids;
-                    update_favorite_buttons(&favorite_buttons.borrow(), &favorite_ids.borrow());
-                    render_favorites();
-                    status.set_visible(false);
+                options.append(&star);
+                let remove = Button::from_icon_name("user-trash-symbolic");
+                remove.set_tooltip_text(Some("Remove application"));
+                match &spec.launch {
+                    workflows::ApplicationLaunch::Flatpak { scope, reference } => {
+                        let m = manager.clone();
+                        let scope = scope.clone();
+                        let reference = reference.clone();
+                        let title = spec.title.clone();
+                        remove.connect_clicked(move |_| m.uninstall(&scope, &reference, &title));
+                    }
+                    _ => {
+                        remove.set_sensitive(false);
+                        remove.set_tooltip_text(Some("Managed by the operating system"));
+                    }
                 }
-                Err(message) => show_workflow_error(&status, &message),
+                options.append(&remove);
+                overlay.add_overlay(&options);
+                grid.insert(&overlay, -1);
             }
-            apply_filter();
+            status.set_visible(count == 0);
+            if count == 0 {
+                status.set_text(if query.is_empty() && selected == "Favorites" {
+                    "No favorites yet. Open All and hover or focus an app and select its star."
+                } else {
+                    "No installed applications match. Search Discover to find more."
+                });
+            }
         })
     };
+    let reset: Rc<dyn Fn()> = {
+        let category = category.clone();
+        let buttons = buttons.clone();
+        Rc::new(move || {
+            *category.borrow_mut() = "Favorites".into();
+            for (i, b) in buttons.borrow().iter().enumerate() {
+                if i == 0 {
+                    b.add_css_class("active")
+                } else {
+                    b.remove_css_class("active")
+                }
+            }
+        })
+    };
+    manager.set_refresh(refresh.clone(), reset);
+    let update = refresh.clone();
+    let m = manager.clone();
+    search.connect_search_changed(move |_| {
+        if m.is_launcher() {
+            update();
+        }
+    });
+    let m = manager.clone();
+    panel.connect_map(move |_| m.reset());
     (panel, refresh)
 }
 
@@ -1343,22 +1329,6 @@ fn favorite_application_ids() -> Result<Vec<String>, String> {
         .first()
         .map(|line| line.split('\t').map(str::to_owned).collect())
         .unwrap_or_default())
-}
-
-fn update_favorite_buttons(buttons: &[(String, Button)], favorites: &[String]) {
-    for (id, button) in buttons {
-        let starred = favorites.iter().any(|favorite| favorite == id);
-        button.set_icon_name(if starred {
-            "starred-symbolic"
-        } else {
-            "non-starred-symbolic"
-        });
-        button.set_tooltip_text(Some(if starred {
-            "Remove from favorites"
-        } else {
-            "Add to favorites"
-        }));
-    }
 }
 
 fn connect_catalog_application_action(
@@ -1406,7 +1376,9 @@ fn add_catalog_application_file_drop(
         workflows::ApplicationLaunch::BuiltIn(id) => {
             workflows::application(id).is_some_and(workflows::accepts_file_drop)
         }
-        workflows::ApplicationLaunch::Desktop(_) => false,
+        workflows::ApplicationLaunch::Desktop(_) | workflows::ApplicationLaunch::Flatpak { .. } => {
+            false
+        }
     };
     let application_id = spec.id.clone();
     let application_title = spec.title.clone();
@@ -3069,12 +3041,6 @@ fn remove_box_children(container: &GtkBox) {
     }
 }
 
-fn remove_grid_children(container: &gtk::Grid) {
-    while let Some(child) = container.first_child() {
-        container.remove(&child);
-    }
-}
-
 fn format_file_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -3128,6 +3094,9 @@ fn connect_catalog_launch(
         }
         workflows::ApplicationLaunch::Desktop(desktop_id) => {
             format!("v1 launch-desktop {workspace} {desktop_id}\n")
+        }
+        workflows::ApplicationLaunch::Flatpak { scope, reference } => {
+            format!("v1 launch-flatpak {workspace} {scope} {reference}\n")
         }
     };
     let status = status.clone();
@@ -3400,7 +3369,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
     let focus = env::var("OUTPOST_FOCUS").unwrap_or_else(|_| "pointer".to_owned());
     let placement = env::var("OUTPOST_PLACEMENT").unwrap_or_else(|_| "efficient".to_owned());
 
-    let detail_adjustment = gtk::Adjustment::new(0.0, 0.0, 0.0, 10.0, 100.0, 100.0);
+    // The viewport fills in the range and page size. GTK 4.20 and later refuse to create
+    // an adjustment whose page is larger than its range.
+    let detail_adjustment = gtk::Adjustment::new(0.0, 0.0, 0.0, 10.0, 100.0, 0.0);
     let stack = gtk::Stack::new();
     stack.set_vhomogeneous(false);
     stack.set_hhomogeneous(false);
@@ -4139,6 +4110,7 @@ fn setting_dropdown_row_vec(
     for (index, (label, command, _)) in choices.into_iter().enumerate() {
         let label = label.to_owned();
         let option = Button::with_label(&label);
+        option.set_sensitive(!command.is_empty());
         option.add_css_class("outpost-dropdown-option");
         if index == selected {
             option.add_css_class("active");
@@ -6192,24 +6164,6 @@ mod tests {
                 && icon.contains("data-icon-system=\"outpost-applications\"")
                 && icon.contains("x=\"5\" y=\"5\" width=\"54\" height=\"54\" rx=\"14\"")
         }));
-    }
-
-    #[test]
-    fn application_results_assign_surplus_height_after_the_grid() {
-        let source = include_str!("main.rs");
-        let grid = source
-            .find("results_region.append(&grid);")
-            .expect("application grid is attached to the result region");
-        let region = source
-            .find("panel.append(&results_region);")
-            .expect("result region is attached to the panel");
-        let spacer = source
-            .find("results_spacer.set_vexpand(true);")
-            .expect("trailing application spacer expands");
-        let status = source
-            .find("results_region.append(&status);")
-            .expect("workflow status is attached to the result region");
-        assert!(grid < status && status < region && region < spacer);
     }
 
     #[test]

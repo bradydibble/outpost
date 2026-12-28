@@ -1,5 +1,5 @@
 use super::*;
-use outpost_platform::idle::{CORNERS, CornerAction, Settings};
+use outpost_platform::idle::{CORNERS, CornerAction, Settings, SleepMode};
 fn saved() -> Settings {
     Settings::parse(&fs::read_to_string(preferences_path()).unwrap_or_default())
 }
@@ -49,6 +49,30 @@ pub fn display_sleep() -> GtkBox {
 pub fn power_settings() -> GtkBox {
     let page = GtkBox::new(Orientation::Vertical, 8);
     let settings = saved();
+    let available = fs::read_to_string("/sys/power/mem_sleep").unwrap_or_default();
+    let choices = SleepMode::ALL
+        .into_iter()
+        .filter(|mode| mode.supported(&available) || *mode == settings.sleep_mode)
+        .map(|mode| {
+            (
+                mode.label(),
+                if mode.supported(&available) {
+                    format!("v1 idle-setting sleep-mode {}\n", mode.id())
+                } else {
+                    String::new()
+                },
+                mode == settings.sleep_mode,
+            )
+        })
+        .collect();
+    page.append(&setting_dropdown_row_vec(
+        "Sleep mode",
+        "Applied before every sleep, including lid closure. Deep sleep is the default.",
+        choices,
+    ));
+    if !settings.sleep_mode.supported(&available) {
+        page.append(&information_row("Sleep mode unavailable", "The selected mode is unsupported on this computer. Choose another mode before sleeping."));
+    }
     page.append(&ui::section_title("Automatic Sleep"));
     page.append(&timeout_row(
         "Plugged in / no battery",

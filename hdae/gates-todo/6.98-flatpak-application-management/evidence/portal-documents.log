@@ -1,0 +1,60 @@
+probe: isolation applied
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=32 profile=sandboxed document mount ready; /dev/fuse removed
+workspace=31 profile=sandboxed document mount ready; /dev/fuse removed
+EXPORTED {"workspace": 32, "path": "/run/user/1000/doc/f501d05c/document-32.txt"}
+EXPORTED {"workspace": 31, "path": "/run/user/1000/doc/7173b787/document-31.txt"}
+PASS workspace=31: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS workspace=32: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS profile=sandboxed attempt=1: concurrent domains and fresh restart
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=31 profile=sandboxed document mount ready; /dev/fuse removed
+workspace=32 profile=sandboxed document mount ready; /dev/fuse removed
+EXPORTED {"workspace": 31, "path": "/run/user/1000/doc/6d2c40ee/document-31.txt"}
+EXPORTED {"workspace": 32, "path": "/run/user/1000/doc/68088e28/document-32.txt"}
+PASS workspace=31: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS workspace=32: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS profile=sandboxed attempt=2: concurrent domains and fresh restart
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=31 profile=ephemeral document mount ready; /dev/fuse removed
+workspace=32 profile=ephemeral document mount ready; /dev/fuse removed
+EXPORTED {"workspace": 32, "path": "/run/user/1000/doc/583d103/document-32.txt"}
+EXPORTED {"workspace": 31, "path": "/run/user/1000/doc/d5bb2ffd/document-31.txt"}
+PASS workspace=31: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS workspace=32: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS profile=ephemeral attempt=1: concurrent domains and fresh restart
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+probe: isolation applied
+probe: PID namespace ready
+probe: private dev writable
+probe: fuse node ready
+workspace=31 profile=ephemeral document mount ready; /dev/fuse removed
+workspace=32 profile=ephemeral document mount ready; /dev/fuse removed
+EXPORTED {"workspace": 31, "path": "/run/user/1000/doc/3a784427/document-31.txt"}
+EXPORTED {"workspace": 32, "path": "/run/user/1000/doc/cd4b4ea5/document-32.txt"}
+PASS workspace=31: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS workspace=32: granted read, cross-Workspace denial, revoke, NNP, no fuse device
+PASS profile=ephemeral attempt=2: concurrent domains and fresh restart

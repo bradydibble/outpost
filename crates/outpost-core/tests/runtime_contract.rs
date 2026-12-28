@@ -630,3 +630,80 @@ fn rail_preview_preserves_minimized_state_and_disappearing_targets() {
     assert_eq!(w.previewed_window(), None);
     assert!(w.preview_window(Some(WindowId(99))).is_err());
 }
+
+#[test]
+fn fullscreen_covers_the_output_and_restores_each_layout() {
+    for mode in [LayoutMode::Floating, LayoutMode::Tiled] {
+        let mut workspace = Workspace::new(WorkspaceId(1), "Work", OUTPUT, 72);
+        workspace.set_layout_mode(mode);
+        let first = WindowId(1);
+        let second = WindowId(2);
+        workspace
+            .map_window(first, Rect::new(100, 80, 640, 480))
+            .unwrap();
+        workspace
+            .map_window(second, Rect::new(180, 120, 400, 300))
+            .unwrap();
+        let before = workspace.window_geometry(first);
+        workspace.set_fullscreen(first, true).unwrap();
+        assert!(workspace.is_fullscreen(first));
+        assert_eq!(workspace.window_geometry(first), Some(OUTPUT));
+        assert_eq!(
+            workspace.scene_plan().hit_test(Point::new(1.0, 1.0)),
+            Some(SceneTarget::Client(first))
+        );
+        workspace.set_fullscreen(first, true).unwrap();
+        workspace.set_fullscreen(first, false).unwrap();
+        assert_eq!(workspace.window_geometry(first), before);
+        assert_eq!(workspace.layout_mode(), mode);
+    }
+}
+
+#[test]
+fn fullscreen_tracks_output_and_preserves_maximized_restore() {
+    let mut workspace = Workspace::new(WorkspaceId(1), "Work", OUTPUT, 72);
+    workspace.set_layout_mode(LayoutMode::Floating);
+    let id = WindowId(1);
+    workspace
+        .map_window(id, Rect::new(100, 80, 640, 480))
+        .unwrap();
+    let normal = workspace.window_geometry(id);
+    workspace
+        .set_floating_placement(id, FloatingPlacement::Maximized)
+        .unwrap();
+    workspace.set_fullscreen(id, true).unwrap();
+    workspace.set_minimized(id, true).unwrap();
+    assert_eq!(workspace.window_geometry(id), None);
+    workspace.set_minimized(id, false).unwrap();
+    let resized = Rect::new(0, 0, 1920, 1080);
+    workspace.resize_output(resized);
+    assert_eq!(workspace.window_geometry(id), Some(resized));
+    workspace.set_fullscreen(id, false).unwrap();
+    assert_eq!(workspace.window_geometry(id), Some(workspace.work_area()));
+    workspace
+        .set_floating_placement(id, FloatingPlacement::Normal)
+        .unwrap();
+    assert_eq!(workspace.window_geometry(id), normal);
+    workspace.unmap_window(id).unwrap();
+    assert!(!workspace.is_fullscreen(id));
+    assert!(workspace.set_fullscreen(id, true).is_err());
+}
+
+#[test]
+fn fullscreen_keeps_modal_input_above_the_entire_game() {
+    let mut workspace = Workspace::new(WorkspaceId(1), "Work", OUTPUT, 72);
+    let id = WindowId(1);
+    workspace
+        .map_window(id, Rect::new(100, 80, 640, 480))
+        .unwrap();
+    workspace.set_fullscreen(id, true).unwrap();
+    workspace.set_modal(Some((SurfaceId(2), Rect::new(200, 200, 300, 200))));
+    assert_eq!(
+        workspace.scene_plan().hit_test(Point::new(1.0, 1.0)),
+        Some(SceneTarget::Scrim)
+    );
+    assert_eq!(
+        workspace.scene_plan().hit_test(Point::new(250.0, 250.0)),
+        Some(SceneTarget::Modal(SurfaceId(2)))
+    );
+}

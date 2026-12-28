@@ -1,0 +1,40 @@
+
+Text Editor - Edit text files
+
+            ID: org.gnome.TextEditor
+           Ref: app/org.gnome.TextEditor/aarch64/stable
+          Arch: aarch64
+        Branch: stable
+       Version: 51.0
+       License: GPL-3.0-or-later
+        Origin: flathub
+    Collection: org.flathub.Stable
+  Installation: user
+Installed Size: 2.6 MB
+       Runtime: org.gnome.Platform/aarch64/51
+           Sdk: org.gnome.Sdk/aarch64/51
+
+        Commit: 7140864da12545692965872567115dce08e8a41551f5d6e0d0d85c7df696358c
+        Parent: d84e650b96b201b75043f70dedd842ab2749dbe48cf7e27f270487216f25a766
+       Subject: Merge pull request #56 from flathub/update-master-502031e (688c4b571983)
+          Date: 2026-11-08 08:12:28 +0000
+
+Firefox - Fast, Private & Safe Web Browser
+
+            ID: org.mozilla.firefox
+           Ref: app/org.mozilla.firefox/aarch64/stable
+          Arch: aarch64
+        Branch: stable
+       Version: 162.0.2
+       License: MPL-2.0
+        Origin: flathub
+    Collection: org.flathub.Stable
+  Installation: user
+Installed Size: 328.0 MB
+       Runtime: org.freedesktop.Platform/aarch64/25.08
+           Sdk: org.freedesktop.Sdk/aarch64/25.08
+
+        Commit: ffd0d4d9059d46007f5ca88d150ebf1c1209fd8a734db0bda0fbc64d3855820f
+        Parent: c8f43194329f7be7041c6882c4d91e52c45cf25a601e20da6002ac48faa7df79
+       Subject: Export org.mozilla.firefox
+          Date: 2026-12-21 14:06:48 +0000

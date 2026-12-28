@@ -156,3 +156,24 @@ remains available. Only the branding widget is transferred, never credentials or
 capture; missing or invalid frame data falls back to black. An eight-second
 startup fallback keeps shell recovery visible if a rail fails to start. Authentication
 failures stay on the login form; screen unlocking retains its existing short fade.
+
+## Sleep mode
+
+Global Settings → Power stores `sleep-mode=deep|s2idle|system` in the existing
+per-user preferences. Missing settings default to `deep`; no hibernate mode is
+accepted. The Power Actions capability governs UI changes.
+
+The RPM installs `systemd-suspend.service.d/50-outpost-sleep.conf`. Its root-only
+OLM preparation command reads the current OLM session's bounded, owner-checked
+preferences, writes only `/sys/power/mem_sleep`, and verifies the selected mode
+before systemd suspends. It runs for each request, including logind lid events.
+Without an active OLM-managed session it leaves the operating system untouched.
+Failures abort the service and are recorded in its journal. The existing
+asynchronous sleep request only reports request-submission errors. No permission
+is granted to unprivileged clients to write sysfs and no new service is added.
+
+`System default` uses `/run/outpost/sleep-default`, captured before Outpost's first
+mode write and retained across OLM restarts. Stopping OLM and removing its runtime
+directory resets this snapshot. Explicit administrator `MemorySleepMode=` systemd
+configuration can supersede the runtime choice; avoid configuring competing mode
+policies when delegating sleep-mode selection to Outpost.

@@ -7,6 +7,7 @@ publish = false
 rust-version = "1.88"
 
 [dependencies]
+outpost-platform = { path = "../outpost-platform" }
 libc = "=0.2.191"
 outpost-tokens = { path = "../outpost-tokens" }
 

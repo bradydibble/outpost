@@ -7,7 +7,7 @@ case "$DESTDIR" in /|'') echo 'refusing an empty or live-root DESTDIR' >&2; exit
 bin="$DESTDIR/usr/local/bin"
 sbin="$DESTDIR/usr/local/sbin"
 install -d "$bin" "$sbin" "$DESTDIR/usr/libexec/outpost/ptyxis-compat"
-for binary in outpost-compositor outpost-shell outpost-greeter outpost-extensionctl \
+for binary in outpost-flatpak outpost-compositor outpost-shell outpost-greeter outpost-extensionctl \
     outpost-workspace-supervisor outpost-editor outpost-minesweeper outpost-pinball outpost-solitaire; do
     install -m 0755 "$CARGO_TARGET_DIR/release/$binary" "$bin/"
 done
@@ -40,3 +40,6 @@ install -m 0644 platform/login-manager/outpost-greeter.pam "$DESTDIR/etc/pam.d/o
 install -m 0644 platform/login-manager/outpost-login-manager.service "$DESTDIR/usr/lib/systemd/system/"
 install -m 0644 platform/login-manager/selinux/outpost-login-manager.fc platform/login-manager/selinux/outpost_login_manager.te platform/login-manager/selinux/outpost_login_manager.if "$DESTDIR/usr/share/outpost/selinux/"
 install -m 0755 platform/login-manager/selinux/install-contexts.sh "$DESTDIR/usr/share/outpost/selinux/"
+
+install -d "$DESTDIR/usr/lib/systemd/system/systemd-suspend.service.d"
+install -m 0644 platform/login-manager/50-outpost-sleep.conf "$DESTDIR/usr/lib/systemd/system/systemd-suspend.service.d/"

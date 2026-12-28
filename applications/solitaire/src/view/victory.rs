@@ -215,3 +215,42 @@ fn celebration_settles_without_changing_the_winning_deal() {
     assert_eq!(&result[..4], &result[result.len() - 4..]);
     assert_eq!(g.board, before);
 }
+
+#[test]
+fn recorded_win_frames_are_independent_and_preserve_the_parent_context() {
+    let mut g = Game::new(Mode::default());
+    g.board.piles = Default::default();
+    for p in HOME {
+        let ace = ((p - 7) * 13) as u8;
+        g.board.piles[p] = (ace..ace + 13).collect();
+    }
+    let art = Art::new();
+    let l = Layout::new(900., 560.);
+    let recording = cairo::RecordingSurface::create(cairo::Content::ColorAlpha, None).unwrap();
+    let parent = Context::new(&recording).unwrap();
+    parent.translate(4., 8.);
+    parent.rectangle(0., 0., 900., 560.);
+    parent.clip();
+    let matrix = parent.matrix();
+    let clip = parent.clip_extents().unwrap();
+    art.paint(&parent, &g, l, &Focus::default(), 1.2);
+    assert_eq!(parent.matrix(), matrix);
+    assert_eq!(parent.clip_extents().unwrap(), clip);
+    let replay = || {
+        let image = ImageSurface::create(cairo::Format::ARgb32, 920, 580).unwrap();
+        {
+            let c = Context::new(&image).unwrap();
+            c.set_source_surface(&recording, 0., 0.).unwrap();
+            c.paint().unwrap();
+        }
+        image.take_data().unwrap().to_vec()
+    };
+    let before = replay();
+    for t in [0., 0.2, 2.8, 3.48, 4.9, WIN_TIME, 20.] {
+        let image = ImageSurface::create(cairo::Format::ARgb32, 900, 560).unwrap();
+        art.paint(&Context::new(&image).unwrap(), &g, l, &Focus::default(), t);
+        assert!(image.status().is_ok());
+    }
+    assert_eq!(before, replay());
+    assert!(parent.status().is_ok());
+}

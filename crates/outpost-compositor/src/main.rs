@@ -6,6 +6,9 @@ mod displays;
 mod gestures;
 mod hardware_cursor;
 mod hardware_keys;
+mod surface_input;
+#[cfg(test)]
+use smithay::desktop::WindowSurfaceType;
 mod touch;
 use desktop_gpu::{DesktopBackend, DesktopGpu};
 use outpost_platform::shortcuts::{
@@ -52,7 +55,8 @@ use outpost_platform::{
 };
 use outpost_workspace::{
     ApplicationAppearance, ApplicationLaunch as SupervisorApplication, DesktopLaunchRequest,
-    LaunchRequest, OpenPathRequest, OpenPathUsingRequest, OpenPathWithRequest, WorkspaceSupervisor,
+    FlatpakLaunchRequest, LaunchRequest, OpenPathRequest, OpenPathUsingRequest,
+    OpenPathWithRequest, WorkspaceSupervisor,
     file_service::{FileQuery, FileQueryKind, decode_hex},
 };
 use smithay::{
@@ -87,8 +91,7 @@ use smithay::{
     delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy,
-        WindowSurfaceType, find_popup_root_surface,
-        utils::{bbox_from_surface_tree, under_from_surface_tree},
+        find_popup_root_surface, utils::bbox_from_surface_tree,
     },
     input::{
         Seat, SeatHandler, SeatState,
@@ -111,7 +114,9 @@ use smithay::{
         wayland_server::{
             Client, Display, DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason},
-            protocol::{wl_buffer, wl_data_source::WlDataSource, wl_seat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer, wl_data_source::WlDataSource, wl_output, wl_seat, wl_surface::WlSurface,
+            },
         },
     },
     utils::{
@@ -480,7 +485,7 @@ fn shell_command_capability(words: &[&str]) -> Option<WorkspaceCapability> {
         [
             "v1",
             "idle-setting",
-            "sleep-ac-seconds" | "sleep-battery-seconds" | "display-sleep-seconds",
+            "sleep-mode" | "sleep-ac-seconds" | "sleep-battery-seconds" | "display-sleep-seconds",
             _,
         ] => Some(WorkspaceCapability::PowerActions),
         ["v1", "idle-setting", ..] => Some(WorkspaceCapability::Keybindings),
@@ -812,10 +817,10 @@ fn normalize_workspace_title(value: &str, index: usize) -> String {
 
 fn is_favorite_application_id(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 64
+        && value.len() <= 280
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn parse_favorite_applications(value: &str) -> Vec<String> {
@@ -1987,6 +1992,55 @@ fn default_floating_rect(work_area: CoreRect) -> CoreRect {
     )
 }
 
+fn configure_client_window(
+    state: &mut smithay::wayland::shell::xdg::ToplevelState,
+    geometry: CoreRect,
+    placement: FloatingPlacement,
+    fullscreen: bool,
+) {
+    // Activation is owned by seat focus, not geometry configuration.
+    for tiled in [
+        xdg_toplevel::State::TiledTop,
+        xdg_toplevel::State::TiledRight,
+        xdg_toplevel::State::TiledBottom,
+        xdg_toplevel::State::TiledLeft,
+    ] {
+        state.states.unset(tiled);
+    }
+    state.states.unset(xdg_toplevel::State::Maximized);
+    state.states.unset(xdg_toplevel::State::Fullscreen);
+    if fullscreen {
+        state.states.set(xdg_toplevel::State::Fullscreen);
+        state.size = Some((geometry.width, geometry.height).into());
+        return;
+    }
+    match placement {
+        FloatingPlacement::Maximized => {
+            state.states.set(xdg_toplevel::State::Maximized);
+        }
+        FloatingPlacement::TopLeftQuarter => {
+            state.states.set(xdg_toplevel::State::TiledTop);
+            state.states.set(xdg_toplevel::State::TiledLeft);
+        }
+        FloatingPlacement::TopRightQuarter => {
+            state.states.set(xdg_toplevel::State::TiledTop);
+            state.states.set(xdg_toplevel::State::TiledRight);
+        }
+        FloatingPlacement::LeftHalf => {
+            state.states.set(xdg_toplevel::State::TiledTop);
+            state.states.set(xdg_toplevel::State::TiledBottom);
+            state.states.set(xdg_toplevel::State::TiledLeft);
+        }
+        FloatingPlacement::RightHalf => {
+            state.states.set(xdg_toplevel::State::TiledTop);
+            state.states.set(xdg_toplevel::State::TiledRight);
+            state.states.set(xdg_toplevel::State::TiledBottom);
+        }
+        FloatingPlacement::Normal => {}
+    }
+    state.size = Some((geometry.width, geometry.height).into());
+}
+
 fn exact_toplevel_size(surface: &WlSurface) -> Option<(i32, i32)> {
     with_states(surface, |states| {
         let cached = *states.cached_state.get::<SurfaceCachedState>().current();
@@ -2515,6 +2569,8 @@ struct SurfaceRecord {
     client: ClientId,
     workspace: usize,
     role: SurfaceRole,
+    fullscreen_requested: bool,
+    fullscreen_output: Option<wl_output::WlOutput>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2598,8 +2654,8 @@ struct PopupPlacement {
     workflow_panel: bool,
 }
 
-const CLIENT_INPUT_SURFACES: WindowSurfaceType =
-    WindowSurfaceType::TOPLEVEL.union(WindowSurfaceType::SUBSURFACE);
+#[cfg(test)]
+const CLIENT_INPUT_SURFACES: WindowSurfaceType = surface_input::CLIENT_INPUT_SURFACES;
 
 struct ViewTarget {
     surface: WlSurface,
@@ -6122,11 +6178,11 @@ impl State {
         // the rendered tree in stacking order and honor each input region.
         // Smithay subtracts the selected surface origin on event delivery.
         let (surface, origin) = if input_window(target).is_some() {
-            under_from_surface_tree(&surface, workspace_point, origin, CLIENT_INPUT_SURFACES)?
+            surface_input::target(&surface, workspace_point, Point::from(origin).to_f64())?
         } else {
-            (surface, Point::from(origin))
+            (surface, Point::from(origin).to_f64())
         };
-        let surface_origin = origin.to_f64();
+        let surface_origin = origin;
         Some(ViewTarget {
             surface,
             workspace_point,
@@ -6345,6 +6401,16 @@ impl State {
             .expect("new Wayland window maps into its Workspace");
         self.surfaces[record_index].workspace = workspace;
         self.surfaces[record_index].role = SurfaceRole::Client(window);
+        let record = &self.surfaces[record_index];
+        let target = record
+            .fullscreen_output
+            .as_ref()
+            .and_then(|output| self.monitors.iter().position(|m| m.output.owns(output)));
+        let _ = self.workspace_models[workspace].set_fullscreen_on_monitor(
+            window,
+            record.fullscreen_requested,
+            target,
+        );
         self.configure_workspace(workspace);
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(
@@ -6964,6 +7030,13 @@ impl State {
                 }
                 let mut settings = self.preferences.idle.clone();
                 settings.set(key, value).map_err(str::to_owned)?;
+                if *key == "sleep-mode"
+                    && !settings
+                        .sleep_mode
+                        .supported(&fs::read_to_string("/sys/power/mem_sleep").unwrap_or_default())
+                {
+                    return Err("Selected sleep mode is not supported by this system.".into());
+                }
                 if key.starts_with("hot-corner.")
                     && outpost_platform::idle::CornerAction::parse(value)
                         .is_some_and(|a| a.inhibits_saver())
@@ -7293,6 +7366,16 @@ impl State {
                         format!("{} could not be opened: {error}", application.label())
                     })
             }
+            ["v1", "launch-flatpak", workspace, scope, reference] => {
+                let index = parse_workspace(workspace, self.workspace_models.len())
+                    .filter(|i| self.workspace_active[*i])
+                    .ok_or_else(|| "That Workspace is not available.".to_owned())?;
+                if requesting_workspace != Some(index) {
+                    return Err("Applications belong to another Workspace context.".to_owned());
+                }
+                self.launch_flatpak_application(index, scope, reference)
+                    .map_err(|e| format!("Application could not be opened: {e}"))
+            }
             ["v1", "launch-desktop", workspace, application_id] => {
                 let Some(index) = parse_workspace(workspace, self.workspace_models.len())
                     .filter(|index| self.workspace_active[*index])
@@ -7479,6 +7562,38 @@ impl State {
             .as_ref()
             .ok_or_else(|| io::Error::other("Workspace supervisor is not running"))?;
         supervisor.launch_desktop(request, client_stream.as_raw_fd())
+    }
+
+    fn launch_flatpak_application(
+        &mut self,
+        workspace: usize,
+        scope: &str,
+        reference: &str,
+    ) -> io::Result<()> {
+        let (server_stream, client_stream) = UnixStream::pair()?;
+        fcntl_setfd(&client_stream, FdFlags::empty())?;
+        let client = self.display_handle.insert_client(
+            server_stream,
+            Arc::new(WaylandClientState {
+                compositor_state: CompositorClientState::default(),
+                disconnected_clients: self.disconnected_clients.clone(),
+            }),
+        )?;
+        self.client_workspaces.insert(client.id(), workspace);
+        let request = FlatpakLaunchRequest::new(
+            scope.to_owned(),
+            reference.to_owned(),
+            self.preferences.application_scale_percent,
+            match self.preferences.appearance_for(workspace) {
+                AppearanceMode::Dark => ApplicationAppearance::Dark,
+                AppearanceMode::Light => ApplicationAppearance::Light,
+            },
+        )
+        .map_err(io::Error::other)?;
+        let supervisor = self.workspace_supervisors[workspace]
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Workspace supervisor is not running"))?;
+        supervisor.launch_flatpak(request, client_stream.as_raw_fd())
     }
 
     fn open_workspace_path(&mut self, workspace: usize, path: Vec<u8>) -> io::Result<()> {
@@ -8635,21 +8750,6 @@ impl State {
         }
     }
 
-    fn request_fullscreen(
-        &mut self,
-        surface: ToplevelSurface,
-        enable: bool,
-        target: Option<usize>,
-    ) {
-        if let Some((i, id, _)) = self.window_context(&surface) {
-            self.workspace_models[i].set_fullscreen(id, enable, target);
-            self.configure_workspace(i);
-            self.damage_workspace(i, true);
-        } else {
-            surface.send_configure();
-        }
-    }
-
     fn configure_workspace(&mut self, index: usize) {
         let floating = self.workspace_models[index].layout_mode() == LayoutMode::Floating;
         let configurations = self
@@ -8674,56 +8774,14 @@ impl State {
                             record.toplevel.clone(),
                             geometry,
                             placement,
-                            self.workspace_models[index].fullscreen(window),
+                            self.workspace_models[index].is_fullscreen(window),
                         )
                     })
             })
             .collect::<Vec<_>>();
         for (toplevel, geometry, placement, fullscreen) in configurations {
             toplevel.with_pending_state(|state| {
-                // Seat focus, not a geometry change, controls activation.
-                for tiled in [
-                    xdg_toplevel::State::TiledTop,
-                    xdg_toplevel::State::TiledRight,
-                    xdg_toplevel::State::TiledBottom,
-                    xdg_toplevel::State::TiledLeft,
-                ] {
-                    state.states.unset(tiled);
-                }
-                state.states.unset(xdg_toplevel::State::Maximized);
-                state.states.unset(xdg_toplevel::State::Fullscreen);
-                if fullscreen {
-                    state.states.set(xdg_toplevel::State::Fullscreen);
-                }
-                match if fullscreen {
-                    FloatingPlacement::Normal
-                } else {
-                    placement
-                } {
-                    FloatingPlacement::Maximized => {
-                        state.states.set(xdg_toplevel::State::Maximized);
-                    }
-                    FloatingPlacement::TopLeftQuarter => {
-                        state.states.set(xdg_toplevel::State::TiledTop);
-                        state.states.set(xdg_toplevel::State::TiledLeft);
-                    }
-                    FloatingPlacement::TopRightQuarter => {
-                        state.states.set(xdg_toplevel::State::TiledTop);
-                        state.states.set(xdg_toplevel::State::TiledRight);
-                    }
-                    FloatingPlacement::LeftHalf => {
-                        state.states.set(xdg_toplevel::State::TiledTop);
-                        state.states.set(xdg_toplevel::State::TiledBottom);
-                        state.states.set(xdg_toplevel::State::TiledLeft);
-                    }
-                    FloatingPlacement::RightHalf => {
-                        state.states.set(xdg_toplevel::State::TiledTop);
-                        state.states.set(xdg_toplevel::State::TiledRight);
-                        state.states.set(xdg_toplevel::State::TiledBottom);
-                    }
-                    FloatingPlacement::Normal => {}
-                }
-                state.size = Some((geometry.width, geometry.height).into());
+                configure_client_window(state, geometry, placement, fullscreen);
             });
             toplevel.send_configure();
         }
@@ -8753,6 +8811,14 @@ impl State {
     }
 
     fn begin_move(&mut self, surface: &ToplevelSurface, serial: Serial) {
+        if self
+            .window_context(surface)
+            .is_some_and(|(workspace, window, _)| {
+                self.workspace_models[workspace].is_fullscreen(window)
+            })
+        {
+            return;
+        }
         if !self.begin_touch_interaction(surface, serial, None) {
             self.begin_pointer_move(surface, serial);
         }
@@ -8813,6 +8879,14 @@ impl State {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
+        if self
+            .window_context(surface)
+            .is_some_and(|(workspace, window, _)| {
+                self.workspace_models[workspace].is_fullscreen(window)
+            })
+        {
+            return;
+        }
         if !self.begin_touch_interaction(surface, serial, Some(edges)) {
             self.begin_pointer_resize(surface, serial, edges);
         }
@@ -8989,6 +9063,35 @@ impl State {
         if let Some(preview) = self.snap_preview.take() {
             self.damage_workspace(preview.workspace, false);
         }
+    }
+
+    fn set_requested_fullscreen(
+        &mut self,
+        surface: &ToplevelSurface,
+        fullscreen: bool,
+        output: Option<wl_output::WlOutput>,
+    ) {
+        let Some(record) = self
+            .surfaces
+            .iter_mut()
+            .find(|record| record.surface == *surface.wl_surface())
+        else {
+            return;
+        };
+        record.fullscreen_requested = fullscreen;
+        record.fullscreen_output = output;
+        let SurfaceRole::Client(window) = record.role else {
+            return; // Applied when the application's identity is classified.
+        };
+        let workspace = record.workspace;
+        let target = record
+            .fullscreen_output
+            .as_ref()
+            .and_then(|output| self.monitors.iter().position(|m| m.output.owns(output)));
+        let _ =
+            self.workspace_models[workspace].set_fullscreen_on_monitor(window, fullscreen, target);
+        self.configure_workspace(workspace);
+        self.damage_workspace(workspace, true);
     }
 
     fn set_requested_floating_placement(
@@ -10918,6 +11021,7 @@ fn workspace_capability_title(capability: WorkspaceCapability) -> &'static str {
     match capability {
         WorkspaceCapability::AccountManagement => "Account management",
         WorkspaceCapability::Camera => "Camera",
+        WorkspaceCapability::Fuse => "FUSE mounts",
         WorkspaceCapability::Keybindings => "Keybindings",
         WorkspaceCapability::Microphone => "Microphone",
         WorkspaceCapability::NetworkConfiguration => "Network configuration",
@@ -11042,13 +11146,14 @@ impl CompositorHandler for State {
                 return None;
             };
             let workspace = record.workspace;
+            if self.workspace_models[workspace].is_fullscreen(window) {
+                return None;
+            }
             let geometry = self.workspace_models[workspace].window_geometry(window)?;
             let size = exact_toplevel_size(record.toplevel.wl_surface())?;
             let normal = self.workspace_models[workspace].floating_placement(window)
                 == Some(FloatingPlacement::Normal);
-            (normal
-                && !self.workspace_models[workspace].fullscreen(window)
-                && (geometry.width, geometry.height) != size)
+            (normal && (geometry.width, geometry.height) != size)
                 .then_some((workspace, window, geometry, size))
         });
         if let Some((workspace, window, geometry, size)) = fixed_resize {
@@ -11089,6 +11194,8 @@ impl XdgShellHandler for State {
             client,
             workspace: 0,
             role: SurfaceRole::Pending,
+            fullscreen_requested: false,
+            fullscreen_output: None,
         });
     }
 
@@ -11131,11 +11238,10 @@ impl XdgShellHandler for State {
         surface: ToplevelSurface,
         output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
-        let target = output.and_then(|o| self.monitors.iter().position(|m| m.output.owns(&o)));
-        self.request_fullscreen(surface, true, target);
+        self.set_requested_fullscreen(&surface, true, output);
     }
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.request_fullscreen(surface, false, None);
+        self.set_requested_fullscreen(&surface, false, None);
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -12411,7 +12517,7 @@ where
                         (
                             &record.surface,
                             entry.geometry,
-                            (!workspace.fullscreen(window))
+                            (!workspace.is_fullscreen(window))
                                 .then_some(preview.or(focused_window) == Some(window)),
                             false,
                             false,
@@ -15979,6 +16085,7 @@ mod tests {
         );
         assert_eq!(shell_command_capability(&["v1", "overview"]), None);
         for key in [
+            "sleep-mode",
             "display-sleep-seconds",
             "sleep-ac-seconds",
             "sleep-battery-seconds",
@@ -17547,6 +17654,15 @@ mod tests {
         assert_eq!(
             parse_favorite_applications("text-editor,browser,text-editor,stacks,/bin/sh"),
             ["text-editor", "browser", "stacks"]
+        );
+        assert_eq!(
+            parse_favorite_applications(
+                "flatpak-user-org.libsdl.Maelstrom,flatpak-system-org.libsdl.Maelstrom,../bad"
+            ),
+            [
+                "flatpak-user-org.libsdl.Maelstrom",
+                "flatpak-system-org.libsdl.Maelstrom"
+            ]
         );
         let preferences = Preferences::parse("favorite-applications=files,calendar\n");
         assert_eq!(preferences.favorite_applications, ["files", "calendar"]);
@@ -19607,5 +19723,42 @@ mod tests {
         let rail = outpost_tokens::RAIL.as_srgba_f32();
         assert!(edge[0] < rail[0] && edge[1] < rail[1] && edge[2] < rail[2]);
         assert!(edge[3] > 0.9);
+    }
+}
+
+#[test]
+fn fullscreen_configure_accepts_size_and_clears_conflicting_states() {
+    let mut state = smithay::wayland::shell::xdg::ToplevelState::default();
+    let work = CoreRect::new(0, 0, 1280, 744);
+    let output = CoreRect::new(0, 0, 1280, 800);
+    configure_client_window(&mut state, work, FloatingPlacement::LeftHalf, false);
+    configure_client_window(&mut state, output, FloatingPlacement::LeftHalf, true);
+    assert_eq!(state.size, Some((1280, 800).into()));
+    assert!(state.states.contains(xdg_toplevel::State::Fullscreen));
+    assert!(!state.states.contains(xdg_toplevel::State::TiledLeft));
+    assert!(!state.states.contains(xdg_toplevel::State::Maximized));
+    configure_client_window(&mut state, work, FloatingPlacement::Maximized, false);
+    assert!(!state.states.contains(xdg_toplevel::State::Fullscreen));
+    assert!(state.states.contains(xdg_toplevel::State::Maximized));
+    assert_eq!(state.size, Some((1280, 744).into()));
+}
+
+#[test]
+fn geometry_configures_preserve_seat_owned_activation() {
+    let mut state = smithay::wayland::shell::xdg::ToplevelState::default();
+    let area = CoreRect::new(800, 0, 800, 600);
+    for active in [false, true] {
+        update_client_activation(
+            &mut state.states,
+            (0, WindowId(1)),
+            active.then_some((0, WindowId(1))),
+        );
+        for fullscreen in [true, false] {
+            configure_client_window(&mut state, area, FloatingPlacement::Maximized, fullscreen);
+            assert_eq!(
+                state.states.contains(xdg_toplevel::State::Activated),
+                active
+            );
+        }
     }
 }

@@ -1,0 +1,32 @@
+PASS profile=sandboxed root=blocked mode=disabled expected_mount=False
+  fuse: device not found, try 'modprobe fuse' first
+PASS profile=sandboxed root=blocked mode=device-only expected_mount=False
+  fusermount3: mount failed: Operation not permitted
+PASS profile=sandboxed root=blocked mode=trusted-startup expected_mount=True
+  CapEff:	0000000000000000
+  NoNewPrivs:	1
+  PASS prepared mount usable after application privilege finalization
+PASS profile=sandboxed root=allowed mode=disabled expected_mount=False
+  fuse: device not found, try 'modprobe fuse' first
+PASS profile=sandboxed root=allowed mode=device-only expected_mount=False
+  fusermount3: mount failed: Operation not permitted
+PASS profile=sandboxed root=allowed mode=trusted-startup expected_mount=True
+  CapEff:	0000000000000000
+  NoNewPrivs:	0
+  PASS prepared mount usable after application privilege finalization
+PASS profile=ephemeral root=blocked mode=disabled expected_mount=False
+  fuse: device not found, try 'modprobe fuse' first
+PASS profile=ephemeral root=blocked mode=device-only expected_mount=False
+  fusermount3: mount failed: Operation not permitted
+PASS profile=ephemeral root=blocked mode=trusted-startup expected_mount=True
+  CapEff:	0000000000000000
+  NoNewPrivs:	1
+  PASS prepared mount usable after application privilege finalization
+PASS profile=ephemeral root=allowed mode=disabled expected_mount=False
+  fuse: device not found, try 'modprobe fuse' first
+PASS profile=ephemeral root=allowed mode=device-only expected_mount=False
+  fusermount3: mount failed: Operation not permitted
+PASS profile=ephemeral root=allowed mode=trusted-startup expected_mount=True
+  CapEff:	0000000000000000
+  NoNewPrivs:	0
+  PASS prepared mount usable after application privilege finalization

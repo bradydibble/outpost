@@ -1,0 +1,47 @@
+Warning: Permanently added '[127.0.0.1]:2224' (ED25519) to the list of known hosts.
+aarch64
+flatpak-1.18.0-2.el10_3.7.aarch64
+bubblewrap-0.10.0-5.el10_2.aarch64
+fuse3-3.16.2-5.el10.aarch64
+    Checking libc v0.2.191
+    Checking outpost-tokens v0.1.0 (/tmp/outpost-direct-src/crates/outpost-tokens)
+    Checking outpost-platform v0.1.0 (/tmp/outpost-direct-src/crates/outpost-platform)
+    Checking outpost-workspace v0.1.0 (/tmp/outpost-direct-src/crates/outpost-workspace)
+    Checking outpost-portal-probe v0.1.0 (/tmp/outpost-direct-src/hdae/gates-todo/6.98-flatpak-application-management/tools/portal-probe)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=41
+PASS workspace=41: explicit home grant, no portal/FUSE, host home hidden
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=42
+PASS workspace=42: explicit home grant, no portal/FUSE, host home hidden
+PASS profile=sandboxed attempt=1: concurrent homes, clean restart, host unchanged
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=41
+PASS workspace=41: explicit home grant, no portal/FUSE, host home hidden
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=42
+PASS workspace=42: explicit home grant, no portal/FUSE, host home hidden
+PASS profile=sandboxed attempt=2: concurrent homes, clean restart, host unchanged
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=41
+PASS workspace=41: explicit home grant, no portal/FUSE, host home hidden
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=42
+PASS workspace=42: explicit home grant, no portal/FUSE, host home hidden
+PASS profile=ephemeral attempt=1: concurrent homes, clean restart, host unchanged
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=41
+PASS workspace=41: explicit home grant, no portal/FUSE, host home hidden
+probe: isolation applied
+probe: PID namespace ready
+PASS home create/write/rename/read/delete uid=1000 NoNewPrivs=1 token=42
+PASS workspace=42: explicit home grant, no portal/FUSE, host home hidden
+PASS profile=ephemeral attempt=2: concurrent homes, clean restart, host unchanged

@@ -100,7 +100,15 @@ impl Workspace {
         if let Some((surface, geometry)) = self.modal() {
             entries.push(SceneEntry {
                 target: SceneTarget::Scrim,
-                geometry: self.work_area(),
+                geometry: if self
+                    .stack()
+                    .iter()
+                    .any(|id| self.is_fullscreen(*id) && self.is_minimized(*id) == Some(false))
+                {
+                    self.output()
+                } else {
+                    self.work_area()
+                },
                 accepts_pointer: true,
             });
             entries.push(SceneEntry {
