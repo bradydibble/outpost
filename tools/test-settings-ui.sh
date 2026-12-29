@@ -44,6 +44,11 @@ checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored 
 checked_test panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
 checked_test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
 checked_test applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
+checked_test rail_settings::tests::native_battery_icon_tracks_capacity_charging_and_removal
+checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_state
+checked_test rail_settings::tests::native_running_window_hover_commands_preserve_click_activation
+checked_test rail_settings::tests::native_running_window_focus_updates_without_replacing_buttons
+checked_test monitors::display_editor_round_trip
 for variant in compact standard hidpi; do
  case "$variant" in compact) width=800; height=600; scale=1;; standard) width=1000; height=700; scale=1;; hidpi) width=1000; height=700; scale=2;; esac
  export XDG_CONFIG_HOME="$scratch/config-$variant"

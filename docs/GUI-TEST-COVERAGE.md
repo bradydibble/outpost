@@ -26,10 +26,10 @@ active after it is published in GitHub; local validation is recorded separately.
 | Files | Real directory navigation and file listing, plus native GTK sorting, selection/scroll restoration and platform file-operation tests |
 | Settings | Real appearance change and persistence across logout/login; native GTK save/rejected save, page restoration, backgrounds, shortcuts, audio refresh and policy values |
 | Wi-Fi | Native GTK scan/list/connect/error journey against a deterministic service fixture |
-| Accessibility/layout | Native GTK compact, standard and HiDPI layouts; platform zoom/shortcut/policy tests |
-| Notifications, clipboard, search, power | All platform, shell and compositor default unit tests, plus real clipboard and Workspace-search journeys |
+| Accessibility/layout | Native GTK compact, standard and HiDPI layouts; display-layout keep/revert; platform zoom/shortcut/policy tests |
+| Notifications, clipboard, search, power | All platform, shell and compositor default unit tests, plus real clipboard and Workspace-search journeys; native battery/volume indicators and running-window controls |
 | Bundled games | All Minesweeper, Solitaire and Pinball default Rust tests |
-| Login presentation | Isolated native greeter startup tests |
+| Login presentation | Isolated native greeter startup, feedback geometry and login-settings tests |
 
 Component tests drive native widgets and deterministic services. They do **not**
 substitute for real compositor input or prove hardware behavior. Physical Wi-Fi
