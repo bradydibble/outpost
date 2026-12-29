@@ -16,11 +16,17 @@ flock -n 9 || { echo 'Another headless session test is running.' >&2; exit 2; }
 [ ! -e /run/outpost/active-session-v1 ] || { echo 'Refusing to interrupt an authenticated session.' >&2; exit 2; }
 owner="local-headless-$$-$(date +%s)"
 cleanup() {
+    result=$?
+    # logind moves authenticated children out of the service cgroup. Close the
+    # exact OLM session before stopping its manager; terminating the entire user
+    # would also kill a macOS developer's SSH connection.
+    python3 "$root/tools/gui/cleanup_local_session.py" "$artifacts" || result=1
     systemctl stop outpost-login-manager.service || true
     loginctl terminate-user outpost-greeter || true
     rm -f /run/outpost-gui-test-owner /run/systemd/system/outpost-login-manager.service.d/headless-test.conf
     systemctl daemon-reload
     journalctl -u outpost-login-manager.service --no-pager -n 2000 > "$artifacts/olm-journal.txt" || true
+    exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP

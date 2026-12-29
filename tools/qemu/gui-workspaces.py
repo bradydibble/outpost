@@ -222,6 +222,12 @@ class Desktop:
         time.sleep(.7)  # Complete the production Overview transition before clicking.
 
     def launch_editor(self, workspace):
+        # The launcher can publish its policy before GTK removes the modal.
+        # Shortcuts sent under that modal correctly go to the dialog instead.
+        self.wait(lambda: not self.state()['creation_pending'], 'Workspace creation completed')
+        self.wait(lambda: not any(row.get('role') == 'frame' and row.get('name') == 'New Workspace'
+                                 and row.get('showing') for row in self.accessible()),
+                  'Workspace creation dialog dismissed')
         self.key("ctrl-" + workspace)
         self.wait(lambda: "view=work" in self.state()["metrics"], "Workspace view")
         time.sleep(.7)

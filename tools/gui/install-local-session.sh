@@ -30,7 +30,9 @@ install -m0440 /dev/stdin /etc/sudoers.d/outpost-headless-test <<'SUDO'
 outpost ALL=(ALL) NOPASSWD: ALL
 SUDO
 visudo -cf /etc/sudoers.d/outpost-headless-test
-cp -a "$stage/." /
+# Preserve existing directory permissions, especially /. The mktemp staging
+# directory is private and must never supply metadata for the runner root.
+python3 tools/gui/install_staged.py "$stage" /
 chown outpost-greeter:outpost-greeter /var/lib/outpost-greeter
 chmod 0750 /var/lib/outpost-greeter
 # Guest helpers are normal readable scripts; the GUI still launches each app.

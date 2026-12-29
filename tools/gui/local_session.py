@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shlex
 import struct
 import subprocess
 import time
@@ -54,6 +55,24 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
     def backend(self):
         uid = self.user_uid if self.session_record() else self.greeter_uid
         return MemoryDesktop(Path('/run/user') / str(uid))
+
+    def login(self):
+        super().login()
+        record = dict(line.split('=', 1) for line in self.authenticated_record.splitlines() if '=' in line)
+        pid = int(record['pid'])
+        command = "sudo python3 - <<'PY'\nfrom pathlib import Path\n"
+        command += f"items = Path('/proc/{pid}/environ').read_bytes().split(bytes([0]))\n"
+        command += "print(next(item.split(b'=', 1)[1].decode() for item in items if item.startswith(b'XDG_SESSION_ID=')))\nPY"
+        session_id = self.guest(command).strip()
+        assert session_id, 'PAM did not create a logind session'
+        properties = self.guest('loginctl show-session ' + shlex.quote(session_id)
+                                + ' -p User -p Type -p Class -p Seat -p TTY')
+        properties = dict(line.split('=', 1) for line in properties.splitlines() if '=' in line)
+        assert properties['User'] == str(self.user_uid), properties
+        assert properties['Type'] == 'wayland', properties
+        assert properties['Seat'] == properties['TTY'] == '', properties
+        name = self.case_name.replace('/', '-').replace('::', '-')
+        (self.artifacts / (name + '-logind.json')).write_text(json.dumps(properties, indent=2))
 
     def key(self, key):
         codes = [KEYS[name] for name in key.split('-')]

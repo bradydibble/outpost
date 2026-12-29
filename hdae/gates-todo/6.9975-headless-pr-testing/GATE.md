@@ -379,3 +379,17 @@ Verify focused login/logout, the complete suite inside the owned Linux VM using
 only the local driver, then actual hosted Actions. Report host security mode
 truthfully: Ubuntu does not qualify Rocky SELinux or physical DRM/input hardware.
 Publication to PR #44 is authorized; merge and gate closure remain unauthorized.
+
+## Direct-Linux validation checkpoint
+
+The workflow now invokes the shared local Linux driver with all 18 scenarios.
+Focused real login/Editor/logout passed; first combined run passed 14 cases before
+a creation-dialog race. The driver now waits for both creation completion and
+modal dismissal before sending the Workspace shortcut. Hosted build passed;
+installer directory-metadata propagation and a native unit test's UID-1000
+assumption were reproduced and corrected. Installer tests protect existing parent
+permissions and installed file modes. Cleanup verifies OLM PID/start time and
+logind user/service/type before terminating only the disposable GUI scope.
+Default/feature startup guards, endpoint ownership tests and compositor Clippy
+pass on Linux. Harness checks pass. Final combined and hosted results are pending;
+none of these partial results closes or accepts the gate.

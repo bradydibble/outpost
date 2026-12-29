@@ -1,15 +1,25 @@
-# PR #44 — direct Linux headless execution in progress
+# PR #44 — direct Linux validation in progress
 
-Owner clarified and approved the original arrangement: Actions runs the full GUI
-suite directly on Linux, without QEMU or SSH. macOS uses a VM only to supply Linux.
-OLM test builds now start real seatless PAM/logind greeter and desktop sessions
-using the existing memory output, normal rendering/input and launcher authority.
-Linux compilation passes; live startup is next. The local adapter reuses all 18
-system-session cases. No production isolation or session verification bypass.
+Actions now runs the shared 18-case GUI suite directly on Ubuntu with Outpost's
+memory Wayland output, real OLM/PAM/logind and normal Workspace launchers. No QEMU
+or SSH is used by CI. The macOS development VM only supplies Linux.
 
-Next: validate local login/logout on owned VM2226, then all cases, then replace
-Actions VM execution with the same local command and validate hosted results.
-Gate 6.9975 remains open; PR publication authorized, merge/closure unauthorized.
+Focused login/Editor/logout passed. The first combined direct-Linux run passed
+14 cases, then exposed a creation-dialog readiness race in the volume scenario.
+The first hosted run passed harness checks and compiled the desktop; native tests
+exposed a UID-1000 assumption, and installation exposed staging-directory metadata
+being copied to the host root. Corrections preserve directory permissions, derive
+runtime paths from the environment, wait for the real creation dialog to close,
+and clean only the verified OLM test session. An abandoned logind scope required
+explicit scope termination; SSH sessions are preserved. Focused rerun is active.
+
+Verification: harness checks pass; feature/default OLM guards and headless endpoint
+unit checks pass on Linux; strict compositor Clippy passes. Runtime-path regression
+passes with XDG_RUNTIME_DIR=/run/user/424242. Hosted and complete final GUI results
+remain pending. Gate 6.9975 is partial/open. Publication to PR #44 authorized;
+merge and closure unauthorized. Next: collect focused results, push corrections,
+and validate the hosted direct-Linux jobs and a complete local suite.
+
 Active skill: `.agents/skills/hdae-development/SKILL.md`; reload completely with
 its reference and authoritative HDAE records after context shifts.
 
