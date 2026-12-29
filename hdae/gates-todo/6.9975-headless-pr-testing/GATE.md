@@ -478,3 +478,14 @@ Expected proof: compile/install succeed; existing account-capability GUI scenari
 fails waiting for the new Workspace after clicking Create. Retain the failing
 commit/run for review. This is an intentional experiment, not mergeable product
 behavior; revert it before merging. No main push, merge or gate closure authorized.
+
+### Mutation detection observed
+
+Baseline 5b2979f passed run 52629724959. Intentional mutation 57b8719 passed build
+and installation in [run 52632384812](https://github.com/gmkurtzer/outpost/actions/runs/52632384812),
+then seven GUI cases passed before the account-capability case failed waiting
+for Workspace creation, exit code 1. The retained failure screenshot shows
+"Workspace creation is unavailable." in the real wizard. The unchanged test
+therefore detected the injected product regression. The mutation remains on the
+PR for inspection and must be reverted before merge. This proof update is local
+only, avoiding another identical failing CI run while the owner reviews it.

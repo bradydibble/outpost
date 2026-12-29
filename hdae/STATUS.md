@@ -1,3 +1,21 @@
+# PR #44 — mutation test proved GUI CI detects broken creation
+
+Intentional source mutation 57b8719 is pushed and remains active on the PR.
+Run 52632384812 built and installed successfully, passed seven GUI scenarios,
+then failed features/workspace_capabilities::test_account_write_denied with
+"Timed out: capability Workspace created" and exit code 1. The failure capture
+shows the native wizard displaying "Workspace creation is unavailable." Tests
+and workflow were unchanged. Baseline run 52629724959 was green.
+
+The requested detection experiment is complete. Leave the failing source commit
+for owner inspection; revert 57b8719 before any merge. This local evidence-only
+commit is not pushed, preserving the tested failing PR head without another run.
+Next: owner review and direction to revert the intentional mutation. Gate 6.9975
+remains open. Active skill `.agents/skills/hdae-development/SKILL.md`; reload
+fully after context change with its reference and authoritative project records.
+
+---
+
 # PR #44 — intentional Workspace-creation mutation experiment
 
 Owner explicitly requested a committed source regression to prove GUI CI detects
