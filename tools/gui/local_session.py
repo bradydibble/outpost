@@ -17,6 +17,7 @@ import subprocess
 import time
 
 from memory_backend import MemoryDesktop
+from timing import measure
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('session_gui', ROOT / 'tools/qemu/gui-session.py')
@@ -38,6 +39,10 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
     def __init__(self, artifacts):
         if os.geteuid() != 0:
             raise RuntimeError('Local system-session driver requires root in a disposable machine')
+        self.timings = {}
+        for name in ('guest', 'key', 'click', 'type', 'capture', 'accessible',
+                     'greeter_controls', 'state', 'login', 'logout'):
+            setattr(self, name, measure(getattr(self, name), self.timings))
         self.user_uid = pwd.getpwnam('outpost').pw_uid
         self.greeter_uid = pwd.getpwnam('outpost-greeter').pw_uid
         self.artifacts = Path(artifacts).resolve()
@@ -52,12 +57,18 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         return subprocess.run(['sudo', '-H', '-u', 'outpost', 'sh', '-c', command],
                               check=True, text=True, capture_output=True, timeout=timeout).stdout
 
+    def session_record(self):
+        try:
+            return Path('/run/outpost/active-session-v1').read_text().strip()
+        except FileNotFoundError:
+            return ''
+
     def backend(self):
         uid = self.user_uid if self.session_record() else self.greeter_uid
         return MemoryDesktop(Path('/run/user') / str(uid))
 
-    def login(self):
-        super().login()
+    def login(self, reject_invalid=False):
+        super().login(reject_invalid=reject_invalid)
         record = dict(line.split('=', 1) for line in self.authenticated_record.splitlines() if '=' in line)
         pid = int(record['pid'])
         command = "sudo python3 - <<'PY'\nfrom pathlib import Path\n"
@@ -79,7 +90,9 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         if not self.secret_input:
             self.events.append({'input': 'key', 'key': key})
         self.backend().chord(*codes)
-        time.sleep(.18)
+        # The memory input socket acknowledges synchronous key release. QEMU's
+        # timed send-key delay is unnecessary here; allow a client dispatch turn.
+        time.sleep(.01)
 
     def click(self, x, y):
         self.events.append({'input': 'click', 'x': x, 'y': y})
@@ -125,6 +138,7 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         return super().source_identity(root)
 
     def evidence(self):
+        (self.artifacts / 'timings.json').write_text(json.dumps(self.timings, indent=2))
         super().evidence()
         # Ubuntu runs its native security configuration; do not label it Rocky
         # SELinux qualification. The shared journeys require no mode changes.

@@ -91,20 +91,37 @@ class SessionTests(unittest.TestCase):
                 item = {'role': role, 'name': 'Allow writing', 'path': [0, 1],
                         'showing': True, 'enabled': True, 'focused': True, 'checked': True}
                 with patch.object(desktop, 'accessible', return_value=[frame, item]), \
-                     patch.object(desktop, 'key') as key:
+                     patch.object(desktop, 'press') as key:
                     desktop.set_creation_switch('Allow writing', True)
                     key.assert_not_called()
-                    def toggle(_):
+                    def toggle(*_):
                         item['checked'] = False
                     key.side_effect = toggle
                     desktop.set_creation_switch('Allow writing', False)
-                    key.assert_called_once_with('spc')
+                    key.assert_called_once_with('New Workspace', 'Allow writing', roles)
                 duplicate = dict(item, role=roles[1], path=[0, 2])
                 with patch.object(desktop, 'accessible', return_value=[frame, item, duplicate]):
                     self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))
                 for field in ('enabled', 'showing'):
                     with patch.object(desktop, 'accessible', return_value=[frame, dict(item, **{field: False})]):
                         self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))
+
+    def test_invalid_password_is_explicit_dedicated_coverage(self):
+        from contextlib import ExitStack
+        for reject in (False, True):
+            with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+                desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+                for name in ('capture', 'focus_greeter_field', 'key', 'type'):
+                    stack.enter_context(patch.object(desktop, name))
+                password = stack.enter_context(patch.object(desktop, 'password'))
+                stack.enter_context(patch.object(desktop, 'greeter_label', return_value=True))
+                stack.enter_context(patch.object(desktop, 'control', return_value=True))
+                stack.enter_context(patch.object(desktop, 'session_record',
+                    side_effect=[''] + ([''] if reject else []) + ['pid=42']))
+                desktop.login(reject_invalid=reject)
+                self.assertEqual([call.args[0] for call in password.call_args_list],
+                    (['incorrect-test-password'] if reject else []) + ['outpost'])
+                self.assertEqual(desktop.authenticated_record, 'pid=42')
 
     def test_keyboard_focus_has_bounded_failure(self):
         with tempfile.TemporaryDirectory() as directory:

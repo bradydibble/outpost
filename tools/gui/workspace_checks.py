@@ -32,9 +32,9 @@ class WorkspaceChecks:
     def set_creation_switch(self, name, enabled):
         # GTK versions expose Switch as either the older check box or switch.
         roles = ('switch', 'check box')
-        self.keyboard_focus('New Workspace', name, roles)
-        if self.control('New Workspace', name, roles)[1]['checked'] != enabled:
-            self.key('spc')
+        current = self.wait(lambda: self.control('New Workspace', name, roles), name)
+        if current[1]['checked'] != enabled:
+            self.press('New Workspace', name, roles)
         self.wait(lambda: self.control('New Workspace', name, roles)[1]['checked'] == enabled,
                   'Workspace switch ' + name)
 

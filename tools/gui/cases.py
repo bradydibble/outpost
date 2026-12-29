@@ -38,6 +38,7 @@ def execute(cases, desktop, report):
         report['cases'].append(result)
         if desktop is not None:
             desktop.case_name = name
+        print('START ' + name, flush=True)
         started = time.monotonic()
         try:
             function(desktop, report)
@@ -47,6 +48,7 @@ def execute(cases, desktop, report):
             raise
         finally:
             result['duration_seconds'] = time.monotonic() - started
+            print(f"{result['status'].upper()} {name} ({result['duration_seconds']:.2f}s)", flush=True)
 
 
 def junit(report, path):

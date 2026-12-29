@@ -36,6 +36,10 @@ def visit(node, path, depth=0, editor=False):
             if text is not None:
                 row['text'] = Atspi.Text.get_text(text, 0, min(Atspi.Text.get_character_count(text), 4096))
         rows.append(row)
+        # Hidden widget descendants cannot be actionable. Keep desktop and
+        # application roots, which need not expose SHOWING themselves.
+        if depth >= 2 and not row['showing']:
+            return
         for index in range(min(node.get_child_count(), 250)):
             visit(node.get_child_at_index(index), path + [index], depth + 1, editor)
     except Exception as error:

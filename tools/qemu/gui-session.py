@@ -137,23 +137,23 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
     def session_record(self):
         return self.guest('cat /run/outpost/active-session-v1 2>/dev/null || true').strip()
 
-    def login(self):
+    def login(self, reject_invalid=False):
         assert not self.session_record(), 'Expected greeter with no authenticated session'
         self.wait(lambda: self.greeter_label('Sign In'), 'greeter ready', timeout=60)
         self.capture('greeter')
-        # Wait for the greeter's startup animation, then establish and verify focus.
-        time.sleep(2)
+        # The visible control and focused-field assertions establish readiness.
         self.focus_greeter_field('text')
         self.key('ctrl-a')
         self.type('outpost')
         self.focus_greeter_field('password text')
-        self.password('incorrect-test-password')
-        self.key('ret')
-        self.wait(lambda: self.greeter_label('That sign-in could not be completed.'),
-                  'visible invalid-password rejection', timeout=30)
-        assert not self.session_record(), 'Rejected login created a session'
-        self.capture('login-rejected')
-        self.focus_greeter_field('password text')
+        if reject_invalid:
+            self.password('incorrect-test-password')
+            self.key('ret')
+            self.wait(lambda: self.greeter_label('That sign-in could not be completed.'),
+                      'visible invalid-password rejection', timeout=30)
+            assert not self.session_record(), 'Rejected login created a session'
+            self.capture('login-rejected')
+            self.focus_greeter_field('password text')
         self.password('outpost')
         self.key('ret')
         record = self.wait(self.session_record, 'OLM registered session', timeout=60)

@@ -404,3 +404,21 @@ of assuming installed assets. Preserve all tests and add build caching keyed by
 compiler, lockfiles, architecture and lane; every invocation still runs Cargo.
 Focused local account-write denial passes in 59.83s; thumbnail test passes in
 0.06s; harness checks pass. Full hosted verification remains pending.
+
+## Sequential process optimization
+
+Owner rejected parallelization and authorized profiling/optimizing the sequential
+path toward roughly five minutes. Preserve all scenarios, fresh OLM sessions,
+real input and failure assertions. Do not introduce sharding or additional runners.
+
+An instrumented account-restriction scenario took 60.28s: key input consumed
+31.54s, including 24.31s typing; login consumed 17.74s (inclusive timings).
+Removing the QEMU-style 180ms per-key delay from the synchronous memory transport,
+reading the local session record directly, and moving invalid-login repetition
+into its dedicated scenario reduced the same case to 27.19s. Four focused cases
+passed, including login rejection, lock rejection and consecutive login/logout.
+
+Next remove unnecessary navigation to already-correct switches, prune hidden
+accessibility widget branches, and verify the complete sequential suite. Emit
+live case progress and credential-free timings so slow work is visible. Five
+minutes is a target, not an established result; cold compilation remains separate.

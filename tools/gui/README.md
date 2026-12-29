@@ -74,7 +74,10 @@ def test_editor_round_trip(desktop, report):
 ```
 
 The local and optional QEMU drivers discover the **same** system-session modules.
-Each case starts and ends at the greeter. Use pointer/keyboard helpers for user
+Each case starts and ends at the greeter. `login()` performs valid authentication;
+`login(reject_invalid=True)` additionally exercises rejection and is required in
+the dedicated login regression. Lock rejection remains a separate scenario.
+Use pointer/keyboard helpers for user
 actions; fixture preparation, read-only observation and labeled fault injection
 may use the system adapter. Never call AT-SPI activation methods or substitute
 backend calls for user actions. A failed case stops subsequent cases. Missing or
@@ -92,6 +95,19 @@ suite covers additional sizes/scales; that is not a full-desktop scale matrix.
 checks do not imply live coverage beyond the shared system journeys.
 The older standalone `probe.py` deliberately cannot replace OLM authority and
 is not the supported E2E entry point.
+
+## Sequential profiling
+
+The runner prints START and PASSED/FAILED with elapsed time for every case,
+without waiting for the suite to finish. The local driver also writes
+`timings.json`: inclusive call counts and seconds for input, observations,
+captures, login and logout. Nested operation times overlap; do not sum them.
+Arguments and credentials are never recorded by the profiler.
+
+Memory-output key events acknowledge key release synchronously; this backend
+uses a short client-dispatch interval instead of QEMU's timed-key delay.
+Readiness/focus/outcome assertions remain authoritative. QEMU retains its timed
+input transport. Scenarios still execute sequentially with fresh real sessions.
 
 ## CI and coverage
 

@@ -4,7 +4,7 @@
 BACKEND = "system-session"
 
 def test_login_desktop_logout(desktop, report):
-    desktop.login()
+    desktop.login(reject_invalid=True)
     report['checks'].append('GUI rejected wrong password and accepted valid login')
     desktop.editor()
     report['checks'].append('Editor launched and closed through GUI input')
