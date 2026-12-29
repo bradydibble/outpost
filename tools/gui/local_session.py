@@ -18,6 +18,7 @@ import time
 
 from memory_backend import MemoryDesktop
 from timing import measure
+from runtime_state import runtime_state
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('session_gui', ROOT / 'tools/qemu/gui-session.py')
@@ -57,6 +58,9 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         return subprocess.run(['sudo', '-H', '-u', 'outpost', 'sh', '-c', command],
                               check=True, text=True, capture_output=True, timeout=timeout).stdout
 
+    def state(self):
+        return runtime_state(self.user_uid)
+
     def session_record(self):
         try:
             return Path('/run/outpost/active-session-v1').read_text().strip()
@@ -90,14 +94,11 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         if not self.secret_input:
             self.events.append({'input': 'key', 'key': key})
         self.backend().chord(*codes)
-        # The memory input socket acknowledges synchronous key release. QEMU's
-        # timed send-key delay is unnecessary here; allow a client dispatch turn.
-        time.sleep(.01)
+        # Key release is acknowledged synchronously; callers assert UI outcomes.
 
     def click(self, x, y):
         self.events.append({'input': 'click', 'x': x, 'y': y})
         self.backend().click(x, y)
-        time.sleep(.2)
 
     def qmp(self, *args, **kwargs):
         raise AssertionError('QEMU input is unavailable in the local backend')

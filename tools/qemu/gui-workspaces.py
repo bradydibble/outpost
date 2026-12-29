@@ -9,6 +9,7 @@ import json
 import pathlib
 import socket
 import signal
+import shlex
 import subprocess
 import struct
 import zlib
@@ -132,11 +133,12 @@ class Desktop:
     def state(self):
         return json.loads(self.guest("sudo python3 /home/outpost/src/tools/qemu/gui-observe.py state"))
 
-    def accessible(self):
+    def accessible(self, frame=None):
+        selector = '' if frame is None else ' frame ' + shlex.quote(frame)
         data = json.loads(self.guest(
             f"XDG_RUNTIME_DIR=/run/user/{self.user_uid} "
             f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.user_uid}/bus "
-            "python3 /home/outpost/src/tools/qemu/gui-observe.py"))
+            "python3 /home/outpost/src/tools/qemu/gui-observe.py" + selector))
         (self.artifacts / "accessibility.json").write_text(json.dumps(data, indent=2))
         return data
 
@@ -186,7 +188,7 @@ class Desktop:
         return descendants
 
     def control(self, frame, name, role=None):
-        rows = self.accessible()
+        rows = self.accessible(frame)
         frames = [row for row in rows if row.get("role") == "frame"
                   and row.get("name") == frame and row.get("showing")]
         if len(frames) != 1:

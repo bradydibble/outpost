@@ -422,3 +422,11 @@ Next remove unnecessary navigation to already-correct switches, prune hidden
 accessibility widget branches, and verify the complete sequential suite. Emit
 live case progress and credential-free timings so slow work is visible. Five
 minutes is a target, not an established result; cold compilation remains separate.
+
+## Sequential optimization verification
+
+All 18 cases pass in 368.45 seconds (6m08s), versus the original 1019.81 seconds.
+No sharding, coverage reduction, session-authority bypass or weakened isolation
+assertion. See [profile and limitations](evidence/sequential-optimization.md).
+Harness unit/contract checks pass. Final hosted verification remains required;
+five minutes is not yet established. Keep this gate partial/open.

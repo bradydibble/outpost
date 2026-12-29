@@ -106,6 +106,18 @@ class SessionTests(unittest.TestCase):
                     with patch.object(desktop, 'accessible', return_value=[frame, dict(item, **{field: False})]):
                         self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))
 
+    def test_locator_requests_only_its_exact_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            with patch.object(desktop, 'accessible', return_value=[]) as observe:
+                self.assertIsNone(desktop.control('Exact frame', 'Button', 'button'))
+                observe.assert_called_once_with('Exact frame')
+            with patch.object(desktop, 'guest', return_value='[]') as guest:
+                desktop.accessible("Frame's title")
+                import shlex
+                arguments = shlex.split(guest.call_args.args[0])
+                self.assertEqual(arguments[-2:], ['frame', "Frame's title"])
+
     def test_invalid_password_is_explicit_dedicated_coverage(self):
         from contextlib import ExitStack
         for reject in (False, True):

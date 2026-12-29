@@ -1,3 +1,24 @@
+# PR #44 — sequential optimization verified locally
+
+All 18 real OLM/Workspace GUI cases pass sequentially in 368.45s (6m08s), down
+from 1019.81s. Input transport sleeps, repeated subprocess state reads and
+unrelated accessibility tree walks were removed. Coverage and fresh sessions
+remain intact. Harness checks pass. No sharding or additional runners.
+
+Evidence: gates-todo/6.9975-headless-pr-testing/evidence/sequential-optimization.md.
+Five-minute hosted feedback remains unproven. Run 52620396801 tests c06e50c;
+native checks passed but cache saving failed on apt lock/partial permissions.
+Make the public-package cache readable after apt exits, publish and inspect checks.
+Final state-only import cleanup passed real login and account denial in 35.35s.
+Hosted native/component checks passed on c06e50c; its desktop job is still running.
+
+Gate 6.9975 remains partial/open. Publication to PR #44 is authorized; merge and
+closure are not. Active skill `.agents/skills/hdae-development/SKILL.md`; reload
+it fully after context change with its reference and authoritative project/gate
+records before resuming. Next: collect focused proof and hosted job outcomes.
+
+---
+
 # PR #44 — CI portability fixes and build caching
 
 Hosted run 52576755802 completed with failures, not a timeout. Seven GUI cases

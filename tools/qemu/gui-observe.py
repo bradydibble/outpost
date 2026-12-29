@@ -2,7 +2,6 @@
 """Read native accessibility state; never invoke accessibility actions."""
 import json
 import pathlib
-import pwd
 import sys
 import gi
 
@@ -11,6 +10,7 @@ from gi.repository import Atspi
 
 Atspi.set_timeout(1000, 2000)
 rows = []
+frame_filter = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == 'frame' else None
 
 
 def visit(node, path, depth=0, editor=False):
@@ -19,6 +19,8 @@ def visit(node, path, depth=0, editor=False):
     try:
         role = node.get_role_name()
         name = node.get_name()
+        if role == 'frame' and frame_filter is not None and name != frame_filter:
+            return
         editor = editor or (role == "frame" and name == "Outpost Editor")
         state = node.get_state_set()
         row = {"path": path, "role": role, "name": name,
@@ -46,36 +48,9 @@ def visit(node, path, depth=0, editor=False):
         rows.append({"path": path, "error": str(error)})
 
 
-def runtime_state():
-    uid = pwd.getpwnam("outpost").pw_uid
-    runtime = pathlib.Path(f"/run/user/{uid}")
-    policies = {}
-    for path in runtime.glob("outpost-workspace-policy-v1-*"):
-        values = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
-        policies[values["workspace"]] = values
-    processes = {}
-    for path in pathlib.Path("/proc").glob("[0-9]*"):
-        try:
-            status = dict(line.split(":", 1) for line in (path / "status").read_text().splitlines())
-            if status["Uid"].split()[0] != str(uid):
-                continue
-            processes[path.name] = {
-                "parent": status["PPid"].strip(), "name": status["Name"].strip(),
-                "no_new_privs": status.get("NoNewPrivs", "").strip(),
-                "cap_bounding": status.get("CapBnd", "0").strip(),
-                "fuse_device": (path / "root/dev/fuse").exists(),
-                "namespaces": {name: str((path / "ns" / name).readlink())
-                               for name in ("mnt", "pid", "net")},
-            }
-        except (OSError, KeyError):
-            continue  # Processes may exit while the read-only snapshot is taken.
-    return {"policies": policies, "processes": processes,
-            "windows": {p.name: p.read_text() for p in runtime.glob("outpost-windows-v2-*")},
-            "metrics": (runtime / "outpost-gate4-metrics").read_text(),
-            "creation_pending": (runtime / "outpost-workspace-create").exists()}
-
-
 if len(sys.argv) == 2 and sys.argv[1] == "state":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'gui'))
+    from runtime_state import runtime_state
     print(json.dumps(runtime_state()))
 else:
     visit(Atspi.get_desktop(0), [])

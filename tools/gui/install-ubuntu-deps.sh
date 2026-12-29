@@ -20,4 +20,8 @@ apt-get -o Dir::Cache::archives="$root/.cache/apt" \
  gsettings-desktop-schemas sound-theme-freedesktop libgtk-3-bin desktop-file-utils \
  libegl1 libgles2 libgl1-mesa-dri fonts-dejavu-core selinux-utils sudo rsync \
  weston gnupg curl
+# apt creates root-only lock/partial entries. The unprivileged Actions cache
+# archiver must be able to read this dedicated directory after apt has exited.
+# It contains public package downloads only, never credentials or user data.
+chmod -R a+rX "$root/.cache/apt"
 modprobe fuse
