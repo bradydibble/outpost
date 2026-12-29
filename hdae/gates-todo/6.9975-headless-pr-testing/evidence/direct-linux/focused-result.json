@@ -1,0 +1,45 @@
+{
+  "status": "passed",
+  "coverage": "local-headless-olm-session",
+  "checks": [
+    "Ephemeral RO share allowed read and rejected write with EROFS",
+    "Ephemeral RW share persisted the application write",
+    "Sandboxed RO share allowed read and rejected write with EROFS",
+    "Sandboxed RW share persisted the application write",
+    "cancel leaves initial Workspace unchanged",
+    "Host Access: create, Editor domain, Overview, close, cleanup",
+    "Sandboxed: create, Editor domain, Overview, close, cleanup",
+    "Ephemeral: create, Editor domain, Overview, close, cleanup",
+    "invalid share: visible failure, correction, root-blocked retry and cleanup",
+    "Worker SIGKILL cleaned its session and a new GUI login succeeded",
+    "Mount setup failure cleaned up, retained the dialog and recovered after destination correction"
+  ],
+  "cases": [
+    {
+      "name": "features/workspace_volumes::test_ephemeral_read_only_and_read_write",
+      "status": "passed",
+      "duration_seconds": 92.19567525999992
+    },
+    {
+      "name": "features/workspace_volumes::test_sandboxed_read_only_and_read_write",
+      "status": "passed",
+      "duration_seconds": 87.93311070799973
+    },
+    {
+      "name": "features/workspaces::test_workspace_profiles_and_recovery",
+      "status": "passed",
+      "duration_seconds": 59.30913304400019
+    },
+    {
+      "name": "regressions/worker_exit::test_worker_crash_recovery",
+      "status": "passed",
+      "duration_seconds": 40.12317818600059
+    },
+    {
+      "name": "regressions/workspace_mount_failure::test_mount_setup_failure_and_retry",
+      "status": "passed",
+      "duration_seconds": 66.04965611900116
+    }
+  ],
+  "duration_seconds": 345.952091829
+}

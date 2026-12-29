@@ -1,0 +1,25 @@
+{
+  "head": "32ee8fc2cdebb3c18a1af14f1e58d58f1412a7f7\n",
+  "status": "",
+  "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "harness_sha256": {
+    "tools/qemu/gui-session.py": "0414710df90170895a865dc4768353baac874ddd4d26b32827b8b0334aa7eaae",
+    "tools/qemu/gui-workspaces.py": "249eff9202bccfb9083ec3fe82218485f2da7e1fc293ed906b3717d98e03f7f3",
+    "tools/qemu/gui-observe.py": "7356df8e277eecf6c088f62fece17bf4b5bfeca88f4c902b06a88e2b84e19e67",
+    "tools/gui/cases.py": "2c61faf7a253aa4c3f4c06f22237daa6548c29995f8b18680a9557b1fa3a05f6",
+    "tools/gui/workspace_checks.py": "369279d1eb6e64340302fb5f952e3d5f1bba80eadb50615a4241ebfee19fe364",
+    "tests/fixtures/workspace/probe.py": "917460d2b762248b2b0599142f6a8dec1f11cc10594ada4a31e4580c4e8b65f4",
+    "tests/fixtures/workspace/network_server.py": "1f0b63eae6c25155b39de18bd171c33567e2773bf41d3883a95034eb01f19739",
+    "tests/gui/features/files.py": "c03149ced933fe0014ac3f2668b0a7d20f6710a86324616000fca1eb055fe481",
+    "tests/gui/features/applications_smoke.py": "c482396cc605307c029f7d9a59dc1fb86ccb1125090e4735359350e2b1e3d983",
+    "tests/gui/features/workspace_volumes.py": "ce06b3bfdd81bcaf12d3158f6aa8f580a91b4b4c4630d8250a1bc36e65b8852b",
+    "tests/gui/features/documents.py": "f598b6a9c3298ba7ebcbbbfce8326ca9e28d93ed5da817fa01ea88fd9ddce3a1",
+    "tests/gui/features/applications.py": "08d32ae4f8d196faf302cd6cdcba6b5a465d61ae8d23ef08c37acb5bedf42c41",
+    "tests/gui/features/session.py": "bef9b8c2baad46404e44a435fe398deb7bb8f580f7de7c1b2cc4c0efa5c76745",
+    "tests/gui/features/settings.py": "a6bdf621857539966bf7a00e905afb1ee87780be97fc312da144b96fee6a03b9",
+    "tests/gui/features/workspace_capabilities.py": "f899aca43246d143d67d9c30430694023f8a7b1b679a26440759cbdd82d8a263",
+    "tests/gui/features/workspaces.py": "539a09e56280579781bd9d540488b31eb7c28710310434dbd3d04abaeefc6649",
+    "tests/gui/regressions/workspace_mount_failure.py": "650a14143748122e2f5795b1ae007273d22c058c2ac055d3853d5e7b5e1f1eaa",
+    "tests/gui/regressions/worker_exit.py": "6fee0c663b45338539d469d422ed31c4b5c99d68b0f058535158ad2dd942812f"
+  }
+}

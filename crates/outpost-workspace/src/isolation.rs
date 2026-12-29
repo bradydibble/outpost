@@ -140,6 +140,7 @@ mod linux {
     const CAP_SYS_BOOT: libc::c_ulong = 22;
     const CAP_SYS_TIME: libc::c_ulong = 25;
     const CAP_MKNOD: libc::c_ulong = 27;
+    const SYSTEM_BUS_UPSTREAM: &str = "/run/outpost/system-bus-upstream";
     const SYSTEM_BUS_PROXY_ADDRESS: &str = "unix:path=/run/outpost/system-bus";
 
     pub struct SystemBusProxy {
@@ -308,7 +309,7 @@ mod linux {
         if !plan.system_bus_proxy {
             return Ok(None);
         }
-        let source = Path::new("/run/dbus/system_bus_socket");
+        let source = Path::new(SYSTEM_BUS_UPSTREAM);
         if !source.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -320,7 +321,7 @@ mod linux {
         let gid = unsafe { libc::getgid() };
         let mut command = Command::new("/usr/bin/xdg-dbus-proxy");
         command
-            .arg("unix:path=/run/dbus/system_bus_socket")
+            .arg(format!("unix:path={SYSTEM_BUS_UPSTREAM}"))
             .arg(socket)
             .arg("--filter")
             .args(system_bus_proxy_arguments(policy))
@@ -382,7 +383,15 @@ mod linux {
             }
             thread::sleep(Duration::from_millis(10));
         }
-        mask_runtime_endpoint(source)?;
+        // The proxy already owns a private mount view. Hide both routes in the
+        // application's view before starting any Workspace processes.
+        if let Err(error) = mask_runtime_endpoint(source)
+            .and_then(|()| mask_runtime_endpoint(Path::new("/run/dbus/system_bus_socket")))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
         Ok(Some(SystemBusProxy { child }))
     }
 
@@ -984,6 +993,15 @@ mod linux {
             libc::MS_NOSUID | libc::MS_NODEV,
             Some(OsStr::new(&options)),
         )?;
+        if plan.system_bus_proxy {
+            // /run is a nested host mount and is not reproduced by OverlayFS.
+            // Carry only this endpoint through the already-private runtime;
+            // prepare_system_bus_proxy masks it after the proxy forks its view.
+            stage_runtime_endpoint(
+                Path::new("/run/dbus/system_bus_socket"),
+                Path::new(SYSTEM_BUS_UPSTREAM),
+            )?;
+        }
         if plan.private_writable_paths {
             stage_flatpak_installation(path)?;
         }
