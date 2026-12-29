@@ -1,0 +1,3 @@
+35cbd58d99b2992fbef12bf6bb96f9ccaefad5b407652d349ba6949954ed8055  /usr/local/sbin/outpost-login-manager
+f5a772df5371597901f159d56f6fc2832779866f2aed44b92cd044bbdab73160  /usr/local/bin/outpost-greeter
+6884d776a403cf80a2056746631acafe6eaa6035b6a859d16f40acab2e642d43  /usr/local/bin/outpost-shell

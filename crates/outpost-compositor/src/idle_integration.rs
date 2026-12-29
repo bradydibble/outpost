@@ -31,9 +31,23 @@ impl State {
             .heads
             .iter()
             .map(|head| {
-                let properties = self.output.device.get_properties(head.connector)?;
+                let properties = self
+                    .output
+                    .device
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("physical output unavailable"))?
+                    .get_properties(head.connector)?;
                 for handle in properties.as_props_and_values().0 {
-                    if self.output.device.get_property(*handle)?.name().to_bytes() == b"DPMS" {
+                    if self
+                        .output
+                        .device
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("physical output unavailable"))?
+                        .get_property(*handle)?
+                        .name()
+                        .to_bytes()
+                        == b"DPMS"
+                    {
                         return Ok((head.connector, *handle));
                     }
                 }
@@ -44,15 +58,22 @@ impl State {
             .collect()
     }
     pub(super) fn set_display_sleep(&mut self, asleep: bool) -> io::Result<()> {
+        if self.output.device.is_none() {
+            self.idle_runtime.display_asleep = asleep;
+            self.output_dirty = true;
+            self.full_output_damage = true;
+            return Ok(());
+        }
         let properties = self.display_sleep_property()?;
+        let device = self
+            .output
+            .device
+            .as_ref()
+            .ok_or_else(|| io::Error::other("physical output unavailable"))?;
         for (i, &(connector, property)) in properties.iter().enumerate() {
-            if let Err(e) =
-                self.output
-                    .device
-                    .set_property(connector, property, if asleep { 3 } else { 0 })
-            {
+            if let Err(e) = device.set_property(connector, property, if asleep { 3 } else { 0 }) {
                 for &(c, p) in &properties[..i] {
-                    let _ = self.output.device.set_property(
+                    let _ = device.set_property(
                         c,
                         p,
                         if self.idle_runtime.display_asleep {
@@ -85,7 +106,7 @@ impl State {
         let _ = self.upsert_application_notification(id, "Power and hot corners".into(), error);
     }
     pub(super) fn advance_idle(&mut self, now: Instant) {
-        if !self.output.device.is_active() {
+        if !self.output.active() {
             return;
         }
         // The unattended login screen blanks independently of user settings.

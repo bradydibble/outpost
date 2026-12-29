@@ -13,3 +13,8 @@
 
 # Disposable GUI development disks and retained journey evidence.
 /.cache/gui-*/
+
+# Regression reports and development captures are not source inputs.
+/.cache/
+/test-results/
+**/__pycache__/

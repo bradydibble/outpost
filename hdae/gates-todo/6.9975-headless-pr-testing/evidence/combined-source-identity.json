@@ -1,0 +1,15 @@
+{
+  "head": "1034c56a828901ff413ec7ff71c8707972589c20\n",
+  "status": " M hdae/gates-todo/6.9974-olm-logout-cleanup/GATE.md\n M hdae/gates-todo/6.9975-headless-pr-testing/GATE.md\n M hdae/gates-todo/6.9975-headless-pr-testing/logout-cleanup-proposal.md\n?? .cache/\n?? hdae/gates-todo/6.9974-olm-logout-cleanup/evidence/\n?? hdae/gates-todo/6.9975-headless-pr-testing/evidence/system-harness.md\n",
+  "tracked_diff_sha256": "77e8ef649d0110176bc444cabb77156c5cf47b3e15148e20fa8689e5f790ff4b",
+  "harness_sha256": {
+    "tools/qemu/gui-session.py": "005eb413a2dca4623739f0baa7450275c57b14ba9a5a262edd2744cdb1d35dd5",
+    "tools/qemu/gui-workspaces.py": "3fafcd5ec6b311023d7d437f80e1f4451a4c312dd1fdf8cf72d4b4915ce89010",
+    "tools/qemu/gui-observe.py": "54eef3f682dc7efb8595d254dc90f6185ef75a9e52e9b92d923fa662e4e21bf7",
+    "tools/gui/cases.py": "2c61faf7a253aa4c3f4c06f22237daa6548c29995f8b18680a9557b1fa3a05f6",
+    "tests/gui/features/applications_smoke.py": "c482396cc605307c029f7d9a59dc1fb86ccb1125090e4735359350e2b1e3d983",
+    "tests/gui/features/session.py": "461f36bbef3eac505062a15d6b171a5f3ef9473a4cd15af4e05438e66c679192",
+    "tests/gui/features/workspaces.py": "539a09e56280579781bd9d540488b31eb7c28710310434dbd3d04abaeefc6649",
+    "tests/gui/regressions/worker_exit.py": "6fee0c663b45338539d469d422ed31c4b5c99d68b0f058535158ad2dd942812f"
+  }
+}

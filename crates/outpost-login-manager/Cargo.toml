@@ -6,6 +6,9 @@ edition = "2024"
 publish = false
 rust-version = "1.88"
 
+[features]
+test-headless = []
+
 [dependencies]
 outpost-platform = { path = "../outpost-platform" }
 libc = "=0.2.191"

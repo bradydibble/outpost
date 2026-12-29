@@ -1,0 +1,126 @@
+{
+  "status": "passed",
+  "coverage": "local-headless-olm-session",
+  "checks": [
+    "Application search excludes nonmatches and launches Editor through keyboard input",
+    "Editor clipboard and disk save/reopen roundtrip through real input",
+    "Files listed the fixture directory and Workspace search filtered application results",
+    "Lock rejects wrong password and unlock restores the same usable session",
+    "GUI rejected wrong password and accepted valid login",
+    "Editor launched and closed through GUI input",
+    "GUI logout returned to greeter and cleaned session descendants",
+    "Second consecutive GUI login/logout passed",
+    "Workspace appearance saved through GUI and remained selected after a new session",
+    "GUI capability behavior: accounts denied",
+    "GUI capability behavior: camera, microphone, usb, fuse denied",
+    "GUI capability behavior: all enabled positive control",
+    "GUI capability behavior: root denied",
+    "GUI capability behavior: network denied",
+    "GUI capability behavior: configuration denied",
+    "GUI capability behavior: packages denied",
+    "Ephemeral RO share allowed read and rejected write with EROFS",
+    "Ephemeral RW share persisted the application write",
+    "Sandboxed RO share allowed read and rejected write with EROFS",
+    "Sandboxed RW share persisted the application write",
+    "cancel leaves initial Workspace unchanged",
+    "Host Access: create, Editor domain, Overview, close, cleanup",
+    "Sandboxed: create, Editor domain, Overview, close, cleanup",
+    "Ephemeral: create, Editor domain, Overview, close, cleanup",
+    "invalid share: visible failure, correction, root-blocked retry and cleanup",
+    "Worker SIGKILL cleaned its session and a new GUI login succeeded",
+    "Mount setup failure cleaned up, retained the dialog and recovered after destination correction"
+  ],
+  "cases": [
+    {
+      "name": "features/applications::test_search_and_launch",
+      "status": "passed",
+      "duration_seconds": 35.5684174550006
+    },
+    {
+      "name": "features/documents::test_document_roundtrip",
+      "status": "passed",
+      "duration_seconds": 54.50520490799863
+    },
+    {
+      "name": "features/files::test_files_navigation_and_workspace_search",
+      "status": "passed",
+      "duration_seconds": 36.435547511999175
+    },
+    {
+      "name": "features/session::test_lock_rejects_wrong_password_and_restores_session",
+      "status": "passed",
+      "duration_seconds": 36.00277979299972
+    },
+    {
+      "name": "features/session::test_login_desktop_logout",
+      "status": "passed",
+      "duration_seconds": 26.16838349200043
+    },
+    {
+      "name": "features/session::test_second_login_logout",
+      "status": "passed",
+      "duration_seconds": 21.182078350000666
+    },
+    {
+      "name": "features/settings::test_appearance_persists_across_sessions",
+      "status": "passed",
+      "duration_seconds": 53.42137639599969
+    },
+    {
+      "name": "features/workspace_capabilities::test_account_write_denied",
+      "status": "passed",
+      "duration_seconds": 59.25608511799874
+    },
+    {
+      "name": "features/workspace_capabilities::test_device_and_document_mount_denials",
+      "status": "passed",
+      "duration_seconds": 67.43655853100063
+    },
+    {
+      "name": "features/workspace_capabilities::test_enabled_and_root_blocked",
+      "status": "passed",
+      "duration_seconds": 95.54542629299976
+    },
+    {
+      "name": "features/workspace_capabilities::test_network_connection_denied",
+      "status": "passed",
+      "duration_seconds": 60.62416022300022
+    },
+    {
+      "name": "features/workspace_capabilities::test_system_configuration_write_denied",
+      "status": "passed",
+      "duration_seconds": 62.1516909869988
+    },
+    {
+      "name": "features/workspace_capabilities::test_system_software_write_denied",
+      "status": "passed",
+      "duration_seconds": 61.86290231500061
+    },
+    {
+      "name": "features/workspace_volumes::test_ephemeral_read_only_and_read_write",
+      "status": "passed",
+      "duration_seconds": 92.53546236200054
+    },
+    {
+      "name": "features/workspace_volumes::test_sandboxed_read_only_and_read_write",
+      "status": "passed",
+      "duration_seconds": 91.99997948099917
+    },
+    {
+      "name": "features/workspaces::test_workspace_profiles_and_recovery",
+      "status": "passed",
+      "duration_seconds": 60.391439017001176
+    },
+    {
+      "name": "regressions/worker_exit::test_worker_crash_recovery",
+      "status": "passed",
+      "duration_seconds": 39.783878946000186
+    },
+    {
+      "name": "regressions/workspace_mount_failure::test_mount_setup_failure_and_retry",
+      "status": "passed",
+      "duration_seconds": 64.5832296869994
+    }
+  ],
+  "duration_seconds": 1019.8135130869996
+}
