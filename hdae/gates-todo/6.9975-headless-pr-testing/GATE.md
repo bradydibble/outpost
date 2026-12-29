@@ -343,3 +343,23 @@ probe outputs, exact source identity and development-candidate checksums.
 The requested coverage expansion is implemented and locally verified. This gate
 remains partial/open for the previously recorded hosted-CI, fresh-RPM, QEMU-free,
 full-system scale and hardware limits. Owner review/publication direction is next.
+
+## PR publication and first hosted CI correction
+
+Owner authorized publishing this branch as PR #44:
+https://github.com/gmkurtzer/outpost/pull/44, then requested correction of failed
+checks. This supersedes the earlier no-publication checkpoints; merge and closure
+remain unauthorized.
+
+Run 52552877802 passed harness checks, fresh RPM build/install and native/GTK
+checks. GUI execution stopped before any case because the QMP screenshot was
+640x480 from q35's implicit VGA device. The guest journal confirms Outpost was
+rendering 1280x800 on virtio. Disable implicit VGA for x86 GUI/verification VMs
+and explicitly set virtio xres/yres. Preserve the geometry assertion, adding the
+captured dimensions to its error.
+
+`make test-e2e-harness` passes, including all six ARM/x86 GUI/verify/preparation
+argument combinations. A real local x86 QEMU qtree comparison reproduces the
+extra VGA device and confirms its removal with `-vga none`. No production code
+or test acceptance criteria change. Hosted rerun remains pending; this is not a
+claim that the full hosted GUI suite passed.

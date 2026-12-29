@@ -431,7 +431,9 @@ def main():
         signal.alarm(1800)
         desktop.verify_installation()
         desktop.capture('initial')
-        assert (desktop.width, desktop.height) == (1280, 800), 'Expected 1280x800 laboratory fixture'
+        assert (desktop.width, desktop.height) == (1280, 800), (
+            f'Expected 1280x800 laboratory fixture, captured {desktop.width}x{desktop.height}; '
+            'check the QEMU display device and active output')
         cases.execute(selected, desktop, report)
         report['status'] = 'passed'
     except Exception as error:

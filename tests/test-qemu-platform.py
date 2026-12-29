@@ -12,7 +12,7 @@ SCRIPT = ROOT / 'tools/qemu/qemu-test.sh'
 class PlatformTests(unittest.TestCase):
     def test_native_architecture_and_private_firmware(self):
         for arch in ('aarch64', 'x86_64'):
-            for mode in ('verify', 'prepare'):
+            for mode in ('gui', 'verify', 'prepare'):
                 with self.subTest(arch=arch, mode=mode), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     firmware = root / 'OVMF_CODE.fd'
@@ -29,12 +29,23 @@ class PlatformTests(unittest.TestCase):
                     code = definitions + '\nrun_dir="$FIXTURE"\nstart_qemu ' + mode + ' disk seed "$FIXTURE/serial"\nwait "$qemu_pid"\n'
                     env = dict(os.environ, PATH=str(root) + ':' + os.environ['PATH'],
                                FIXTURE=directory, ARGUMENTS=str(root / 'arguments'),
-                               OUTPOST_QEMU_FIRMWARE=str(firmware), OUTPOST_QEMU_ACCEL='tcg')
+                               OUTPOST_QEMU_FIRMWARE=str(firmware), OUTPOST_QEMU_ACCEL='tcg',
+                               OUTPOST_QEMU_DISPLAY='none')
                     subprocess.run(['sh', '-c', code, str(SCRIPT)], env=env, check=True,
                                    capture_output=True, text=True, timeout=5)
                     args = (root / 'arguments').read_text().splitlines()
                     self.assertIn('-display', args)
                     self.assertIn('none', args)
+                    if mode in ('gui', 'verify'):
+                        self.assertIn('virtio-gpu-pci,xres=1280,yres=800', args)
+                        if arch == 'x86_64':
+                            self.assertIn('-vga', args)
+                            self.assertEqual(args[args.index('-vga') + 1], 'none')
+                        else:
+                            self.assertNotIn('-vga', args)
+                    else:
+                        self.assertNotIn('-vga', args)
+                        self.assertFalse(any('virtio-gpu' in arg for arg in args))
                     if arch == 'x86_64':
                         self.assertIn('q35,accel=tcg', args)
                         self.assertNotIn('-bios', args)

@@ -320,6 +320,11 @@ start_qemu() {
     fi
 
     if [ "$mode" = gui ] || [ "$mode" = verify ]; then
+        # q35 adds a default VGA console even with an explicit virtio GPU.
+        # Keep one display so QMP captures and input target the Outpost output.
+        if [ "$guest_arch" = x86_64 ]; then
+            set -- "$@" -vga none
+        fi
         if [ "$mode" = gui ]; then
             display=$(select_display)
         else
@@ -338,7 +343,7 @@ start_qemu() {
             -device virtio-net-pci,netdev=net0 \
             -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
             -device virtio-rng-pci \
-            -device virtio-gpu-pci \
+            -device virtio-gpu-pci,xres=1280,yres=800 \
             -audiodev "$audio_backend,id=audio0" \
             -device virtio-sound-pci,audiodev=audio0 \
             -device qemu-xhci \

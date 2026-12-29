@@ -1,3 +1,26 @@
+# PR #44 — hosted CI display fixture correction
+
+Owner authorized publication and then investigation/correction of the failed PR
+checks. PR: https://github.com/gmkurtzer/outpost/pull/44 on
+`hdae/headless-pr-testing`; no merge or gate closure authorized.
+
+Actions run 52552877802 passed harness checks, the fresh RPM build/install,
+native tests and GTK components, then stopped before GUI cases: QMP captured
+an unused 640x480 default VGA console while Outpost rendered 1280x800 on virtio.
+The x86 GUI/verification VM now disables implicit VGA and explicitly requests
+1280x800 virtio output. Geometry assertions remain mandatory and report actual size.
+
+Verification: `make test-e2e-harness` passes (28 unit checks, six platform
+architecture/mode combinations, shell contract and 18-case discovery). Actual
+x86 QEMU qtree comparison confirms the original command creates VGA plus virtio;
+the corrected command creates only virtio. Hosted full-suite rerun is pending.
+Next: push the correction to PR #44 and inspect the new CI result. Gate 6.9975
+remains partial/open; prior QEMU-free, scale and hardware limits remain.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload in full with its
+reference and authoritative HDAE records after context shift.
+
+---
+
 # Workspace expansion — combined verification passed, review pending
 
 Branch `hdae/headless-pr-testing`. Startup fix 607a5a0 and test expansion 32ee8fc
