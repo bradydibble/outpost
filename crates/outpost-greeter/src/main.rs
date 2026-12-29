@@ -21,6 +21,7 @@ use outpost_login_manager::{
     write_system_action_request,
 };
 
+mod power;
 mod startup;
 
 const APPLICATION_ID: &str = "org.resf.Outpost.Greeter";
@@ -113,7 +114,7 @@ fn build_ui(application: &Application) {
     wallpaper.set_can_shrink(true);
     wallpaper.set_hexpand(true);
     wallpaper.set_vexpand(true);
-    wallpaper.set_keep_aspect_ratio(false);
+    wallpaper.set_content_fit(gtk::ContentFit::Fill);
     root.set_child(Some(&wallpaper));
     let content = Overlay::new();
     content.set_hexpand(true);
@@ -530,26 +531,10 @@ fn build_ui(application: &Application) {
 
         footer.append(&settings);
     }
-    let restart = Button::new();
-    let restart_icon = Image::from_icon_name("view-refresh-symbolic");
-    restart_icon.set_pixel_size(20);
-    restart.set_child(Some(&restart_icon));
-    restart.set_tooltip_text(Some("Restart"));
-    restart.add_css_class("footer-icon");
-    restart.connect_clicked(|_| system_action(SystemAction::Restart));
-    footer.append(&restart);
-    let power = Button::new();
-    let power_content = GtkBox::new(Orientation::Horizontal, 8);
-    let power_icon = Image::from_icon_name("system-shutdown-symbolic");
-    power_icon.set_pixel_size(20);
-    power_content.append(&power_icon);
-    power_content.append(&Label::new(Some("Power")));
-    power.set_child(Some(&power_content));
-    power.add_css_class("power-action");
-    power.connect_clicked(|_| system_action(SystemAction::PowerOff));
-    footer.append(&power);
     content.add_overlay(&footer);
     if !lock_mode {
+        // The login manager refuses both for the unlock form.
+        power::install(&window, &content, &[&center, &footer], &footer);
         startup::install(&transition_overlay, &root, &username, reduced_motion.get());
     }
     window.set_child(Some(&transition_overlay));
@@ -777,7 +762,14 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .footer-icon, .power-action {{ min-width: 34px; min-height: 34px; padding: 0; color: {text}; background: transparent; border: none; border-radius: 999px; box-shadow: none; }}\n\
          .footer-icon:hover, .power-action:hover {{ background: rgba(255,255,255,0.10); }}\n\
          .footer-icon:checked {{ background: {accent_soft}; color: {focus}; }}\n\
-         .power-action {{ padding: 0 4px; font-size: 14px; }}",
+         .power-action {{ padding: 0 4px; font-size: 14px; }}\n\
+         .power-scrim {{ background: rgba(0,0,0,0.55); }}\n\
+         .power-question {{ padding: 24px; background: {surface}; color: {text}; border: 1px solid rgba(244,239,229,0.30); border-radius: 8px; }}\n\
+         .power-question-title {{ font-size: 20px; font-weight: 700; }}\n\
+         .power-question button {{ min-height: 38px; border-radius: 6px; }}\n\
+         .power-question button:focus {{ border-color: {text}; outline: 2px solid {text}; outline-offset: -3px; }}\n\
+         .greeter-horizon.high-contrast .power-question {{ background: #000; border: 2px solid {text}; }}\n\
+         .greeter-horizon.high-contrast .power-question button {{ border-color: {text}; }}",
         text = palette.text.css(),
         muted = palette.text_muted.css(),
         accent = palette.accent.css(),
