@@ -2107,20 +2107,47 @@ mod tests {
     fn appearance_variants_do_not_override_widget_geometry() {
         let dark_shell = shell_stylesheet_for(Appearance::Dark);
         let light_shell = shell_stylesheet_for(Appearance::Light);
-        let light_overrides = &light_shell[dark_shell.len()..];
-        for property in [
-            "min-width:",
-            "min-height:",
-            "padding:",
-            "margin:",
-            "font-size:",
-            "border-radius:",
-        ] {
-            assert!(
-                !light_overrides.contains(property),
-                "light palette changed geometry through {property}"
-            );
-        }
+        // Both appearances append shared rules after their palette overrides.
+        // A byte offset from the dark sheet cannot identify light-only rules.
+        let geometry = |css: &str| {
+            let mut declarations = Vec::new();
+            for block in css.split('}') {
+                let Some((selector, body)) = block.split_once('{') else {
+                    continue;
+                };
+                let selector = selector.rsplit(';').next().unwrap().trim();
+                for declaration in body.split(';') {
+                    let Some((property, value)) = declaration.split_once(':') else {
+                        continue;
+                    };
+                    let property = property.trim();
+                    if matches!(
+                        property,
+                        "min-width" | "min-height" | "font-size" | "border-radius"
+                    ) || property.starts_with("padding")
+                        || property.starts_with("margin")
+                    {
+                        declarations.push((
+                            selector.to_owned(),
+                            property.to_owned(),
+                            value.trim().to_owned(),
+                        ));
+                    }
+                }
+            }
+            declarations
+        };
+        assert_eq!(
+            geometry(&dark_shell),
+            geometry(&light_shell),
+            "appearance changed shell geometry"
+        );
+        // Prove that an extra geometry override is detected, even after the
+        // common suffix, rather than accepting equal property counts.
+        assert_ne!(
+            geometry(&dark_shell),
+            geometry(&(light_shell.clone() + "button { min-width: 999px; }"))
+        );
 
         let dark_gtk = gtk_theme_stylesheet_for(Appearance::Dark);
         let light_gtk = gtk_theme_stylesheet_for(Appearance::Light);

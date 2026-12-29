@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="full-system-gui-session" tests="4" failures="0"><testcase name="features/session::test_login_desktop_logout" time="31.88262125" /><testcase name="features/session::test_second_login_logout" time="25.074363332999994" /><testcase name="features/workspaces::test_workspace_profiles_and_recovery" time="85.11982920800001" /><testcase name="regressions/worker_exit::test_worker_crash_recovery" time="45.85896479200002" /></testsuite>
