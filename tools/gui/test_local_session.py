@@ -107,3 +107,22 @@ class CleanupTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'reused'):
                     cleanup.terminate_owned_session(record)
                 run.assert_not_called()
+                record.write_text('v1\nuid=1234\npid=456\nstart_time=99\n')
+                run.return_value = SimpleNamespace(stdout='User=1234\nService=outpost\nType=wayland\n')
+                self.assertEqual(cleanup.terminate_owned_session(record), 'test-session')
+                self.assertEqual([call.args[0] for call in run.call_args_list][1:], [
+                    ['loginctl', 'kill-session', '--signal=KILL', 'test-session'],
+                    ['loginctl', 'terminate-session', 'test-session'],
+                ])
+
+
+class RunnerEnvironmentTests(unittest.TestCase):
+    def test_per_user_paths_are_not_shared_across_pam_sessions(self):
+        from prepare_runner_environment import normalize
+        source = ('# fixture\nPATH=/usr/bin\nXDG_RUNTIME_DIR=/run/user/1001\n'
+                  'XDG_CONFIG_HOME=/home/runner/.config\nexport HOME=/home/runner\n'
+                  'XDG_DATA_DIRS=/usr/share\nLANG=C.UTF-8\n')
+        clean, removed = normalize(source)
+        self.assertEqual(clean, '# fixture\nPATH=/usr/bin\nXDG_DATA_DIRS=/usr/share\nLANG=C.UTF-8\n')
+        self.assertEqual(removed, ['XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'HOME'])
+        self.assertEqual(normalize(clean), (clean, []))

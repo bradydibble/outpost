@@ -108,7 +108,7 @@ class MemoryDesktop:
                 result = predicate()
                 if result:
                     return result
-            except (ControlError, FileNotFoundError, ConnectionRefusedError) as error:
+            except (ControlError, FileNotFoundError, ConnectionRefusedError, TimeoutError) as error:
                 last = str(error)
             time.sleep(.1)
         raise ControlError(f'Timed out: {description}; last observation: {last}')

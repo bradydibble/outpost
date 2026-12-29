@@ -1,3 +1,21 @@
+# PR #44 — hosted runner environment correction
+
+Five focused direct-Linux volume/lifecycle/recovery cases passed in 345.95s.
+Complete runtime build and installer passed on owned Rocky VM2226; root/system
+directory modes remain 0755 and launcher mode 4755. Final 18-case run is active.
+Hosted run 52570263428 passed harness checks, build and install, then timed out
+before the first case. Diagnostics show the greeter user manager using the
+runner's /run/user/1001 and /home/runner/.config paths, matching upstream
+runner-images#14649. Disposable Ubuntu setup now removes global per-user entries
+from /etc/environment, retains shared settings, and privately backs up the file.
+PAM/logind remain responsible for real session paths. Native hosted job pending.
+Next: push this tested fixture correction, collect full local and hosted evidence.
+Gate 6.9975 remains partial/open; publication authorized, merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully with its
+reference and project checkpoint after context changes.
+
+---
+
 # PR #44 — direct Linux validation in progress
 
 Actions now runs the shared 18-case GUI suite directly on Ubuntu with Outpost's

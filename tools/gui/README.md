@@ -19,6 +19,10 @@ it cannot launch applications or activate widgets. Applications remain unprivile
 Use a **disposable machine only**: installation creates a synthetic account
 (`outpost` / `outpost`), grants that test account passwordless sudo, and installs
 the test runtime. Never use these provisioning commands on a personal desktop.
+The Ubuntu setup removes globally exported per-user paths from `/etc/environment`
+([runner image issue](https://github.com/actions/runner-images/issues/14649)),
+preserving unrelated settings and saving the original privately under `/run`.
+PAM/logind then supply each test user's own runtime and configuration directories.
 Ubuntu 26.04 dependencies and runtime setup:
 
 ```sh

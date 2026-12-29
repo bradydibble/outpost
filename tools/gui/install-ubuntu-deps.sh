@@ -4,6 +4,8 @@
 set -eu
 [ "${OUTPOST_TEST_DISPOSABLE:-}" = yes ] && [ "$(id -u)" = 0 ] || exit 2
 export DEBIAN_FRONTEND=noninteractive
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+python3 "$root/tools/gui/prepare_runner_environment.py"
 apt-get update
 apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev \
  libdrm-dev libpam0g-dev libinput-dev libseat-dev libxkbcommon-dev libpixman-1-dev \
