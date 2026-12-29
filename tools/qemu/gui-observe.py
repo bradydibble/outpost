@@ -24,7 +24,8 @@ def visit(node, path, depth=0, editor=False):
                "showing": state.contains(Atspi.StateType.SHOWING),
                "enabled": state.contains(Atspi.StateType.SENSITIVE),
                "focused": state.contains(Atspi.StateType.FOCUSED),
-               "checked": state.contains(Atspi.StateType.CHECKED)}
+               "checked": state.contains(Atspi.StateType.CHECKED),
+               "pressed": state.contains(Atspi.StateType.PRESSED)}
         component = node.get_component_iface()
         if component is not None:
             bounds = component.get_extents(Atspi.CoordType.WINDOW)

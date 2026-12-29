@@ -23,11 +23,11 @@ active after it is published in GitHub; local validation is recorded separately.
 | Application launcher | Real search/nonmatch filtering and keyboard launch; native GTK grid sizing, favorites default, search, star/remove controls, managed-app restrictions |
 | Discover | Native GTK category expansion, full catalog search, asynchronous response ordering and navigation |
 | Software changes | Offline real libflatpak fixture: declined consent leaves app absent; install/list/update/remove and commit identity |
-| Files | Native GTK folder navigation, sorting, selection and scroll restoration; platform file-operation tests |
-| Settings | Native GTK save/rejected save, page restoration, appearance/background, shortcuts, audio refresh and policy values |
+| Files | Real directory navigation and file listing, plus native GTK sorting, selection/scroll restoration and platform file-operation tests |
+| Settings | Real appearance change and persistence across logout/login; native GTK save/rejected save, page restoration, backgrounds, shortcuts, audio refresh and policy values |
 | Wi-Fi | Native GTK scan/list/connect/error journey against a deterministic service fixture |
 | Accessibility/layout | Native GTK compact, standard and HiDPI layouts; platform zoom/shortcut/policy tests |
-| Notifications, clipboard, search, power | All platform, shell and compositor default unit tests, plus the real clipboard roundtrip |
+| Notifications, clipboard, search, power | All platform, shell and compositor default unit tests, plus real clipboard and Workspace-search journeys |
 | Bundled games | All Minesweeper, Solitaire and Pinball default Rust tests |
 | Login presentation | Isolated native greeter startup tests |
 

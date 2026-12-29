@@ -57,6 +57,23 @@ jobs:
           mkdir -p test-results
           git rev-parse HEAD > test-results/source.txt
           make qemu-session-test 2>&1 | tee test-results/system.log
+      - name: Summarize GUI results
+        if: always()
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          reports = sorted(Path('.cache/outpost-qemu').glob('session-*/result.json'))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('Native model/GTK tests and real OLM/Workspace GUI journeys run in a disposable Rocky VM.\n\n')
+              if not reports:
+                  summary.write('No completed GUI report was produced. Inspect the build/native-test log and retained failure evidence.\n')
+              for path in reports:
+                  report = json.loads(path.read_text())
+                  summary.write('GUI suite: **' + report['status'] + '**\n\n')
+                  for case in report.get('cases', []):
+                      summary.write('- ' + case['name'] + ': ' + case['status'] + '\n')
+          PYTHON
       - name: Retain reports and failure evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

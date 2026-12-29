@@ -232,8 +232,13 @@ class SessionDesktop(workspace_gui.Desktop):
             self.key('tab')
         raise AssertionError('Keyboard cannot reach ' + frame + ': ' + name)
 
-    def application_search(self):
+    def enter_workspace(self):
         self.key('ctrl-1')
+        self.wait(lambda: 'view=work' in self.state()['metrics'], 'Workspace view')
+        time.sleep(.7)  # Same production transition boundary as launch_editor.
+
+    def application_search(self):
+        self.enter_workspace()
         self.click(74, 766)
         frame = 'Outpost Shell Workspace 1'
         self.wait(lambda: self.control(frame, 'Favorites', 'button'), 'Applications panel')
@@ -249,6 +254,59 @@ class SessionDesktop(workspace_gui.Desktop):
         self.key('ret')
         self.wait(lambda: self.application_domain(self.state(), '1'), 'searched app launched')
         self.close_editor()
+
+    def files_and_search(self):
+        directory = self.guest('mktemp -d /home/outpost/gui-browser.XXXXXX').strip()
+        assert re.fullmatch('/home/outpost/gui-browser[.][A-Za-z0-9]+', directory)
+        self.guest("printf '%s\\n' 'browser fixture' > " + directory + '/sample.txt')
+        self.enter_workspace()
+        self.click(126, 766)
+        frame = 'Outpost Shell Workspace 1'
+        self.wait(lambda: self.control(frame, 'Parent folder', 'button'), 'Files panel')
+        self.keyboard_focus(frame, '', 'text')
+        self.key('ctrl-a')
+        self.type(directory)
+        self.key('ret')
+        self.wait(lambda: self.control(frame, 'sample.txt', 'label'), 'fixture file listed')
+        self.capture('files-list')
+        self.key('esc')
+        self.click(178, 766)
+        self.keyboard_focus(frame, '', 'entry')
+        self.type('editor')
+        self.wait(lambda: self.control(frame, 'Editor', 'label'), 'Workspace search result')
+        self.wait(lambda: not self.control(frame, 'Minesweeper', 'label'), 'search excludes other apps')
+        self.capture('workspace-search')
+        self.key('esc')
+
+    def appearance(self, name):
+        self.enter_workspace()
+        frame = 'Outpost Shell Workspace 1'
+        if not self.control(frame, 'Appearance', 'button'):
+            self.click(230, 766)
+        self.wait(lambda: self.control(frame, 'Appearance', 'button'), 'Workspace settings')
+        self.keyboard_focus(frame, 'Appearance')
+        self.key('ret')
+        self.keyboard_focus(frame, name, 'toggle button')
+        self.key('spc')
+        self.wait(lambda: 'workspace.1.appearance=' + name.lower() in self.guest(
+            'cat /home/outpost/.config/outpost/preferences.conf'), 'appearance saved')
+        self.capture('appearance-' + name.lower())
+        self.close_settings()
+
+    def expect_appearance(self, name):
+        self.enter_workspace()
+        frame = 'Outpost Shell Workspace 1'
+        if not self.control(frame, 'Appearance', 'button'):
+            self.click(230, 766)
+        self.wait(lambda: self.control(frame, name, 'toggle button'), 'restored appearance control')
+        self.wait(lambda: self.control(frame, name, 'toggle button')[1].get('pressed'),
+                  'restored selected appearance')
+        self.close_settings()
+
+    def close_settings(self):
+        self.click(230, 766)
+        self.wait(lambda: not self.control('Outpost Shell Workspace 1', 'Appearance', 'button'),
+                  'settings popup closed')
 
     def lock_unlock(self):
         record = self.session_record()
