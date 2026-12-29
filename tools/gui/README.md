@@ -128,11 +128,15 @@ physical GPU or a different display scale. A read-only PR Actions workflow runs 
 explicitly labeled as unit coverage. Actual Actions execution and the QEMU-free
 full desktop remain pending; no green CI claim is made.
 
-For rapid iteration on OLM only, an existing owned VM may use
+For rapid iteration, an existing owned VM may use
 `--olm-sha256 <exact-built-binary-sha256>`. The harness requires that checksum and
-rejects any RPM drift outside `/usr/local/sbin/outpost-login-manager`. It records
+rejects other RPM drift. The separate `--launcher-sha256` option permits only an
+exact Workspace launcher candidate at `/usr/local/bin/outpost-workspace-launcher`.
+Each supplied candidate is independently verified; neither option permits unrelated
+RPM changes. The runner records
 this explicitly as a development candidate, not a clean packaged-install proof.
-Omit the option for normal RPM integrity enforcement.
+Omit both options for normal RPM integrity enforcement. The complete GUI suite
+has a 30-minute deadline.
 
 ## Required PR and main checks
 

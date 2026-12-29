@@ -1,3 +1,56 @@
+# Workspace correction — full GUI regression run in progress
+
+Current branch `hdae/headless-pr-testing`; startup correction committed as 607a5a0.
+Owner approved both correction and expanded tests. Clean focused GUI run passed
+account restriction, usable filtered bus, direct-bus denial, launcher/proxy cleanup,
+and failed mount cleanup/corrected retry (155.38 seconds). Full native rerun passed
+801 default Rust tests, 25 GTK executions and offline Flatpak lifecycle.
+28 harness unit checks plus contract/discovery pass. The combined 18 GUI cases
+are now running in `.cache/workspace-full-final` on owned VM2226 after a reboot.
+No source edits during this combined run. Next: collect its result; repair any
+in-scope failure, then commit evidence and stop for owner review.
+
+The retained development VM verifies explicit OLM and launcher hashes; unrelated
+RPM drift is rejected. Fresh RPM, hosted x86_64 CI, QEMU-free OLM, full-system scale
+and hardware remain unverified. No push, merge or gate closure authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload after compaction
+with its reference and authoritative HDAE records. Active gates 6.99745 and 6.9975
+remain open. See workspace-expansion.md for diagnostic history and proof.
+
+---
+
+# Workspace startup correction and expanded regressions — verification in progress
+
+Owner approved corrective gate 6.99745 on `hdae/headless-pr-testing` and completion
+of the expanded test suite. The socket is staged in the private runtime before
+root isolation, retained only in the proxy mount view, then masked from apps.
+Native Workspace: 59 passing tests, two existing root-only tests ignored; strict
+Clippy and formatting pass. Real account restriction now starts and denies writes.
+Independent device/FUSE/root/network and Sandboxed RO/RW GUI cases pass.
+The failed-mount process/error checks pass; exact host-mount comparison failed and
+is being diagnosed with before/after mount evidence. No assertion was removed.
+
+Next: finish focused restriction/mount cases, verify actual filtered-bus responses
+and all launcher/proxy descendants are removed, then run all 18 GUI cases together.
+Owned VM2226 uses explicit OLM and launcher checksums; it is not a fresh RPM proof.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context shift
+with reference, project records and both active gates. No push/merge/closure.
+
+---
+
+# Workspace volumes, capabilities and failures — implementation in progress
+
+Owner authorized the documented coverage gaps and failure scenarios on the current
+`hdae/headless-pr-testing` branch. Active gate: 6.9975 (partial/open).
+Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload after context
+shift with its reference and HDAE records is required. No push/merge authorized.
+Next: implement GUI-configured shares and a fixture probe launched in Terminal by
+real input; verify RO/RW outcomes, capability allow/deny behavior and failed setup
+cleanup/retry. VM2226 owner marker remains critical-path-test, at the greeter,
+SELinux Enforcing; VM2222 is untouched. Prior evidence follows.
+
+---
+
 # Critical-path suite and PR/main CI — local verification passed
 
 Active gate: `gates-todo/6.9975-headless-pr-testing` (partial/open).

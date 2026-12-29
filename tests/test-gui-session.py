@@ -47,6 +47,32 @@ class SessionTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
                     desktop.verify_installation()
 
+    def test_launcher_candidate_requires_exact_hash_and_rejects_other_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            desktop.launcher_sha256 = 'c' * 64
+            drift = session.subprocess.CalledProcessError(1, 'rpm', output=
+                'S.5....T. /usr/local/bin/outpost-workspace-launcher\n')
+            with patch.object(desktop, 'guest', side_effect=[drift, 'c'*64+' file']):
+                desktop.verify_installation()
+            with patch.object(desktop, 'guest', side_effect=[drift, 'd'*64+' file']):
+                with self.assertRaisesRegex(AssertionError, 'checksum'):
+                    desktop.verify_installation()
+            other = session.subprocess.CalledProcessError(1, 'rpm', output=
+                'S.5....T. /usr/local/bin/outpost-shell\n')
+            with patch.object(desktop, 'guest', side_effect=other):
+                with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
+                    desktop.verify_installation()
+
+    def test_workspace_probe_rejects_saved_workspaces_from_a_failed_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            with patch.object(desktop, 'state', return_value={}), \
+                 patch.object(desktop, 'running', return_value={
+                     '1': {'supervisor-pid': '100'}, '2': {'supervisor-pid': '200'}}):
+                with self.assertRaisesRegex(AssertionError, 'only initial Workspace'):
+                    desktop.workspace_baseline()
+
     def test_ambiguous_native_control_is_not_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             desktop = session.SessionDesktop('unused', 'unused', 2226, directory)

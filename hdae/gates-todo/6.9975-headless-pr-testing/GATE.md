@@ -311,3 +311,21 @@ Publication and the first hosted x86_64 run remain pending. This is the retained
 ARM development-candidate proof, not fresh RPM acceptance. Hardware, full-system
 scale and QEMU-free criteria remain as documented; the gate is partial/open.
 Next action: owner review/publication direction, then validate hosted CI.
+
+## Approved Workspace coverage follow-up
+
+Owner authorized end-to-end successful volumes, capability switches and failure
+scenarios after the documented gaps. Continue on this branch with the existing
+GUI/input/session boundaries and no publication. Planned commits: shared-volume
+and application probes; capability/failure journeys and harness guards; evidence.
+
+Acceptance: both disposable profiles mount explicit read-only/read-write folders;
+an application launched through the GUI reads fixtures, writes only when allowed,
+and leaves host data intact on denied writes. GUI-configured root/network/device/
+system-path capabilities must change observed app behavior, with positive controls.
+A valid source with an impossible destination must fail during setup, preserve the
+creation UI for retry, and leave no extra supervisor or mount; correction succeeds.
+Use owned temporary fixtures and harmless device nodes only in the disposable VM.
+Do not bypass application launch with nsenter or control-socket commands. Keep
+hardware behavior separate from deterministic device exposure tests. Run cases
+through normal module discovery/CI, with bounded waits and retained reports.

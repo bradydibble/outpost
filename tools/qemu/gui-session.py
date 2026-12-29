@@ -13,13 +13,14 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gui"))
 import cases
+from workspace_checks import WorkspaceChecks
 
 spec = importlib.util.spec_from_file_location('workspace_gui', Path(__file__).with_name('gui-workspaces.py'))
 workspace_gui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workspace_gui)
 
 
-class SessionDesktop(workspace_gui.Desktop):
+class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
     secret_input = False
 
     def qmp(self, command, arguments=None):
@@ -40,8 +41,11 @@ class SessionDesktop(workspace_gui.Desktop):
         self.events.append({'input': 'password entry redacted'})
 
     def verify_installation(self):
-        candidate = getattr(self, 'olm_sha256', None)
-        if not candidate:
+        candidates = {path: getattr(self, name, None) for name, path in (
+            ('olm_sha256', '/usr/local/sbin/outpost-login-manager'),
+            ('launcher_sha256', '/usr/local/bin/outpost-workspace-launcher'))}
+        candidates = {path: digest for path, digest in candidates.items() if digest}
+        if not candidates:
             return super().verify_installation()
         try:
             output = self.guest('rpm -V --noconfig outpost')
@@ -50,11 +54,14 @@ class SessionDesktop(workspace_gui.Desktop):
                 raise
             output = error.stdout or ''
         changed = {line.split()[-1] for line in output.splitlines() if line.strip()}
-        assert changed <= {'/usr/local/sbin/outpost-login-manager'}, 'Unexpected RPM drift: ' + output
-        actual = self.guest('sha256sum /usr/local/sbin/outpost-login-manager').split()[0]
-        assert actual == candidate, 'OLM candidate checksum mismatch'
+        assert changed <= candidates.keys(), 'Unexpected RPM drift: ' + output
+        verified = []
+        for path, digest in candidates.items():
+            actual = self.guest('sha256sum ' + path).split()[0]
+            assert actual == digest, 'Candidate checksum mismatch: ' + path
+            verified.append(path + ': ' + actual)
         (self.artifacts / 'candidate-verification.txt').write_text(
-            'Explicit development OLM candidate: ' + actual + '\n' + output)
+            'Explicit development candidates:\n' + '\n'.join(verified) + '\n' + output)
 
     def capture(self, name):
         case = getattr(self, 'case_name', '').replace('/', '-').replace('::', '-')
@@ -71,7 +78,8 @@ class SessionDesktop(workspace_gui.Desktop):
                               capture_output=True).stdout
         identity['tracked_diff_sha256'] = hashlib.sha256(diff).hexdigest()
         sources = [Path(__file__), root / 'tools/qemu/gui-workspaces.py',
-                   root / 'tools/qemu/gui-observe.py', root / 'tools/gui/cases.py']
+                   root / 'tools/qemu/gui-observe.py', root / 'tools/gui/cases.py', root / 'tools/gui/workspace_checks.py',
+                   root / 'tests/fixtures/workspace/probe.py', root / 'tests/fixtures/workspace/network_server.py']
         sources.extend((root / 'tests/gui').rglob('*.py'))
         identity['harness_sha256'] = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
                                       for p in sources}
@@ -385,6 +393,7 @@ def main():
     parser.add_argument('--port', type=int)
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--olm-sha256', help='Exact development OLM binary; all other RPM files must verify')
+    parser.add_argument('--launcher-sha256', help='Exact development Workspace launcher; other RPM files must verify')
     parser.add_argument('--case', action='append', default=[], help='Module or module::test_name; repeatable')
     args = parser.parse_args()
     available = cases.discover(Path(__file__).resolve().parents[2] / 'tests/gui', 'qemu-session')
@@ -399,8 +408,11 @@ def main():
         parser.error('Execution requires --monitor --key --port --owner --artifacts')
     if args.olm_sha256 and not re.fullmatch('[0-9a-f]{64}', args.olm_sha256):
         parser.error('--olm-sha256 must be a lowercase SHA-256 digest')
+    if args.launcher_sha256 and not re.fullmatch('[0-9a-f]{64}', args.launcher_sha256):
+        parser.error('--launcher-sha256 must be a lowercase SHA-256 digest')
     desktop = SessionDesktop(args.monitor, args.key, args.port, args.artifacts)
     desktop.olm_sha256 = args.olm_sha256
+    desktop.launcher_sha256 = args.launcher_sha256
     report = {'status': 'failed', 'coverage': 'full-system-gui-session', 'checks': []}
     owned = False
     started = time.monotonic()
@@ -410,13 +422,13 @@ def main():
             raise RuntimeError('Refusing a VM not owned by this disposable test run')
         owned = True
         def expired(_signal, _frame):
-            raise TimeoutError('Session GUI suite exceeded ten-minute deadline')
+            raise TimeoutError('Session GUI suite exceeded thirty-minute deadline')
         def cancelled(_signal, _frame):
             raise InterruptedError('Session GUI suite cancelled')
         signal.signal(signal.SIGTERM, cancelled)
         signal.signal(signal.SIGINT, cancelled)
         signal.signal(signal.SIGALRM, expired)
-        signal.alarm(600)
+        signal.alarm(1800)
         desktop.verify_installation()
         desktop.capture('initial')
         assert (desktop.width, desktop.height) == (1280, 800), 'Expected 1280x800 laboratory fixture'

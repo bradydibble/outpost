@@ -1,0 +1,97 @@
+{
+  "status": "passed",
+  "source_sha256": "18d63a5857e3e88a82f8825f2f912fdef044dd07c58883b6776db091e57d4709",
+  "suites": [
+    {
+      "suite": "editor",
+      "passed": 99,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "greeter-ui",
+      "passed": 3,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "minesweeper",
+      "passed": 18,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-compositor",
+      "passed": 300,
+      "failed": 0,
+      "default_ignored": 15
+    },
+    {
+      "suite": "outpost-core",
+      "passed": 30,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-flatpak",
+      "passed": 4,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-greeter",
+      "passed": 11,
+      "failed": 0,
+      "default_ignored": 4
+    },
+    {
+      "suite": "outpost-login-manager",
+      "passed": 38,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-platform",
+      "passed": 38,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-shell",
+      "passed": 73,
+      "failed": 0,
+      "default_ignored": 29
+    },
+    {
+      "suite": "outpost-tokens",
+      "passed": 34,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "outpost-workspace",
+      "passed": 59,
+      "failed": 0,
+      "default_ignored": 2
+    },
+    {
+      "suite": "pinball",
+      "passed": 51,
+      "failed": 0,
+      "default_ignored": 2
+    },
+    {
+      "suite": "settings-ui",
+      "passed": 22,
+      "failed": 0,
+      "default_ignored": 0
+    },
+    {
+      "suite": "solitaire",
+      "passed": 46,
+      "failed": 0,
+      "default_ignored": 2
+    }
+  ],
+  "flatpak": "PASS offline Flatpak consent rejection, installation, update and removal"
+}

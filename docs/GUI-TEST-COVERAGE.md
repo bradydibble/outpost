@@ -18,6 +18,9 @@ active after it is published in GitHub; local validation is recorded separately.
 | Lock/unlock | Real wrong/correct password, same session retained, usable desktop afterward |
 | Documents | Real Editor launch, typing, clipboard copy/paste, save dialog, close/reopen, exact file contents |
 | Workspaces | Real host/ephemeral/sandbox creation, app ownership, switching, close/cleanup, cancel and invalid-share recovery |
+| Workspace volumes | Real Ephemeral/Sandboxed RO and RW shares; Terminal-launched probe reads, denies RO writes, persists RW writes and checks namespace ownership |
+| Workspace capabilities | Real enabled/root-blocked controls; account/configuration/package write denial, camera/audio/USB exposure, document FUSE mount and network connection denial |
+| Creation failure | Valid share with an impossible destination fails during setup; visible error, process/mount cleanup and corrected retry |
 | Crash recovery | Owned OLM worker killed deliberately; greeter returns; subsequent login/logout |
 | Window management | Compositor/core model tests: focus, tiling/floating, fullscreen, minimize, placement and modal/input routing; real app close |
 | Application launcher | Real search/nonmatch filtering and keyboard launch; native GTK grid sizing, favorites default, search, star/remove controls, managed-app restrictions |
@@ -54,3 +57,20 @@ explicitly listed in `tools/test-settings-ui.sh` or `tools/test-login-splash.sh`
 hardware-dependent ignored tests cannot accidentally run against a real desktop.
 Keep the table above accurate: a named surface is not a claim that every possible
 interaction has been exhaustively tested.
+
+## Workspace fixtures and failure boundaries
+
+Workspace probes run as the ordinary user by typing a command in the GUI-launched
+Terminal. Read-only host observation checks their JSON via the same Workspace's
+Editor process root and verifies matching mount, PID and network namespaces.
+No `nsenter` or launch-control socket substitutes for application input.
+
+Fixtures are unique temporary directories and harmless null device nodes in the
+owned disposable VM. A fixture TCP listener proves connection success/denial;
+this is not an Internet availability test. Permission probes open system files
+without truncating or writing them, including through allowed sudo. Restricted
+system-bus cases also verify that applications cannot connect to either upstream
+socket path. Device tests prove exposure rules, not physical hardware operation.
+
+The GUI suite has a 30-minute overall deadline plus bounded individual waits.
+CI discovers new feature/regression modules automatically, including failures.
