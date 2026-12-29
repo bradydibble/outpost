@@ -26,6 +26,10 @@ PAM/logind then supply each test user's own runtime and configuration directorie
 The disposable Ubuntu greeter fixture disables GTK's automatic desktop-portal
 lookup through its own PAM environment. Authenticated applications retain their
 normal portals; this does not qualify Ubuntu's production greeter integration.
+If the disposable runner uses a loopback-only DNS stub, provisioning uses its
+existing systemd-resolved upstream file for private-network tests and privately
+backs up the original resolver contents. No public DNS address is invented;
+missing upstream DNS fails setup immediately.
 Ubuntu 26.04 dependencies and runtime setup:
 
 ```sh

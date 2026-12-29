@@ -7,7 +7,11 @@ export DEBIAN_FRONTEND=noninteractive
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 python3 "$root/tools/gui/prepare_runner_environment.py"
 apt-get update
-apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev \
+# Retain downloaded packages alongside the compiler cache. apt still refreshes
+# signed repository metadata and resolves the requested versions on every run.
+mkdir -p "$root/.cache/apt/partial"
+apt-get -o Dir::Cache::archives="$root/.cache/apt" \
+ -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends build-essential pkg-config libgtk-4-dev \
  libdrm-dev libpam0g-dev libinput-dev libseat-dev libxkbcommon-dev libpixman-1-dev \
  libsystemd-dev libwayland-dev libgbm-dev libselinux1-dev libflatpak-dev \
  python3-gi gir1.2-atspi-2.0 at-spi2-core dbus dbus-user-session libpam-systemd \

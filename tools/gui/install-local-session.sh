@@ -9,6 +9,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$root/target/headless"}
 stage=$(mktemp -d /tmp/outpost-headless-install.XXXXXX)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 cd "$root"
+python3 tools/gui/prepare_runner_resolver.py
 DESTDIR="$stage" sh tools/rpm/install.sh
 # Debian-family PAM uses its native common-* stack, including pam_systemd.
 # Authentication/account validation remain real; only physical seat setup differs.
