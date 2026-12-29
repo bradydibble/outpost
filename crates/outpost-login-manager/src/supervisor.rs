@@ -2,7 +2,10 @@ use std::{
     collections::BTreeMap,
     ffi::{CString, OsStr},
     fs, io,
-    os::unix::process::CommandExt,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::process::CommandExt,
+    },
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
@@ -247,6 +250,82 @@ pub fn cleanup_recorded_session(path: &Path) -> io::Result<Option<ActiveSession>
     Ok(Some(record))
 }
 
+/// Signal the exact broker process through a pidfd, never a recycled PID.
+pub fn terminate_recorded_process(record: &ActiveSession) -> io::Result<()> {
+    if record.pid <= 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid child PID",
+        ));
+    }
+    // SAFETY: pidfd_open has no pointer arguments; a successful fd is newly owned.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, record.pid, 0) };
+    if raw < 0 {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(libc::ESRCH) {
+            Ok(())
+        } else {
+            Err(error)
+        };
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw as i32) };
+    match process_start_time(record.pid) {
+        Ok(start) if start != record.start_time => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    // The worker normally reaps its child. On worker death init inherits it.
+    // SIGKILL is the same bounded final teardown used by terminate_child.
+    if unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    } < 0
+    {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Final cleanup belongs to the surviving manager, not only the PAM worker.
+/// The manager is the sole cycle owner; no next worker starts during this call.
+/// Never signal a reused leader PID or remove a replacement session record.
+pub fn cleanup_ended_session(path: &Path, expected: &ActiveSession) -> io::Result<()> {
+    match read_active_session(path) {
+        Ok(current) if current != *expected => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let same_group = match process_start_time(expected.pid) {
+        Ok(start) => start == expected.start_time,
+        // A dead leader can leave descendants in its original process group.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error),
+    };
+    if same_group {
+        let group = i32::try_from(expected.pid)
+            .ok()
+            .filter(|pid| *pid > 1)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid session PID"))?;
+        cleanup_session_process_group(group)?;
+    }
+    match read_active_session(path) {
+        Ok(current) if current == *expected => remove_active_session(path),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn validate_active_session(record: &ActiveSession, expected_parent: u32) -> io::Result<()> {
     if record.pid != expected_parent || process_start_time(record.pid)? != record.start_time {
         return Err(io::Error::new(
@@ -316,6 +395,51 @@ mod tests {
     }
 
     #[test]
+    fn ended_session_cleanup_preserves_replacement_and_reused_pid() {
+        let directory =
+            std::env::temp_dir().join(format!("outpost-ended-session-test-{}", std::process::id()));
+        let path = directory.join("active");
+        // Deliberately target this test process with a mismatching start time.
+        // Cleanup must neither signal it nor remove a newer registration.
+        let current = ActiveSession {
+            pid: std::process::id(),
+            uid: unsafe { libc::getuid() },
+            start_time: process_start_time(std::process::id()).unwrap(),
+        };
+        let old = ActiveSession {
+            start_time: current.start_time + 1,
+            ..current.clone()
+        };
+        write_active_session(&path, &current).unwrap();
+        cleanup_ended_session(&path, &old).unwrap();
+        assert_eq!(read_active_session(&path).unwrap(), current);
+        write_active_session(&path, &old).unwrap();
+        cleanup_ended_session(&path, &old).unwrap();
+        assert!(!path.exists());
+        cleanup_ended_session(&path, &old).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn broker_cleanup_targets_exact_process_identity() {
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let record = ActiveSession {
+            pid: child.id(),
+            uid: unsafe { libc::getuid() },
+            start_time: process_start_time(child.id()).unwrap(),
+        };
+        let wrong = ActiveSession {
+            start_time: record.start_time + 1,
+            ..record.clone()
+        };
+        terminate_recorded_process(&wrong).unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        terminate_recorded_process(&record).unwrap();
+        assert!(!child.wait().unwrap().success());
+        terminate_recorded_process(&record).unwrap();
+    }
+
+    #[test]
     fn current_process_start_time_is_stable() {
         let first = process_start_time(std::process::id()).unwrap();
         assert!(first > 0);
@@ -365,7 +489,9 @@ mod tests {
             },
         )
         .unwrap();
-        let cleaned = cleanup_recorded_session(&active_path).unwrap().unwrap();
+        let cleaned = read_active_session(&active_path).unwrap();
+        cleanup_ended_session(&active_path, &cleaned).unwrap();
+        assert!(cleanup_recorded_session(&active_path).unwrap().is_none());
 
         assert!(!process_group_exists(process_group).unwrap());
         assert_eq!(cleaned.pid, u32::try_from(process_group).unwrap());

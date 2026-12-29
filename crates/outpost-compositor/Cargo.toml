@@ -6,6 +6,9 @@ edition = "2024"
 publish = false
 rust-version = "1.88"
 
+[features]
+test-headless = []
+
 [dependencies]
 cairo-rs = { version = "=0.20.7", features = ["png"] }
 input = { version = "=0.9.1", default-features = false, features = ["libinput_1_19"] }

@@ -1,0 +1,69 @@
+{
+  "status": "passed",
+  "coverage": "full-system-gui-session",
+  "checks": [
+    "Application search excludes nonmatches and launches Editor through keyboard input",
+    "Editor clipboard and disk save/reopen roundtrip through real input",
+    "Files listed the fixture directory and Workspace search filtered application results",
+    "Lock rejects wrong password and unlock restores the same usable session",
+    "GUI rejected wrong password and accepted valid login",
+    "Editor launched and closed through GUI input",
+    "GUI logout returned to greeter and cleaned session descendants",
+    "Second consecutive GUI login/logout passed",
+    "Workspace appearance saved through GUI and remained selected after a new session",
+    "cancel leaves initial Workspace unchanged",
+    "Host Access: create, Editor domain, Overview, close, cleanup",
+    "Sandboxed: create, Editor domain, Overview, close, cleanup",
+    "Ephemeral: create, Editor domain, Overview, close, cleanup",
+    "invalid share: visible failure, correction, root-blocked retry and cleanup",
+    "Worker SIGKILL cleaned its session and a new GUI login succeeded"
+  ],
+  "cases": [
+    {
+      "name": "features/applications::test_search_and_launch",
+      "status": "passed",
+      "duration_seconds": 43.579641959
+    },
+    {
+      "name": "features/documents::test_document_roundtrip",
+      "status": "passed",
+      "duration_seconds": 61.85336341599999
+    },
+    {
+      "name": "features/files::test_files_navigation_and_workspace_search",
+      "status": "passed",
+      "duration_seconds": 40.44728512499999
+    },
+    {
+      "name": "features/session::test_lock_rejects_wrong_password_and_restores_session",
+      "status": "passed",
+      "duration_seconds": 42.85980754099998
+    },
+    {
+      "name": "features/session::test_login_desktop_logout",
+      "status": "passed",
+      "duration_seconds": 32.711295999999976
+    },
+    {
+      "name": "features/session::test_second_login_logout",
+      "status": "passed",
+      "duration_seconds": 24.658293041999997
+    },
+    {
+      "name": "features/settings::test_appearance_persists_across_sessions",
+      "status": "passed",
+      "duration_seconds": 67.18737245799997
+    },
+    {
+      "name": "features/workspaces::test_workspace_profiles_and_recovery",
+      "status": "passed",
+      "duration_seconds": 86.41599145800001
+    },
+    {
+      "name": "regressions/worker_exit::test_worker_crash_recovery",
+      "status": "passed",
+      "duration_seconds": 45.38790054100002
+    }
+  ],
+  "duration_seconds": 446.9204185
+}
