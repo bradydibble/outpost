@@ -1,0 +1,5 @@
+Explicit development candidates:
+/usr/local/sbin/outpost-login-manager: 35cbd58d99b2992fbef12bf6bb96f9ccaefad5b407652d349ba6949954ed8055
+/usr/local/bin/outpost-workspace-launcher: 441690eac604147ee1d2bdd34cb8300b830c8a5f86244c2dda240d67f2794234
+S.5....T.    /usr/local/bin/outpost-workspace-launcher
+S.5....T.    /usr/local/sbin/outpost-login-manager

@@ -2739,7 +2739,7 @@ struct DirectOutput {
     privacy: bool,
     cursor: Option<hardware_cursor::HardwareCursor>,
     gpu: Option<DesktopGpu>,
-    device: drm::DrmDevice,
+    device: Option<drm::DrmDevice>,
     heads: Vec<displays::Head>,
     canvas: [Vec<u8>; 2],
     waiting: Vec<crtc::Handle>,
@@ -3426,6 +3426,18 @@ enum WorkspaceCloseDisposition {
 }
 
 impl DirectOutput {
+    fn active(&self) -> bool {
+        self.device.as_ref().is_none_or(|device| device.is_active())
+    }
+
+    fn primary_area(&self) -> Rectangle<i32, Physical> {
+        self.heads
+            .first()
+            .map_or(Rectangle::from_size(self.physical_size), |head| {
+                head.tile.area
+            })
+    }
+
     fn restore_cpu_output(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         for pixels in &mut self.canvas {
             pixels.fill(0);
@@ -3433,11 +3445,13 @@ impl DirectOutput {
         for head in &mut self.heads {
             for scanout in &mut head.scanouts {
                 self.device
+                    .as_ref()
+                    .ok_or("missing DRM output")?
                     .map_dumb_buffer(&mut scanout.buffer)?
                     .as_mut()
                     .fill(0);
             }
-            head.present(&self.device, 0, None)?;
+            head.present(self.device.as_ref().ok_or("missing DRM output")?, 0, None)?;
         }
         self.waiting.clear();
         self.gpu = None;
@@ -3463,7 +3477,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
-            self.heads[0].tile.area.loc,
+            self.primary_area().loc,
             self.overview_chrome_state.clone(),
         )?;
         self.overview_hover_overlay = None;
@@ -3490,7 +3504,7 @@ impl DirectOutput {
             self.primary_size(),
             self.scale,
             &self.overview_wallpaper,
-            self.heads[0].tile.area.loc,
+            self.primary_area().loc,
             self.overview_chrome_state.clone(),
         )?;
         for pending in &mut self.pending_damage {
@@ -3586,7 +3600,11 @@ impl DirectOutput {
             self.gpu = Some(gpu);
             result?;
             if let Some(gpu) = self.gpu.as_mut().filter(|g| g.scene.is_some()) {
-                gpu.distribute(&self.device, back, &self.heads)?;
+                gpu.distribute(
+                    self.device.as_ref().ok_or("missing DRM output")?,
+                    back,
+                    &self.heads,
+                )?;
                 self.front = back;
                 self.flip_pending = gpu.blocked();
                 self.flip_deadline = gpu.deadline();
@@ -3634,8 +3652,20 @@ impl DirectOutput {
             self.canvas[back] = pixels;
             let drawn_damage = result?;
             for head in &mut self.heads {
-                head.upload(&self.device, back, &self.canvas[back], pitch, &drawn_damage)?;
+                head.upload(
+                    self.device.as_ref().ok_or("missing DRM output")?,
+                    back,
+                    &self.canvas[back],
+                    pitch,
+                    &drawn_damage,
+                )?;
             }
+        }
+        if self.device.is_none() {
+            self.front = back;
+            self.flip_pending = false;
+            self.flip_deadline = None;
+            return Ok(());
         }
         self.waiting.clear();
         for (i, head) in self.heads.iter().enumerate() {
@@ -3645,10 +3675,12 @@ impl DirectOutput {
                 .map_or(head.scanouts[back].framebuffer, |gpu| {
                     gpu.scanouts[i][back].framebuffer
                 });
-            if let Err(err) =
-                self.device
-                    .page_flip(head.crtc, fb, control::PageFlipFlags::EVENT, None)
-            {
+            if let Err(err) = self.device.as_ref().ok_or("missing DRM output")?.page_flip(
+                head.crtc,
+                fb,
+                control::PageFlipFlags::EVENT,
+                None,
+            ) {
                 if self.waiting.is_empty() && self.gpu.is_some() {
                     return Err(err.into());
                 }
@@ -3719,7 +3751,7 @@ impl DirectOutput {
                 self.primary_size(),
                 self.scale,
                 &self.overview_wallpaper,
-                self.heads[0].tile.area.loc,
+                self.primary_area().loc,
                 chrome_state.clone(),
             )?;
             self.overview_chrome_state = chrome_state;
@@ -3779,7 +3811,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    self.heads[0].tile.area.loc.to_f64(),
+                    self.primary_area().loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3794,7 +3826,7 @@ impl DirectOutput {
             .map(|(bounds, buffer)| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    (bounds.loc + self.heads[0].tile.area.loc).to_f64(),
+                    (bounds.loc + self.primary_area().loc).to_f64(),
                     buffer,
                     Some(hover_alpha),
                     None,
@@ -3824,7 +3856,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    self.heads[0].tile.area.loc.to_f64(),
+                    self.primary_area().loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3839,7 +3871,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    self.heads[0].tile.area.loc.to_f64(),
+                    self.primary_area().loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -3854,7 +3886,7 @@ impl DirectOutput {
             .map(|buffer| {
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    self.heads[0].tile.area.loc.to_f64(),
+                    self.primary_area().loc.to_f64(),
                     buffer,
                     None,
                     Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
@@ -4031,14 +4063,17 @@ impl DirectOutput {
 impl Drop for DirectOutput {
     fn drop(&mut self) {
         self.cursor = None;
-        for head in &mut self.heads {
-            if self.device.is_active() {
-                let _ = self.device.set_crtc(head.crtc, None, (0, 0), &[], None);
+        if let Some(device) = &self.device {
+            for head in &mut self.heads {
+                if device.is_active() {
+                    let _ = device.set_crtc(head.crtc, None, (0, 0), &[], None);
+                }
             }
         }
     }
 }
 
+mod headless;
 mod idle;
 mod idle_integration;
 mod native_shell;
@@ -4102,7 +4137,7 @@ struct State {
     session_fade_started: Option<Instant>,
     session_fade_pending: bool,
     session_handoff_announced: bool,
-    _session: LibSeatSession,
+    _session: Option<LibSeatSession>,
     output: DirectOutput,
     monitors: Vec<displays::Monitor>,
     force_probe: bool,
@@ -5464,8 +5499,8 @@ impl State {
         }
         self.preferences.zoom_percent = zoom_percent;
         self.preferences.zoom_output = Some((
-            self.output.heads[0].tile.area.size.w,
-            self.output.heads[0].tile.area.size.h,
+            self.output.primary_area().size.w,
+            self.output.primary_area().size.h,
         ));
         self.output
             .set_zoom(zoom_percent)
@@ -5708,7 +5743,9 @@ impl State {
         {
             self.output.flip_pending = true;
         }
-        let device = &self.output.device;
+        let Some(device) = &self.output.device else {
+            return;
+        };
         let front = self.output.front;
         let gpu = self.output.gpu.as_ref();
         let heads = &self.output.heads;
@@ -5745,7 +5782,7 @@ impl State {
             return Duration::from_millis(150);
         }
         if let Some(wait) = blocked_output_wait(
-            self.output.device.is_active(),
+            self.output.active(),
             self.output.flip_pending,
             self.output.flip_deadline,
             Instant::now(),
@@ -7806,7 +7843,7 @@ impl State {
     }
 
     fn sync_hardware_cursor(&mut self) {
-        if !self.output.device.is_active() {
+        if !self.output.active() {
             return;
         }
         let owned = overview_uses_default_cursor(self.view_mode)
@@ -7864,7 +7901,7 @@ impl State {
         self.sync_hardware_cursor();
         // Keep the isolated renderer working while a previous frame awaits scanout.
         // Rendering the next scene must not wait for the desktop's page flip.
-        if self.output.device.is_active()
+        if self.output.active()
             && let Some(started) = self
                 .screensaver_preview
                 .map(|p| p.started_at)
@@ -7928,7 +7965,7 @@ impl State {
             self.output_dirty = true;
             self.full_output_damage = true;
         }
-        if !self.output.device.is_active()
+        if !self.output.active()
             || self.output.flip_pending
             || self.draining_flips
             || self.idle_runtime.display_asleep
@@ -8029,7 +8066,7 @@ impl State {
             // buffers receive these regions through the usual damage history.
             if let Some((bounds, _)) = &self.output.overview_hover_overlay {
                 output_damage.push(Rectangle::new(
-                    bounds.loc + self.output.heads[0].tile.area.loc,
+                    bounds.loc + self.output.primary_area().loc,
                     bounds.size,
                 ));
             }
@@ -8040,7 +8077,7 @@ impl State {
                         .find(|(_, i)| *i == hover.summary.workspace)
             {
                 let mut damage = hover_bounds(viewport, self.output.scale);
-                damage.loc += self.output.heads[0].tile.area.loc;
+                damage.loc += self.output.primary_area().loc;
                 output_damage.push(damage);
             }
         }
@@ -9426,28 +9463,48 @@ impl State {
     }
 
     fn input_deliverable(&mut self, event: &InputEvent<LibinputInputBackend>) -> bool {
+        let held = match event {
+            InputEvent::Keyboard { event } => Some((
+                0,
+                u32::from(event.key_code()),
+                event.state() == smithay::backend::input::KeyState::Pressed,
+            )),
+            InputEvent::PointerButton { event } => Some((
+                1,
+                event.button_code(),
+                event.state() == ButtonState::Pressed,
+            )),
+            _ => None,
+        };
+        let button = match event {
+            InputEvent::PointerButton { event } => Some(event.state()),
+            _ => None,
+        };
+        self.input_deliverable_for(
+            held,
+            button,
+            !matches!(
+                event,
+                InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
+            ),
+        )
+    }
+
+    fn input_deliverable_for(
+        &mut self,
+        held: Option<(u8, u32, bool)>,
+        button_state: Option<ButtonState>,
+        not_device: bool,
+    ) -> bool {
         let waking_display = self.idle_runtime.display_asleep;
-        if !matches!(
-            event,
-            InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
-        ) {
+        if not_device {
             if self.idle_runtime.sleep_fade.is_some() {
                 self.output_dirty = true;
                 self.full_output_damage = true;
             }
             self.idle_runtime.activity(Instant::now());
-            match event {
-                InputEvent::Keyboard { event } => self.idle_runtime.held(
-                    0,
-                    u32::from(event.key_code()),
-                    event.state() == smithay::backend::input::KeyState::Pressed,
-                ),
-                InputEvent::PointerButton { event } => self.idle_runtime.held(
-                    1,
-                    event.button_code(),
-                    event.state() == ButtonState::Pressed,
-                ),
-                _ => {}
+            if let Some((kind, code, pressed)) = held {
+                self.idle_runtime.held(kind, code, pressed);
             }
             if self.idle_runtime.display_asleep
                 && let Err(error) = self.set_display_sleep(false)
@@ -9456,16 +9513,9 @@ impl State {
                 return false;
             }
         }
-        if !matches!(
-            event,
-            InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
-        ) {
+        if not_device {
             let now = Instant::now();
             let settings = self.effective_screensaver_settings();
-            let button_state = match event {
-                InputEvent::PointerButton { event } => Some(event.state()),
-                _ => None,
-            };
             let dismiss_preview = self
                 .screensaver_preview
                 .as_mut()
@@ -9537,166 +9587,7 @@ impl State {
                     .retain(|current| current.sysname() != sysname);
             }
             InputEvent::Keyboard { event } => {
-                let input_at = Instant::now();
-                let serial = SERIAL_COUNTER.next_serial();
-                let time = event.time_msec();
-                let key_code = event.key_code();
-                let key_state = event.state();
-                if let Some(keyboard) = self.seat.get_keyboard() {
-                    let mut requested_desktop = None;
-                    let mut requested_view = None;
-                    keyboard.input::<(), _>(
-                        self,
-                        key_code,
-                        key_state,
-                        serial,
-                        time,
-                        |state, modifiers, key| {
-                            if state.global_settings_visible()
-                                && state
-                                    .shortcut_recording_until
-                                    .is_some_and(|until| Instant::now() < until)
-                            {
-                                return smithay::input::keyboard::FilterResult::Forward;
-                            }
-                            if key_state == smithay::backend::input::KeyState::Released
-                                && state.held_hardware_keys.release(key_code.raw())
-                            {
-                                return smithay::input::keyboard::FilterResult::Intercept(());
-                            }
-                            let binding = ShortcutBinding::new(
-                                key.modified_sym().raw(),
-                                u8::from(modifiers.shift)
-                                    | (u8::from(modifiers.ctrl) << 1)
-                                    | (u8::from(modifiers.alt) << 2)
-                                    | (u8::from(modifiers.logo) << 3),
-                            );
-                            if let Some(action) = state.preferences.shortcuts.action(binding) {
-                                if let Some(action) = state.held_hardware_keys.key(
-                                    key_code.raw(),
-                                    action,
-                                    key_state == smithay::backend::input::KeyState::Pressed,
-                                    input_at,
-                                ) {
-                                    state.hardware_action(action);
-                                }
-                                return smithay::input::keyboard::FilterResult::Intercept(());
-                            }
-                            if state.session_lock.is_some() {
-                                return smithay::input::keyboard::FilterResult::Forward;
-                            }
-                            if state.native_modal_visible() {
-                                return smithay::input::keyboard::FilterResult::Forward;
-                            }
-                            let keysym = key
-                                .raw_latin_sym_or_raw_current_sym()
-                                .map(|keysym| keysym.raw());
-                            if key_state == smithay::backend::input::KeyState::Pressed
-                                && let Some(edit) = state.workspace_title_edit.as_mut()
-                            {
-                                let modified = key.modified_sym();
-                                if modified.raw() == keysyms::KEY_Escape {
-                                    state.finish_workspace_title_edit(false);
-                                } else if modified.raw() == keysyms::KEY_Return
-                                    || modified.raw() == keysyms::KEY_KP_Enter
-                                    || modified.raw() == keysyms::KEY_Tab
-                                {
-                                    state.finish_workspace_title_edit(true);
-                                } else {
-                                    edit.key(
-                                        modified.raw(),
-                                        modified.key_char(),
-                                        modifiers.ctrl,
-                                        modifiers.shift,
-                                    );
-                                    state.output_dirty = true;
-                                    state.full_output_damage = true;
-                                }
-                                return smithay::input::keyboard::FilterResult::Intercept(());
-                            }
-                            if key_state == smithay::backend::input::KeyState::Pressed
-                                && state.native_shell_visible()
-                                && state.native_shell.popups.is_empty()
-                                && state.workspace_creation.is_none()
-                                && state.dnd_icon.is_none()
-                                && state.touch.entries.is_empty()
-                                && state.view_transition.is_none()
-                                && !modifiers.ctrl
-                                && !modifiers.logo
-                                && !modifiers.alt
-                            {
-                                let symbol = key.modified_sym().raw();
-                                if matches!(symbol, keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab) {
-                                    // Tab moves focus into GTK. Its buttons own Enter until a card
-                                    // is highlighted again by an arrow or pointer movement.
-                                    state.set_overview_hovered(None);
-                                } else if !modifiers.shift
-                                    && let Some(action) = overview_keys::card_action(
-                                        symbol,
-                                        state.output.primary_size(),
-                                        &state.workspace_active,
-                                        state.overview_hovered,
-                                    )
-                                {
-                                    state.held_hardware_keys.intercept(key_code.raw());
-                                    match action {
-                                        overview_keys::CardAction::Highlight(index) => {
-                                            state.set_overview_hovered(Some(index))
-                                        }
-                                        overview_keys::CardAction::Open(index) => {
-                                            requested_view = Some(ViewMode::Workspace(index))
-                                        }
-                                    }
-                                    return smithay::input::keyboard::FilterResult::Intercept(());
-                                }
-                            }
-                            if modifiers.ctrl
-                                && modifiers.logo
-                                && !modifiers.alt
-                                && !modifiers.shift
-                                && !state.greeter_mode
-                                && state.view_transition.is_none()
-                                && let ViewMode::Workspace(index) = state.view_mode
-                                && let Some(digit) =
-                                    keysym.filter(|k| (keysyms::KEY_1..=keysyms::KEY_9).contains(k))
-                            {
-                                if key_state == smithay::backend::input::KeyState::Pressed {
-                                    requested_desktop =
-                                        Some((index, (digit - keysyms::KEY_1 + 1) as u8));
-                                }
-                                return smithay::input::keyboard::FilterResult::Intercept(());
-                            }
-                            if let Some(view) = keysym.and_then(|keysym| {
-                                if modifiers.ctrl && modifiers.shift && keysym == keysyms::KEY_space
-                                {
-                                    return None;
-                                }
-                                active_navigation_shortcut(
-                                    state.view_mode,
-                                    &state.workspace_active,
-                                    keysym,
-                                    modifiers.ctrl,
-                                    modifiers.shift,
-                                )
-                            }) {
-                                if key_state == smithay::backend::input::KeyState::Pressed {
-                                    requested_view = Some(view);
-                                }
-                                smithay::input::keyboard::FilterResult::Intercept(())
-                            } else if state.view_transition.is_some() {
-                                smithay::input::keyboard::FilterResult::Intercept(())
-                            } else {
-                                smithay::input::keyboard::FilterResult::Forward
-                            }
-                        },
-                    );
-                    // Setting keyboard focus inside the input filter would re-enter Smithay.
-                    if let Some(view) = requested_view {
-                        self.set_view_mode(view, input_at);
-                    } else if let Some((workspace, desktop)) = requested_desktop {
-                        self.switch_local_desktop(workspace, desktop, time);
-                    }
-                }
+                self.process_keyboard(event.key_code(), event.state(), event.time_msec());
             }
             InputEvent::PointerMotion { event } => {
                 let previous = self.pointer_location;
@@ -9717,22 +9608,10 @@ impl State {
                 self.send_pointer_motion(event.time_msec());
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let previous = self.pointer_location;
-                self.pointer_location = event.position_transformed(self.output.size.to_logical(1));
-                self.clamp_pointer();
-                if let Err(error) = self.refresh_notification_toasts(Instant::now()) {
-                    tracing::warn!(?error, "could not update notification hover");
-                }
-                self.update_overview_hover();
-                self.damage_cursor_motion(previous);
-                if !self.touch.dragging() {
-                    self.update_interactive_action();
-                }
-                self.update_cursor_shape();
-                if self.view_transition.is_some() {
-                    return;
-                }
-                self.send_pointer_motion(event.time_msec());
+                self.process_absolute_motion(
+                    event.position_transformed(self.output.size.to_logical(1)),
+                    event.time_msec(),
+                );
             }
             InputEvent::PointerAxis { event } => {
                 if self.view_transition.is_some() {
@@ -9803,6 +9682,188 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    fn process_keyboard(
+        &mut self,
+        key_code: smithay::input::keyboard::Keycode,
+        key_state: smithay::backend::input::KeyState,
+        time: u32,
+    ) {
+        let input_at = Instant::now();
+        let serial = SERIAL_COUNTER.next_serial();
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            let mut requested_desktop = None;
+            let mut requested_view = None;
+            keyboard.input::<(), _>(
+                self,
+                key_code,
+                key_state,
+                serial,
+                time,
+                |state, modifiers, key| {
+                    if state.global_settings_visible()
+                        && state
+                            .shortcut_recording_until
+                            .is_some_and(|until| Instant::now() < until)
+                    {
+                        return smithay::input::keyboard::FilterResult::Forward;
+                    }
+                    if key_state == smithay::backend::input::KeyState::Released
+                        && state.held_hardware_keys.release(key_code.raw())
+                    {
+                        return smithay::input::keyboard::FilterResult::Intercept(());
+                    }
+                    let binding = ShortcutBinding::new(
+                        key.modified_sym().raw(),
+                        u8::from(modifiers.shift)
+                            | (u8::from(modifiers.ctrl) << 1)
+                            | (u8::from(modifiers.alt) << 2)
+                            | (u8::from(modifiers.logo) << 3),
+                    );
+                    if let Some(action) = state.preferences.shortcuts.action(binding) {
+                        if let Some(action) = state.held_hardware_keys.key(
+                            key_code.raw(),
+                            action,
+                            key_state == smithay::backend::input::KeyState::Pressed,
+                            input_at,
+                        ) {
+                            state.hardware_action(action);
+                        }
+                        return smithay::input::keyboard::FilterResult::Intercept(());
+                    }
+                    if state.session_lock.is_some() {
+                        return smithay::input::keyboard::FilterResult::Forward;
+                    }
+                    if state.native_modal_visible() {
+                        return smithay::input::keyboard::FilterResult::Forward;
+                    }
+                    let keysym = key
+                        .raw_latin_sym_or_raw_current_sym()
+                        .map(|keysym| keysym.raw());
+                    if key_state == smithay::backend::input::KeyState::Pressed
+                        && let Some(edit) = state.workspace_title_edit.as_mut()
+                    {
+                        let modified = key.modified_sym();
+                        if modified.raw() == keysyms::KEY_Escape {
+                            state.finish_workspace_title_edit(false);
+                        } else if modified.raw() == keysyms::KEY_Return
+                            || modified.raw() == keysyms::KEY_KP_Enter
+                            || modified.raw() == keysyms::KEY_Tab
+                        {
+                            state.finish_workspace_title_edit(true);
+                        } else {
+                            edit.key(
+                                modified.raw(),
+                                modified.key_char(),
+                                modifiers.ctrl,
+                                modifiers.shift,
+                            );
+                            state.output_dirty = true;
+                            state.full_output_damage = true;
+                        }
+                        return smithay::input::keyboard::FilterResult::Intercept(());
+                    }
+                    if key_state == smithay::backend::input::KeyState::Pressed
+                        && state.native_shell_visible()
+                        && state.native_shell.popups.is_empty()
+                        && state.workspace_creation.is_none()
+                        && state.dnd_icon.is_none()
+                        && state.touch.entries.is_empty()
+                        && state.view_transition.is_none()
+                        && !modifiers.ctrl
+                        && !modifiers.logo
+                        && !modifiers.alt
+                    {
+                        let symbol = key.modified_sym().raw();
+                        if matches!(symbol, keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab) {
+                            // Tab moves focus into GTK. Its buttons own Enter until a card
+                            // is highlighted again by an arrow or pointer movement.
+                            state.set_overview_hovered(None);
+                        } else if !modifiers.shift
+                            && let Some(action) = overview_keys::card_action(
+                                symbol,
+                                state.output.primary_size(),
+                                &state.workspace_active,
+                                state.overview_hovered,
+                            )
+                        {
+                            state.held_hardware_keys.intercept(key_code.raw());
+                            match action {
+                                overview_keys::CardAction::Highlight(index) => {
+                                    state.set_overview_hovered(Some(index))
+                                }
+                                overview_keys::CardAction::Open(index) => {
+                                    requested_view = Some(ViewMode::Workspace(index))
+                                }
+                            }
+                            return smithay::input::keyboard::FilterResult::Intercept(());
+                        }
+                    }
+                    if modifiers.ctrl
+                        && modifiers.logo
+                        && !modifiers.alt
+                        && !modifiers.shift
+                        && !state.greeter_mode
+                        && state.view_transition.is_none()
+                        && let ViewMode::Workspace(index) = state.view_mode
+                        && let Some(digit) =
+                            keysym.filter(|k| (keysyms::KEY_1..=keysyms::KEY_9).contains(k))
+                    {
+                        if key_state == smithay::backend::input::KeyState::Pressed {
+                            requested_desktop = Some((index, (digit - keysyms::KEY_1 + 1) as u8));
+                        }
+                        return smithay::input::keyboard::FilterResult::Intercept(());
+                    }
+                    if let Some(view) = keysym.and_then(|keysym| {
+                        if modifiers.ctrl && modifiers.shift && keysym == keysyms::KEY_space {
+                            return None;
+                        }
+                        active_navigation_shortcut(
+                            state.view_mode,
+                            &state.workspace_active,
+                            keysym,
+                            modifiers.ctrl,
+                            modifiers.shift,
+                        )
+                    }) {
+                        if key_state == smithay::backend::input::KeyState::Pressed {
+                            requested_view = Some(view);
+                        }
+                        smithay::input::keyboard::FilterResult::Intercept(())
+                    } else if state.view_transition.is_some() {
+                        smithay::input::keyboard::FilterResult::Intercept(())
+                    } else {
+                        smithay::input::keyboard::FilterResult::Forward
+                    }
+                },
+            );
+            // Setting keyboard focus inside the input filter would re-enter Smithay.
+            if let Some(view) = requested_view {
+                self.set_view_mode(view, input_at);
+            } else if let Some((workspace, desktop)) = requested_desktop {
+                self.switch_local_desktop(workspace, desktop, time);
+            }
+        }
+    }
+
+    fn process_absolute_motion(&mut self, position: Point<f64, Logical>, time: u32) {
+        let previous = self.pointer_location;
+        self.pointer_location = position;
+        self.clamp_pointer();
+        if let Err(error) = self.refresh_notification_toasts(Instant::now()) {
+            tracing::warn!(?error, "could not update notification hover");
+        }
+        self.update_overview_hover();
+        self.damage_cursor_motion(previous);
+        if !self.touch.dragging() {
+            self.update_interactive_action();
+        }
+        self.update_cursor_shape();
+        if self.view_transition.is_some() {
+            return;
+        }
+        self.send_pointer_motion(time);
     }
 
     fn process_pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
@@ -11744,30 +11805,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let display: Display<State> = Display::new()?;
     let display_handle = display.handle();
 
-    let (mut session, session_notifier) = LibSeatSession::new()?;
-
     let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
     let mut display_settings = display_settings::DisplaySettings::load(greeter_mode);
-    let (output, output_notifier) = match create_direct_output(
-        &mut session,
-        &preferences.overview_background,
-        display_settings.selected(),
-    ) {
-        Err(error) if display_settings.selected().is_some() => {
-            tracing::warn!(%error, "retrying with the system display layout");
-            display_settings = Default::default();
-            create_direct_output(&mut session, &preferences.overview_background, None)?
+    let headless_size = headless::requested_size()?;
+    let (output, output_notifier, session, session_notifier) = if let Some(size) = headless_size {
+        (
+            headless::memory_output(size, &preferences.overview_background)?,
+            None,
+            None,
+            None,
+        )
+    } else {
+        let (mut session, session_notifier) = LibSeatSession::new()?;
+
+        let (output, output_notifier) = match create_direct_output(
+            &mut session,
+            &preferences.overview_background,
+            display_settings.selected(),
+        ) {
+            Err(error) if display_settings.selected().is_some() => {
+                tracing::warn!(%error, "retrying with the system display layout");
+                display_settings = Default::default();
+                create_direct_output(&mut session, &preferences.overview_background, None)?
+            }
+            result => result?,
+        };
+        if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
+            event_loop.handle().insert_source(udev, |_, _, state| {
+                state.force_probe = true;
+                state.next_probe = Instant::now();
+            })?;
         }
-        result => result?,
+        (
+            output,
+            Some(output_notifier),
+            Some(session),
+            Some(session_notifier),
+        )
     };
-    if let Ok(udev) = smithay::backend::udev::UdevBackend::new(session.seat()) {
-        event_loop.handle().insert_source(udev, |_, _, state| {
-            state.force_probe = true;
-            state.next_probe = Instant::now();
-        })?;
-    }
     let mut output = output;
-    let zoom_recalculated = preferences.resolve_output_zoom(output.heads[0].tile.area.size);
+    let zoom_recalculated = preferences.resolve_output_zoom(output.primary_area().size);
     output.set_zoom(preferences.zoom_percent)?;
     if zoom_recalculated {
         output.show_zoom_notice(&format!(
@@ -11776,34 +11853,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))?;
     }
     preferences.save(&preferences_path)?;
-    event_loop
-        .handle()
-        .insert_source(output_notifier, |event, _, state| match event {
-            DrmEvent::VBlank(crtc) => {
-                let out = &mut state.output;
-                if let Some(gpu) = out.gpu.as_mut().filter(|g| g.scene.is_some()) {
-                    if let Some(i) = out.heads.iter().position(|h| h.crtc == crtc) {
-                        if let Err(error) = gpu.complete(&out.device, out.front, i, &out.heads[i]) {
-                            tracing::warn!(%error,"late display submission failed");
-                            out.flip_pending = true;
-                            out.flip_deadline = Some(Instant::now());
-                        } else {
-                            out.flip_pending = gpu.blocked();
-                            out.flip_deadline = gpu.deadline();
+    if let Some(output_notifier) = output_notifier {
+        event_loop
+            .handle()
+            .insert_source(output_notifier, |event, _, state| match event {
+                DrmEvent::VBlank(crtc) => {
+                    let out = &mut state.output;
+                    if let Some(gpu) = out.gpu.as_mut().filter(|g| g.scene.is_some()) {
+                        if let Some(i) = out.heads.iter().position(|h| h.crtc == crtc) {
+                            if let Err(error) = gpu.complete(
+                                out.device.as_ref().expect("DRM event has device"),
+                                out.front,
+                                i,
+                                &out.heads[i],
+                            ) {
+                                tracing::warn!(%error,"late display submission failed");
+                                out.flip_pending = true;
+                                out.flip_deadline = Some(Instant::now());
+                            } else {
+                                out.flip_pending = gpu.blocked();
+                                out.flip_deadline = gpu.deadline();
+                            }
+                        }
+                        return;
+                    }
+                    if let Some(index) = state.output.waiting.iter().position(|c| *c == crtc) {
+                        state.output.waiting.swap_remove(index);
+                        if state.output.waiting.is_empty() {
+                            state.output.flip_pending = false;
+                            state.output.flip_deadline = None;
                         }
                     }
-                    return;
                 }
-                if let Some(index) = state.output.waiting.iter().position(|c| *c == crtc) {
-                    state.output.waiting.swap_remove(index);
-                    if state.output.waiting.is_empty() {
-                        state.output.flip_pending = false;
-                        state.output.flip_deadline = None;
-                    }
-                }
-            }
-            DrmEvent::Error(error) => tracing::warn!(?error, "DRM event error"),
-        })?;
+                DrmEvent::Error(error) => tracing::warn!(?error, "DRM event error"),
+            })?;
+    }
     let compositor_state = CompositorState::new::<State>(&display_handle);
     let xdg_shell_state = XdgShellState::new::<State>(&display_handle);
     let shm_state = ShmState::new::<State>(&display_handle, vec![]);
@@ -11820,68 +11904,84 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     seat.add_pointer();
     seat.add_touch();
 
-    let mut libinput_context =
-        Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
-    libinput_context
-        .udev_assign_seat(&session.seat())
-        .map_err(|()| io::Error::other("libinput could not assign the Outpost seat"))?;
-    let mut session_input = libinput_context.clone();
-    event_loop
-        .handle()
-        .insert_source(session_notifier, move |event, _, state| match event {
-            SessionEvent::PauseSession => {
-                state.cancel_touch();
-                state.touch.entries.clear();
-                state.native_shell.pointer_buttons.clear();
-                state.idle_runtime.held.clear();
-                state.held_hardware_keys = hardware_keys::HeldKeys::default();
-                state.shortcut_recording_until = None;
-                session_input.suspend();
-                if let Some(cursor) = state.output.cursor.as_mut() {
-                    let _ = cursor.hide();
-                    cursor.invalidate();
+    if let (Some(session), Some(session_notifier)) = (&session, session_notifier) {
+        let mut libinput_context = Libinput::new_with_udev::<
+            LibinputSessionInterface<LibSeatSession>,
+        >(session.clone().into());
+        libinput_context
+            .udev_assign_seat(&session.seat())
+            .map_err(|()| io::Error::other("libinput could not assign the Outpost seat"))?;
+        let mut session_input = libinput_context.clone();
+        event_loop.handle().insert_source(
+            session_notifier,
+            move |event, _, state| match event {
+                SessionEvent::PauseSession => {
+                    state.cancel_touch();
+                    state.touch.entries.clear();
+                    state.native_shell.pointer_buttons.clear();
+                    state.idle_runtime.held.clear();
+                    state.held_hardware_keys = hardware_keys::HeldKeys::default();
+                    state.shortcut_recording_until = None;
+                    session_input.suspend();
+                    if let Some(cursor) = state.output.cursor.as_mut() {
+                        let _ = cursor.hide();
+                        cursor.invalidate();
+                    }
+                    if let Some(device) = &mut state.output.device {
+                        device.pause();
+                    }
+                    if let Some(gpu) = &mut state.output.gpu {
+                        gpu.reset_pending();
+                    }
+                    state.output.waiting.clear();
+                    state.output.flip_pending = false;
+                    state.output.flip_deadline = None;
+                    tracing::info!("seat paused; display and input suspended");
                 }
-                state.output.device.pause();
-                if let Some(gpu) = &mut state.output.gpu {
-                    gpu.reset_pending();
+                SessionEvent::ActivateSession => {
+                    state.idle_runtime.activity(Instant::now());
+                    state.idle_runtime.held.clear();
+                    if let Err(error) = state
+                        .output
+                        .device
+                        .as_mut()
+                        .expect("seat event has DRM device")
+                        .activate(false)
+                    {
+                        tracing::warn!(?error, "could not activate DRM device");
+                    }
+                    if state.idle_runtime.display_asleep
+                        && let Err(error) = state.set_display_sleep(false)
+                    {
+                        tracing::warn!(%error, "display wake after resume failed");
+                    }
+                    if let Err(error) = session_input.resume() {
+                        tracing::warn!(?error, "could not resume input");
+                    }
+                    if let Some(cursor) = state.output.cursor.as_mut() {
+                        cursor.invalidate();
+                    }
+                    state.rejected_layout = None;
+                    state.force_probe = true;
+                    state.next_probe = Instant::now();
+                    state.output.flip_pending = true;
+                    state.output.flip_deadline = Some(Instant::now());
+                    state.recover_stalled_output();
+                    tracing::info!("seat activated; display restoration requested");
                 }
-                state.output.waiting.clear();
-                state.output.flip_pending = false;
-                state.output.flip_deadline = None;
-                tracing::info!("seat paused; display and input suspended");
-            }
-            SessionEvent::ActivateSession => {
-                state.idle_runtime.activity(Instant::now());
-                state.idle_runtime.held.clear();
-                if let Err(error) = state.output.device.activate(false) {
-                    tracing::warn!(?error, "could not activate DRM device");
-                }
-                if state.idle_runtime.display_asleep
-                    && let Err(error) = state.set_display_sleep(false)
-                {
-                    tracing::warn!(%error, "display wake after resume failed");
-                }
-                if let Err(error) = session_input.resume() {
-                    tracing::warn!(?error, "could not resume input");
-                }
-                if let Some(cursor) = state.output.cursor.as_mut() {
-                    cursor.invalidate();
-                }
-                state.rejected_layout = None;
-                state.force_probe = true;
-                state.next_probe = Instant::now();
-                state.output.flip_pending = true;
-                state.output.flip_deadline = Some(Instant::now());
-                state.recover_stalled_output();
-                tracing::info!("seat activated; display restoration requested");
-            }
-        })?;
-    let libinput_backend = LibinputInputBackend::new(libinput_context);
-    event_loop
-        .handle()
-        .insert_source(libinput_backend, |event, _, state| {
-            state.process_input(event)
-        })?;
+            },
+        )?;
+        let libinput_backend = LibinputInputBackend::new(libinput_context);
+        event_loop
+            .handle()
+            .insert_source(libinput_backend, |event, _, state| {
+                state.process_input(event)
+            })?;
+    }
+    #[cfg(feature = "test-headless")]
+    if headless_size.is_some() {
+        headless::install_input(&event_loop)?;
+    }
 
     let disconnected_clients = Arc::new(Mutex::new(Vec::new()));
     let socket = ListeningSocketSource::new_auto()?;
@@ -13261,7 +13361,7 @@ fn try_card(
             gpu: DesktopGpu::new(&device, output_size, &heads)
                 .map_err(|error| tracing::info!(%error,"desktop CPU fallback"))
                 .ok(),
-            device,
+            device: Some(device),
             heads,
             canvas,
             waiting: Vec::new(),

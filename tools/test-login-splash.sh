@@ -19,4 +19,7 @@ for attempt in 1 2 3 4 5; do
     sleep 1
 done
 export WAYLAND_DISPLAY=splash-review GDK_BACKEND=wayland GSK_RENDERER=cairo
+"$exe" "${2:-startup::native_tests}" --ignored --list | grep -E ': test$' >/dev/null || {
+    printf '%s\n' 'Required greeter tests were not found' >&2; exit 1;
+}
 "$exe" "${2:-startup::native_tests}" --ignored --nocapture

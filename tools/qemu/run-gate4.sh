@@ -10,7 +10,7 @@ if [ ! -f "$package" ]; then
     # Use the same distribution toolchain and native build as make qemu-rpm.
     export PATH=/usr/bin:/bin
     OUTPOST_RPM_SOURCE_TAR=/home/outpost/source.tar make rpm
-    built_rpm="$(pwd)/outpost-0.1.0-$OUTPOST_RPM_RELEASE.el10.aarch64.rpm"
+    built_rpm="$(pwd)/outpost-0.1.0-$OUTPOST_RPM_RELEASE.el10.$(rpm --eval "%{_arch}").rpm"
     test -f "$built_rpm"
     cp "$built_rpm" "$package"
 fi
