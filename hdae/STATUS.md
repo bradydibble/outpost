@@ -1,3 +1,20 @@
+# PR #44 — optimized hosted suite passed
+
+Commit 25819ed passed all jobs in Actions run 52623880622: harness guards,
+native/model/GTK checks and all 18 real OLM/Workspace GUI scenarios. The hosted
+GUI suite took 401.12s (6m41s); local Linux took 368.45s versus 1019.81s baseline.
+Both compiler/package caches saved successfully after the apt permission fix.
+No extra runners, sharding, omitted cases or weakened failure assertions.
+
+Next: publish this evidence-only checkpoint and measure its cache-backed run.
+The five-minute total-workflow target remains unmet; separate compilation/setup
+from GUI time. Gate 6.9975 remains partial/open for owner review and recorded
+hardware/scale limits. PR #44 publication is authorized; merge/closure are not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload completely after
+context change, with its reference and authoritative project/gate records.
+
+---
+
 # PR #44 — sequential optimization verified locally
 
 All 18 real OLM/Workspace GUI cases pass sequentially in 368.45s (6m08s), down

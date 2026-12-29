@@ -438,3 +438,13 @@ focused profile/create/cancel/invalid-share/root-blocked retry passes in 32.74s.
 The full optimized suite had already passed locally; hosted completion remains
 pending. Fix apt-cache archive permissions after installation so successful
 compilation can be saved instead of silently losing the cache on tar errors.
+
+## Hosted optimized suite passed
+
+Commit 25819ed passed all three jobs in Actions run
+[52623880622](https://github.com/gmkurtzer/outpost/actions/runs/52623880622).
+All 18 sequential GUI scenarios passed in 401.12s (6m41s); native/model/GTK and
+harness checks also passed. Both compiler/package caches saved successfully.
+This proves the corrected Ubuntu locators, DNS fixture and optimized transport.
+It does not establish five-minute total CI, hardware qualification or gate closure.
+Publish this evidence-only checkpoint and measure the resulting cache-backed run.

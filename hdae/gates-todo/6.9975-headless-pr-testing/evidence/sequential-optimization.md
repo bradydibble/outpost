@@ -41,3 +41,12 @@ entries. Make the dedicated public-package cache readable after apt exits; the
 next run must seed it successfully before warm-cache performance can be measured. DNS setup uses the runner's actual upstream
 resolver when /etc/resolv.conf contains only systemd-resolved loopback; it never
 substitutes a hardcoded public DNS server or relaxes network-denial assertions.
+
+## Hosted result
+
+[Run 52623880622](https://github.com/gmkurtzer/outpost/actions/runs/52623880622)
+at commit 25819ed passed all jobs. All 18 GUI cases passed in 401.12s; the native
+model/GTK lane also passed. Both cache logs confirm `Cache saved with key`, with
+no tar permission failure. The remaining old root-switch locator was corrected
+using the actual hosted AT-SPI evidence and retested locally in 32.74s.
+This run was cold. Five-minute total workflow time is not established.
