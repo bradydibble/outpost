@@ -18,7 +18,7 @@ mod linux {
             fd::{AsRawFd, FromRawFd, OwnedFd},
             unix::{
                 fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-                net::{UnixListener, UnixStream},
+                net::{UnixDatagram, UnixListener, UnixStream},
             },
         },
         path::{Path, PathBuf},
@@ -39,9 +39,9 @@ mod linux {
         pam::{PamBackend, capture_exec_context, clear_exec_context, restore_exec_context},
         read_login_manager_request,
         supervisor::{
-            ACTIVE_SESSION_PATH, ActiveSession, cleanup_recorded_session,
+            ACTIVE_SESSION_PATH, ActiveSession, cleanup_ended_session, cleanup_recorded_session,
             cleanup_session_process_group, process_start_time, remove_active_session,
-            spawn_session, terminate_session, write_active_session,
+            spawn_session, terminate_recorded_process, terminate_session, write_active_session,
         },
         validate_login_background_png, write_authentication_response,
     };
@@ -54,6 +54,20 @@ mod linux {
     const SMART_CARD_PAM_SERVICE: &str = "outpost-smartcard";
     const GREETER_PAM_SERVICE: &str = "outpost-greeter";
     const GREETER_USER: &str = "outpost-greeter";
+    // Set only by root's explicit command line in an opt-in test build.
+    static HEADLESS_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn headless_test() -> bool {
+        HEADLESS_TEST.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn accepts_headless_flag(argument_count: usize) -> bool {
+        cfg!(feature = "test-headless") && argument_count == 2
+    }
+
+    fn login_tty() -> &'static str {
+        if headless_test() { "" } else { "tty1" }
+    }
     const GREETER_ACCEPTED_TRANSITION_DELAY: Duration = Duration::from_millis(
         outpost_tokens::LOGIN_HANDOFF_ANIMATION_MS + outpost_tokens::LOGIN_HANDOFF_GRACE_MS,
     );
@@ -67,6 +81,9 @@ mod linux {
             return Err("OLM must run as root".into());
         }
         match std::env::args().nth(1).as_deref() {
+            Some("--test-headless") if accepts_headless_flag(std::env::args().len()) => {
+                HEADLESS_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Some("--prepare-sleep") => {
                 return outpost_login_manager::sleep::prepare().map_err(Into::into);
             }
@@ -94,7 +111,15 @@ mod linux {
         if let Some(maximum) = configuration.authentication.maximum_failed_attempts {
             validate_faillock_policy(Path::new(FAILLOCK_CONFIG_PATH), maximum)?;
         }
-        let sessions = load_system_sessions(Path::new(SESSION_DIRECTORY))?;
+        let mut sessions = load_system_sessions(Path::new(SESSION_DIRECTORY))?;
+        if headless_test() {
+            sessions.retain(|session| session.id == "outpost");
+            for session in &mut sessions {
+                session
+                    .command
+                    .extend(["--test-headless".into(), "1280x800".into()]);
+            }
+        }
         if sessions.is_empty() {
             return Err("no trusted Wayland sessions are installed".into());
         }
@@ -127,19 +152,23 @@ mod linux {
         default_session: &str,
         configuration: &LoginManagerConfiguration,
     ) -> io::Result<()> {
-        let reserved_console = reserve_user_console()
-            .map_err(|error| {
-                log_event(
-                    "branding-handoff",
-                    &format!("console=fallback error={error}"),
-                );
-                error
-            })
-            .ok();
+        let reserved_console = if headless_test() {
+            None
+        } else {
+            reserve_user_console()
+                .map_err(|error| {
+                    log_event(
+                        "branding-handoff",
+                        &format!("console=fallback error={error}"),
+                    );
+                    error
+                })
+                .ok()
+        };
         let user_tty = reserved_console
             .as_ref()
             .map(|(_, name)| name.as_str())
-            .unwrap_or("tty1");
+            .unwrap_or(login_tty());
         let handoff_token = format!(
             "{}-{}",
             std::process::id(),
@@ -150,8 +179,9 @@ mod linux {
         );
         let _ = fs::remove_file(handoff::IMAGE);
         let empty = SecretBytes::new(Vec::new()).map_err(io::Error::other)?;
-        let mut greeter_backend = PamBackend::new(GREETER_PAM_SERVICE, "tty1", "outpost-greeter")
-            .map_err(io::Error::other)?;
+        let mut greeter_backend =
+            PamBackend::new(GREETER_PAM_SERVICE, login_tty(), "outpost-greeter")
+                .map_err(io::Error::other)?;
         let greeter_login = greeter_backend
             .authenticate(GREETER_USER, &empty)
             .map_err(io::Error::other)?;
@@ -233,7 +263,7 @@ mod linux {
                 if session.id == "outpost" {
                     user_tty
                 } else {
-                    "tty1"
+                    login_tty()
                 },
                 &session.id,
             )
@@ -458,6 +488,11 @@ mod linux {
         mut retained_greeter: Option<GreeterWorker>,
         handoff_token: &str,
     ) -> io::Result<()> {
+        // An inherited, private datagram transfers cleanup ownership even if
+        // logind kills the PAM worker before its normal teardown. CLOEXEC keeps
+        // application descendants from retaining this channel.
+        let (manager_record, worker_record) = UnixDatagram::pair()?;
+        manager_record.set_nonblocking(true)?;
         let username = login.identity().username.clone();
         let login_uid = login.identity().uid;
         let session_id = session.id.clone();
@@ -480,7 +515,8 @@ mod linux {
                 // SAFETY: no parent-side destructors may run in the fork child.
                 unsafe { libc::_exit(1) };
             }
-            let result = session_worker(session, &mut login);
+            drop(manager_record);
+            let result = session_worker(session, &mut login, &worker_record);
             if let Err(error) = &result {
                 log_event("session-worker-failed", &format!("error={error}"));
             }
@@ -493,6 +529,7 @@ mod linux {
         // unopened parent copy releases manager-side PAM storage without
         // affecting the child session lifecycle.
         drop(login);
+        drop(worker_record);
 
         let handoff_deadline = std::time::Instant::now() + Duration::from_secs(10);
         let ready_path = PathBuf::from(format!("/run/user/{login_uid}/{}", handoff::READY_NAME));
@@ -535,6 +572,26 @@ mod linux {
                 return Err(error);
             }
         }
+        loop {
+            let mut bytes = [0u8; 18];
+            match manager_record.recv(&mut bytes) {
+                Ok(17) => {
+                    let record = ActiveSession {
+                        pid: u32::from_ne_bytes(bytes[1..5].try_into().unwrap()),
+                        uid: u32::from_ne_bytes(bytes[5..9].try_into().unwrap()),
+                        start_time: u64::from_ne_bytes(bytes[9..17].try_into().unwrap()),
+                    };
+                    match bytes[0] {
+                        0 => terminate_recorded_process(&record)?,
+                        1 => cleanup_ended_session(Path::new(ACTIVE_SESSION_PATH), &record)?,
+                        _ => return Err(io::Error::other("invalid worker child kind")),
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error),
+                Ok(_) => return Err(io::Error::other("invalid worker child identity")),
+            }
+        }
         if let Some(greeter) = retained_greeter.take() {
             stop_greeter_worker(greeter)?;
         }
@@ -544,7 +601,11 @@ mod linux {
         if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
             Ok(())
         } else {
-            Err(io::Error::other("authenticated session worker failed"))
+            Err(io::Error::other(format!(
+                "authenticated session worker ended: exit={:?} signal={:?}",
+                libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status)),
+                libc::WIFSIGNALED(status).then(|| libc::WTERMSIG(status)),
+            )))
         }
     }
 
@@ -612,7 +673,7 @@ mod linux {
                 AuthenticationMode::Password => PAM_SERVICE,
                 AuthenticationMode::SmartCardOnly => SMART_CARD_PAM_SERVICE,
             };
-            let mut backend = PamBackend::new(pam_service, "tty1", session_id)
+            let mut backend = PamBackend::new(pam_service, login_tty(), session_id)
                 .map_err(io::Error::other)?
                 .with_selinux_transition(configuration.selinux.clone());
             let result = backend.authenticate(username, &request.password);
@@ -678,6 +739,11 @@ mod linux {
         let id = environment
             .get("XDG_SESSION_ID")
             .ok_or_else(|| io::Error::other("missing login session ID"))?;
+        // A virtual output has no VT to activate. PAM/logind still opened the
+        // real session; OLM's PID/start-time record and launcher checks remain.
+        if headless_test() {
+            return Ok(None);
+        }
         let number = environment
             .get("XDG_VTNR")
             .and_then(|s| s.parse::<u32>().ok())
@@ -700,7 +766,21 @@ mod linux {
         Ok(Some(console))
     }
 
-    fn session_worker(session: &Session, login: &mut impl ManagedLogin) -> io::Result<()> {
+    fn register_cleanup(socket: &UnixDatagram, kind: u8, record: &ActiveSession) -> io::Result<()> {
+        let mut bytes = [0u8; 17];
+        bytes[0] = kind;
+        bytes[1..5].copy_from_slice(&record.pid.to_ne_bytes());
+        bytes[5..9].copy_from_slice(&record.uid.to_ne_bytes());
+        bytes[9..17].copy_from_slice(&record.start_time.to_ne_bytes());
+        socket.send(&bytes)?;
+        Ok(())
+    }
+
+    fn session_worker(
+        session: &Session,
+        login: &mut impl ManagedLogin,
+        manager_record: &UnixDatagram,
+    ) -> io::Result<()> {
         login.open().map_err(io::Error::other)?;
         log_event(
             "session-seat",
@@ -724,6 +804,15 @@ mod linux {
         let exec_context = capture_exec_context()?;
         clear_exec_context()?;
         let mut broker = spawn_network_broker(login.identity().uid)?;
+        register_cleanup(
+            manager_record,
+            0,
+            &ActiveSession {
+                pid: broker.id(),
+                uid: 0,
+                start_time: process_start_time(broker.id())?,
+            },
+        )?;
         if let Some(context) = &exec_context
             && let Err(error) = restore_exec_context(context)
         {
@@ -747,6 +836,7 @@ mod linux {
             uid: login.identity().uid,
             start_time: process_start_time(child.id())?,
         };
+        register_cleanup(manager_record, 1, &record)?;
         write_active_session(Path::new(ACTIVE_SESSION_PATH), &record)?;
         if let Err(error) =
             outpost_login_manager::sleep::configure_session(&record, login.identity())
@@ -853,6 +943,9 @@ mod linux {
             command.push("OUTPOST_LOGIN_HIGH_CONTRAST_LOCKED=1".into());
         }
         command.push("/usr/local/bin/outpost-compositor".into());
+        if headless_test() {
+            command.extend(["--test-headless".into(), "1280x800".into()]);
+        }
         Session {
             id: "outpost-greeter".to_owned(),
             name: "Outpost Greeter".to_owned(),
@@ -1212,6 +1305,16 @@ mod linux {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn headless_requires_explicit_test_build_and_exact_argument() {
+            assert_eq!(
+                super::accepts_headless_flag(2),
+                cfg!(feature = "test-headless")
+            );
+            assert!(!super::accepts_headless_flag(1));
+            assert!(!super::accepts_headless_flag(3));
+        }
+
         use super::*;
         use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 

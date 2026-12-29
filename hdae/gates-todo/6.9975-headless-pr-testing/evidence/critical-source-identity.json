@@ -1,0 +1,19 @@
+{
+  "head": "edceaf9c733bb8cb08c78610ccc3bfbf382e920f\n",
+  "status": "?? hdae/gates-todo/6.9975-headless-pr-testing/evidence/critical-paths.md\n?? hdae/gates-todo/6.9975-headless-pr-testing/evidence/native-results.json\n",
+  "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "harness_sha256": {
+    "tools/qemu/gui-session.py": "1711165631afc8d1e4f7061ac6aeab449e0127aff281d4f0350f869df206e014",
+    "tools/qemu/gui-workspaces.py": "249eff9202bccfb9083ec3fe82218485f2da7e1fc293ed906b3717d98e03f7f3",
+    "tools/qemu/gui-observe.py": "7356df8e277eecf6c088f62fece17bf4b5bfeca88f4c902b06a88e2b84e19e67",
+    "tools/gui/cases.py": "2c61faf7a253aa4c3f4c06f22237daa6548c29995f8b18680a9557b1fa3a05f6",
+    "tests/gui/features/files.py": "c03149ced933fe0014ac3f2668b0a7d20f6710a86324616000fca1eb055fe481",
+    "tests/gui/features/applications_smoke.py": "c482396cc605307c029f7d9a59dc1fb86ccb1125090e4735359350e2b1e3d983",
+    "tests/gui/features/documents.py": "f598b6a9c3298ba7ebcbbbfce8326ca9e28d93ed5da817fa01ea88fd9ddce3a1",
+    "tests/gui/features/applications.py": "08d32ae4f8d196faf302cd6cdcba6b5a465d61ae8d23ef08c37acb5bedf42c41",
+    "tests/gui/features/session.py": "bef9b8c2baad46404e44a435fe398deb7bb8f580f7de7c1b2cc4c0efa5c76745",
+    "tests/gui/features/settings.py": "a6bdf621857539966bf7a00e905afb1ee87780be97fc312da144b96fee6a03b9",
+    "tests/gui/features/workspaces.py": "539a09e56280579781bd9d540488b31eb7c28710310434dbd3d04abaeefc6649",
+    "tests/gui/regressions/worker_exit.py": "6fee0c663b45338539d469d422ed31c4b5c99d68b0f058535158ad2dd942812f"
+  }
+}

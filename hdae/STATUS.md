@@ -1,3 +1,410 @@
+# PR #44 — intentional regression reverted
+
+Owner requested reverting mutation 57b8719. The original Workspace creation
+visibility guard is restored, byte-for-byte identical to the passing baseline
+5b2979f. Mutation proof is retained below as history; the product regression is
+no longer active. Publish this signed-off revert and the retained proof to PR #44.
+The automatic CI rerun will verify the restored branch. No merge is authorized.
+
+---
+
+# PR #44 — mutation test proved GUI CI detects broken creation
+
+Intentional source mutation 57b8719 is pushed and remains active on the PR.
+Run 52632384812 built and installed successfully, passed seven GUI scenarios,
+then failed features/workspace_capabilities::test_account_write_denied with
+"Timed out: capability Workspace created" and exit code 1. The failure capture
+shows the native wizard displaying "Workspace creation is unavailable." Tests
+and workflow were unchanged. Baseline run 52629724959 was green.
+
+The requested detection experiment is complete. Leave the failing source commit
+for owner inspection; revert 57b8719 before any merge. This local evidence-only
+commit is not pushed, preserving the tested failing PR head without another run.
+Next: owner review and direction to revert the intentional mutation. Gate 6.9975
+remains open. Active skill `.agents/skills/hdae-development/SKILL.md`; reload
+fully after context change with its reference and authoritative project records.
+
+---
+
+# PR #44 — intentional Workspace-creation mutation experiment
+
+Owner explicitly requested a committed source regression to prove GUI CI detects
+broken behavior. The compositor's workspace-create visibility guard is inverted:
+clicking Create Workspace now rejects the request while the native GUI is visible.
+Tests, assertions, timeouts and workflow configuration are unchanged.
+
+Next: push this isolated experiment on hdae/headless-pr-testing and verify that
+build/install succeed, then the real GUI test fails waiting for Workspace creation.
+Preserve the failing run for owner inspection. This branch is intentionally broken
+and must not merge until the mutation is reverted. No merge/closure is authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully after context
+change with its reference and authoritative project/gate records.
+
+---
+
+# PR #44 — final optimized code verified
+
+Code commit d7f1da3 passed every job in hosted run 52628081219. All 18 GUI cases
+passed sequentially in 378.00s (6m18s). Cache restore/save succeeded; runtime
+build took 52s. Desktop job was about 8m16s, native job about 8m27s, and total
+feedback about 8.5 minutes. Five-minute total feedback is still unmet.
+
+The snapshot race fix passed its regression tests and the complete hosted suite.
+No tests were removed, sessions bypassed, assertions weakened or runners added.
+PR #44 contains the optimization and evidence; publication is authorized, merge
+and gate closure are not. Gate 6.9975 remains partial/open for owner review and
+its recorded qualification/performance limits. This final checkpoint changes
+documentation only; its automatic rerun is separate from the verified code run.
+
+Next: owner review of the measured result and remaining five-minute target.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload completely after
+context change with its reference and authoritative project/gate records.
+
+---
+
+# PR #44 — cache-backed run exposed a snapshot race
+
+The optimized full hosted suite passed at 25819ed (run 52623880622), GUI 401.12s.
+Warm run 52626497082 reached GUI much sooner but caught the observer reading
+outpost-windows-v2-2.tmp during atomic rename. The read-only helper now ignores
+non-numeric temporary names and skips committed records removed during enumeration;
+other errors still fail. Regression tests and focused GUI capability/lifecycle
+checks pass (52.89s). No production code or assertion was weakened.
+
+Next: publish the snapshot fix and verify the full hosted run. Native checks in
+the previous run are still finishing. Five-minute total CI remains unproven.
+Gate 6.9975 stays partial/open. PR #44 publication is authorized; merge/closure
+are not. Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully
+after context change with its reference and authoritative project/gate records.
+
+---
+
+# PR #44 — optimized hosted suite passed
+
+Commit 25819ed passed all jobs in Actions run 52623880622: harness guards,
+native/model/GTK checks and all 18 real OLM/Workspace GUI scenarios. The hosted
+GUI suite took 401.12s (6m41s); local Linux took 368.45s versus 1019.81s baseline.
+Both compiler/package caches saved successfully after the apt permission fix.
+No extra runners, sharding, omitted cases or weakened failure assertions.
+
+Next: publish this evidence-only checkpoint and measure its cache-backed run.
+The five-minute total-workflow target remains unmet; separate compilation/setup
+from GUI time. Gate 6.9975 remains partial/open for owner review and recorded
+hardware/scale limits. PR #44 publication is authorized; merge/closure are not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload completely after
+context change, with its reference and authoritative project/gate records.
+
+---
+
+# PR #44 — sequential optimization verified locally
+
+All 18 real OLM/Workspace GUI cases pass sequentially in 368.45s (6m08s), down
+from 1019.81s. Input transport sleeps, repeated subprocess state reads and
+unrelated accessibility tree walks were removed. Coverage and fresh sessions
+remain intact. Harness checks pass. No sharding or additional runners.
+
+Evidence: gates-todo/6.9975-headless-pr-testing/evidence/sequential-optimization.md.
+Five-minute hosted feedback remains unproven. Run 52620396801 tests c06e50c;
+native checks passed but cache saving failed on apt lock/partial permissions.
+Make the public-package cache readable after apt exits, publish and inspect checks.
+Final state-only import cleanup passed real login and account denial in 35.35s.
+Hosted native/component checks passed on c06e50c; desktop passed 15 cases then
+failed on the recovery test's remaining check-box-only locator. Hosted AT-SPI
+evidence confirms role switch. Both exact roles are now accepted there; focused
+profile/recovery GUI verification passes in 32.74s. Harness checks pass.
+
+Gate 6.9975 remains partial/open. Publication to PR #44 is authorized; merge and
+closure are not. Active skill `.agents/skills/hdae-development/SKILL.md`; reload
+it fully after context change with its reference and authoritative project/gate
+records before resuming. Next: publish the verified candidate and inspect its hosted job outcomes.
+
+---
+
+# PR #44 — CI portability fixes and build caching
+
+Hosted run 52576755802 completed with failures, not a timeout. Seven GUI cases
+passed before GTK exposed Allow writing as role switch instead of check box.
+The locator now accepts both exact roles while rejecting ambiguous controls.
+The GTK component lane lacked installed wallpaper assets; its runner now uses
+the current checkout explicitly and fails early if the fixture is missing.
+
+Harness checks pass; the focused real Workspace account-write scenario passes
+in 59.83s on owned Rocky Linux. The thumbnail GTK test passes in 0.06s. A broader
+local component run exposed scroll-restoration timing under concurrent desktop
+load; serial verification is in progress. Ubuntu hosted rerun remains required.
+Compilation caches are keyed by job, architecture, compiler and Cargo locks,
+with source-specific saves and normal Cargo validation on every run. Coverage,
+input routing and isolation assertions are unchanged. GUI summaries show timings.
+
+Next: publish these fixes to PR #44 and inspect both hosted jobs to completion.
+Gate 6.9975 remains partial/open; publication authorized, merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; full reload with its
+reference and authoritative project/gate records required after context change.
+
+---
+
+# PR #44 — direct Linux implementation delivered; final hosted rerun pending
+
+All 18 direct-Linux GUI cases passed locally in 1019.81s. An interrupted driver
+also failed nonzero and removed its verified GUI session while preserving SSH.
+Hosted run 52574412830 passed real login/application launch after the runner
+environment and greeter fixture corrections. Document save/reopen then exposed
+an unfocused Editor after the native file chooser: the test now waits for chooser
+dismissal, focuses Editor through input, asserts focus and tests Close. Focused
+local document rerun passed in 55.72s. Harness checks pass. The hosted native job
+has not yet reported a final result. Final hosted full-suite success is unproven.
+
+Next: inspect the new PR #44 Actions run after the latest push, diagnose any
+remaining in-scope failure, and update evidence. No QEMU or SSH exists in the
+Actions execution path. Production Ubuntu greeter integration, full-desktop scale
+matrix and hardware qualification remain outside the passing local evidence.
+Gate 6.9975 stays partial/open. Publication authorized; merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; full reload required
+after context change, with its reference and authoritative project records.
+
+---
+
+# PR #44 — full direct Linux suite passed; hosted compatibility pending
+
+All 18 GUI cases passed in 1019.81 seconds after complete installation on owned
+Rocky VM2226, using only the local memory-output driver. Cleanup passed.
+Evidence: gates-todo/6.9975-headless-pr-testing/evidence/direct-linux.md.
+Hosted run 52572243220 fixed the environment fault, then exposed newer GTK
+waiting for desktop portals in the unauthenticated greeter. The disposable
+Debian-family greeter PAM fixture now disables only that GTK portal lookup;
+authenticated applications and all isolation assertions remain unchanged.
+Harness checks pass. Next: publish the fixture correction and validate hosted CI.
+Gate stays partial/open; no merge/closure authorized. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; full reload required after context
+change with its reference and authoritative project/gate records.
+
+---
+
+# PR #44 — hosted runner environment correction
+
+Five focused direct-Linux volume/lifecycle/recovery cases passed in 345.95s.
+Complete runtime build and installer passed on owned Rocky VM2226; root/system
+directory modes remain 0755 and launcher mode 4755. Final 18-case run is active.
+Hosted run 52570263428 passed harness checks, build and install, then timed out
+before the first case. Diagnostics show the greeter user manager using the
+runner's /run/user/1001 and /home/runner/.config paths, matching upstream
+runner-images#14649. Disposable Ubuntu setup now removes global per-user entries
+from /etc/environment, retains shared settings, and privately backs up the file.
+PAM/logind remain responsible for real session paths. Native hosted job pending.
+Next: push this tested fixture correction, collect full local and hosted evidence.
+Gate 6.9975 remains partial/open; publication authorized, merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully with its
+reference and project checkpoint after context changes.
+
+---
+
+# PR #44 — direct Linux validation in progress
+
+Actions now runs the shared 18-case GUI suite directly on Ubuntu with Outpost's
+memory Wayland output, real OLM/PAM/logind and normal Workspace launchers. No QEMU
+or SSH is used by CI. The macOS development VM only supplies Linux.
+
+Focused login/Editor/logout passed. The first combined direct-Linux run passed
+14 cases, then exposed a creation-dialog readiness race in the volume scenario.
+The first hosted run passed harness checks and compiled the desktop; native tests
+exposed a UID-1000 assumption, and installation exposed staging-directory metadata
+being copied to the host root. Corrections preserve directory permissions, derive
+runtime paths from the environment, wait for the real creation dialog to close,
+and clean only the verified OLM test session. An abandoned logind scope required
+explicit scope termination; SSH sessions are preserved. Focused rerun is active.
+
+Verification: harness checks pass; feature/default OLM guards and headless endpoint
+unit checks pass on Linux; strict compositor Clippy passes. Runtime-path regression
+passes with XDG_RUNTIME_DIR=/run/user/424242. Hosted and complete final GUI results
+remain pending. Gate 6.9975 is partial/open. Publication to PR #44 authorized;
+merge and closure unauthorized. Next: collect focused results, push corrections,
+and validate the hosted direct-Linux jobs and a complete local suite.
+
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload completely with
+its reference and authoritative HDAE records after context shifts.
+
+---
+
+# PR #44 — hosted CI display fixture correction
+
+Owner authorized publication and then investigation/correction of the failed PR
+checks. PR: https://github.com/gmkurtzer/outpost/pull/44 on
+`hdae/headless-pr-testing`; no merge or gate closure authorized.
+
+Actions run 52552877802 passed harness checks, the fresh RPM build/install,
+native tests and GTK components, then stopped before GUI cases: QMP captured
+an unused 640x480 default VGA console while Outpost rendered 1280x800 on virtio.
+The x86 GUI/verification VM now disables implicit VGA and explicitly requests
+1280x800 virtio output. Geometry assertions remain mandatory and report actual size.
+
+Verification: `make test-e2e-harness` passes (28 unit checks, six platform
+architecture/mode combinations, shell contract and 18-case discovery). Actual
+x86 QEMU qtree comparison confirms the original command creates VGA plus virtio;
+the corrected command creates only virtio. Hosted full-suite rerun is pending.
+Next: push the correction to PR #44 and inspect the new CI result. Gate 6.9975
+remains partial/open; prior QEMU-free, scale and hardware limits remain.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload in full with its
+reference and authoritative HDAE records after context shift.
+
+---
+
+# Workspace expansion — combined verification passed, review pending
+
+Branch `hdae/headless-pr-testing`. Startup fix 607a5a0 and test expansion 32ee8fc
+are committed with sign-off. All 18 GUI cases pass together in 1250.05 seconds,
+including actual RO/RW shares, capability positive/negative controls, filtered-bus
+access, process cleanup and failed-mount correction/retry. Full native rerun:
+801 default Rust tests, 25 GTK executions, offline Flatpak lifecycle. Harness:
+28 unit checks plus contract/discovery. All 143 native inputs match this checkout.
+
+Evidence: `gates-todo/6.9975-headless-pr-testing/evidence/workspace-expansion.md`.
+Owned VM2226 is back at the greeter. It uses explicit development OLM/launcher
+hashes and retains SELinux Enforcing. VM2222 remains untouched.
+
+Corrective gate 6.99745 has passed its technical criteria and awaits human review;
+6.9975 remains partial/open for hosted x86_64 Actions, fresh full RPM, QEMU-free
+OLM, full-system scale and hardware qualification. No push/merge/closure occurred.
+Next: owner review/publication direction. Do not extend scope or close gates.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload after context
+shift required with its reference and authoritative HDAE records.
+
+---
+
+# Workspace correction — full GUI regression run in progress
+
+Current branch `hdae/headless-pr-testing`; startup correction committed as 607a5a0.
+Owner approved both correction and expanded tests. Clean focused GUI run passed
+account restriction, usable filtered bus, direct-bus denial, launcher/proxy cleanup,
+and failed mount cleanup/corrected retry (155.38 seconds). Full native rerun passed
+801 default Rust tests, 25 GTK executions and offline Flatpak lifecycle.
+28 harness unit checks plus contract/discovery pass. The combined 18 GUI cases
+are now running in `.cache/workspace-full-final` on owned VM2226 after a reboot.
+No source edits during this combined run. Next: collect its result; repair any
+in-scope failure, then commit evidence and stop for owner review.
+
+The retained development VM verifies explicit OLM and launcher hashes; unrelated
+RPM drift is rejected. Fresh RPM, hosted x86_64 CI, QEMU-free OLM, full-system scale
+and hardware remain unverified. No push, merge or gate closure authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload after compaction
+with its reference and authoritative HDAE records. Active gates 6.99745 and 6.9975
+remain open. See workspace-expansion.md for diagnostic history and proof.
+
+---
+
+# Workspace startup correction and expanded regressions — verification in progress
+
+Owner approved corrective gate 6.99745 on `hdae/headless-pr-testing` and completion
+of the expanded test suite. The socket is staged in the private runtime before
+root isolation, retained only in the proxy mount view, then masked from apps.
+Native Workspace: 59 passing tests, two existing root-only tests ignored; strict
+Clippy and formatting pass. Real account restriction now starts and denies writes.
+Independent device/FUSE/root/network and Sandboxed RO/RW GUI cases pass.
+The failed-mount process/error checks pass; exact host-mount comparison failed and
+is being diagnosed with before/after mount evidence. No assertion was removed.
+
+Next: finish focused restriction/mount cases, verify actual filtered-bus responses
+and all launcher/proxy descendants are removed, then run all 18 GUI cases together.
+Owned VM2226 uses explicit OLM and launcher checksums; it is not a fresh RPM proof.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context shift
+with reference, project records and both active gates. No push/merge/closure.
+
+---
+
+# Workspace volumes, capabilities and failures — implementation in progress
+
+Owner authorized the documented coverage gaps and failure scenarios on the current
+`hdae/headless-pr-testing` branch. Active gate: 6.9975 (partial/open).
+Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload after context
+shift with its reference and HDAE records is required. No push/merge authorized.
+Next: implement GUI-configured shares and a fixture probe launched in Terminal by
+real input; verify RO/RW outcomes, capability allow/deny behavior and failed setup
+cleanup/retry. VM2226 owner marker remains critical-path-test, at the greeter,
+SELinux Enforcing; VM2222 is untouched. Prior evidence follows.
+
+---
+
+# Critical-path suite and PR/main CI — local verification passed
+
+Active gate: `gates-todo/6.9975-headless-pr-testing` (partial/open).
+Branch: `hdae/headless-pr-testing`; owner authorized critical-path coverage and
+CI on all PRs and pushes/merges to main. No publication or merge authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; complete reload required
+after context shift, with its reference and authoritative HDAE project records.
+
+Verified: 9 combined real GUI cases pass in 446.92 seconds; 801 default Rust tests,
+25 isolated GTK executions, offline Flatpak lifecycle and 26 harness unit checks
+pass. Source/test inputs match the guest (150 files); SELinux remains Enforcing.
+Actionlint, shell syntax, Python compilation and whitespace checks pass.
+See `gates-todo/6.9975-headless-pr-testing/evidence/critical-paths.md` for commands,
+source identities, JSON/JUnit, precise coverage and limitations.
+
+VM2226 is the owned retained development fixture, at the greeter after tests;
+VM2222 is untouched. Installed GUI candidate uses an explicit OLM checksum over
+the earlier RPM baseline. Native tests use current source. Hosted x86_64 Actions,
+fresh full RPM qualification, QEMU-free OLM and the full-system scale matrix
+remain unverified. Hardware qualification is separate.
+
+Implementation commits: 89959f7, 3cabea0, b77759d, a147e0c, edceaf9, followed by
+this evidence checkpoint. Next: owner review/publication direction, then observe
+the first hosted Actions run. No push, merge, branch-protection change or closure.
+
+---
+
+# GUI regression harness — working system lane, review pending
+
+Owner authorized OLM cleanup and continued bounded harness repairs. Dedicated
+correction c42f36f is integrated as 40763f2 on hdae/headless-pr-testing. Native
+Rocky OLM tests (38) and strict Clippy pass. Hidden-display real GUI checks pass:
+login rejection/acceptance, Editor input/close, consecutive logout, worker SIGKILL
+and recovery (103 seconds); all Workspace profile/recovery journeys (87 seconds).
+SELinux remains enforcing. Unit/failure/locator checks: 23 pass plus harness
+contract. Combined four-case run passes in 189.70 seconds. Linux fast-check replay passes.
+Durable evidence: gates-todo/6.9975-headless-pr-testing/evidence/system-harness.md.
+Next review: usable system harness and remaining QEMU-free/scale/Actions scope.
+
+Only OLM is a development binary in the retained disposable VM2226; an explicit
+checksum verifies it and rejects unrelated RPM changes. This is not a fresh RPM
+qualification. VM2222 remains untouched. Python modules, selection, JSON/JUnit,
+source/binary evidence, cancellation and failure guards are implemented. A
+read-only Actions unit-check workflow is prepared, not remotely executed.
+QEMU-free desktop feasibility and the scale matrix remain unproven; the gate
+stays partial. No push, merge or gate closure. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; reload with reference and authoritative
+HDAE records after context shift.
+
+---
+
+# Headless PR testing — Phase A session boundary
+
+Active gate: [Headless PR testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
+Branch `hdae/headless-pr-testing`, base `5055983`, planning commit `cc7aefb`.
+Owner authorized Phase A and directed the established Rocky VM workflow.
+Disposable VM SSH port 2226 is running; existing VM 2222 is unchanged.
+Memory-output compositor builds; strict Clippy, formatting, eight locator tests
+and 234 default-build compositor tests pass (8 ignored, 73 filtered). Actual standalone
+startup fails at the production OLM active-session check before the shell starts.
+AT-SPI bus activation also failed; no policy was relaxed and no GUI journey passed.
+See [the evidence](gates-todo/6.9975-headless-pr-testing/evidence/phase-a-vm.md).
+
+Owner approved continued session-integration feasibility and requested full
+OLM-to-desktop testing. Gate A10 now requires real greeter input, failed/successful
+login, desktop/Editor use, GUI logout and return to the greeter in the disposable
+VM. Existing VM authentication uses OLM's socket, so GUI login remains untested.
+Implemented `make qemu-session-test`, its feature module and real-input runner.
+Live baseline VM proof passed rejected/accepted login and Editor text/close, but
+GUI logout leaves a stale active-session record after the PAM worker exits.
+The runner correctly exits 1; A10 fails. See
+[full evidence](gates-todo/6.9975-headless-pr-testing/evidence/olm-session-gui.md).
+Next action: owner review of the bounded
+[OLM cleanup proposal](gates-todo/6.9975-headless-pr-testing/logout-cleanup-proposal.md),
+then implement the authorized correction and rerun. QEMU-free OLM startup remains
+unresolved. No product/session check has been bypassed.
+No publication, merge or gate closure. The gate remains partial/blocked.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context
+shift, including required reference and authoritative HDAE documents.
+
+---
+
 # Workspace GUI regressions — passed, awaiting owner review
 
 Active gate: [Workspace creation and GUI regression suite](gates-todo/6.995-gui-workspace-regressions/GATE.md).

@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "runner_exit": 1,
+  "compositor_removed": true,
+  "cleanup": {
+    "status": "passed",
+    "session": "2464"
+  }
+}

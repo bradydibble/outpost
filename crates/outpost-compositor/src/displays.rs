@@ -898,12 +898,15 @@ fn native_damage_matches_full_draw_for_both_orientations() {
 
 pub(super) struct Monitor {
     pub output: Output,
-    global: smithay::reexports::wayland_server::backend::GlobalId,
-    bounds: CoreRect,
+    pub(super) global: smithay::reexports::wayland_server::backend::GlobalId,
+    pub(super) bounds: CoreRect,
 }
 
 impl DirectOutput {
     pub fn geometry(&self) -> Vec<(String, CoreRect)> {
+        if self.device.is_none() {
+            return vec![("headless".into(), core_rect(self.size))];
+        }
         let zoom = (self.scale * 100.).round() as u16;
         // Round shared boundaries once so adjacent monitors stay contiguous.
         let logical = |n| logical_coordinate(n, zoom);
@@ -934,7 +937,7 @@ impl DirectOutput {
         self.geometry()[0].1
     }
     pub fn primary_point(&self, p: Point<f64, Logical>) -> Point<f64, Logical> {
-        let area = self.heads[0].tile.area;
+        let area = self.primary_area();
         let zoom = (self.scale * 100.).round() as u16;
         (
             p.x - f64::from(logical_coordinate(area.loc.x, zoom)),
@@ -943,10 +946,7 @@ impl DirectOutput {
             .into()
     }
     pub fn primary_size(&self) -> Size<i32, Physical> {
-        logical_output_size(
-            self.heads[0].tile.area.size,
-            (self.scale * 100.).round() as u16,
-        )
+        logical_output_size(self.primary_area().size, (self.scale * 100.).round() as u16)
     }
 }
 
@@ -955,6 +955,10 @@ pub(super) fn publish(
     desktop: &DirectOutput,
     display: &DisplayHandle,
 ) {
+    if desktop.device.is_none() {
+        headless::publish_output(monitors, desktop, display);
+        return;
+    }
     let mut previous = std::mem::take(monitors);
     for (head, (name, bounds)) in desktop.heads.iter().zip(desktop.geometry()) {
         let mut m = if let Some(index) = previous.iter().position(|m| m.output.name() == name) {
@@ -1061,7 +1065,8 @@ impl State {
     pub(super) fn check_connectors(&mut self) {
         let now = Instant::now();
         self.expire_display_trial(now);
-        if !self.output.device.is_active()
+        if self.output.device.is_none()
+            || !self.output.active()
             || self.idle_runtime.display_asleep
             || now < self.next_probe
         {
@@ -1102,7 +1107,7 @@ impl State {
             if !routes.iter().any(|route| route.1 == h.connector) {
                 continue;
             }
-            let bad = h.link_bad(&out.device);
+            let bad = h.link_bad(out.device.as_ref().ok_or("physical output unavailable")?);
             match link_action(&mut h.link_retry, bad, now, testing, pending) {
                 LinkAction::Idle => continue,
                 LinkAction::Drain => {
@@ -1119,7 +1124,11 @@ impl State {
                 LinkAction::Retry => {
                     let fb = out.gpu.as_ref().map(|g| g.framebuffer(i, out.front));
                     tracing::warn!(connector=%h.name,mode=?h.mode.size(),hz=h.mode.vrefresh(),"DRM link-status BAD, retrying scanout");
-                    if let Err(error) = h.present(&out.device, out.front, fb) {
+                    if let Err(error) = h.present(
+                        out.device.as_ref().ok_or("physical output unavailable")?,
+                        out.front,
+                        fb,
+                    ) {
                         tracing::warn!(connector=%h.name,%error,"DRM link recovery failed");
                     }
                 }
@@ -1130,7 +1139,11 @@ impl State {
 
     fn refresh_connectors(&mut self) -> DisplayResult<()> {
         let prefs = Preferences::load()?;
-        let device = &self.output.device;
+        let device = self
+            .output
+            .device
+            .as_ref()
+            .ok_or("physical output unavailable")?;
         let force = std::mem::take(&mut self.force_probe);
         let layout = probe(
             device,
@@ -1243,7 +1256,11 @@ impl State {
 
     // Only errors before publishing the new output are eligible for retry.
     fn install_layout(&mut self, size: Size<i32, Physical>, routes: &[Route]) -> DisplayResult<()> {
-        let device = &self.output.device;
+        let device = self
+            .output
+            .device
+            .as_ref()
+            .ok_or("physical output unavailable")?;
         // Allocate all size-dependent resources before changing any CRTC.
         let heads = allocate(device, routes.to_vec())?;
         let workspace_buffers = (0..self.workspace_models.len())
@@ -1330,7 +1347,11 @@ impl State {
         let out = &mut self.output;
         out.cursor = None;
         if heads.len() == 1 && heads[0].direct() {
-            out.cursor = hardware_cursor::HardwareCursor::new(&out.device, heads[0].crtc).ok();
+            out.cursor = hardware_cursor::HardwareCursor::new(
+                out.device.as_ref().ok_or("physical output unavailable")?,
+                heads[0].crtc,
+            )
+            .ok();
         }
         self.workspace_buffers = workspace_buffers;
         out.gpu = gpu;

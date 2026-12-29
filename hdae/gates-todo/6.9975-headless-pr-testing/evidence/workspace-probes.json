@@ -1,0 +1,292 @@
+[
+  {
+    "token": "0d422ce0f52746a0b81ae1b33a79d284",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture 0d422ce0f52746a0b81ae1b33a79d284",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 0,
+      "configuration": 0,
+      "packages": 0
+    },
+    "system_bus_address": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 2,
+      "microphone": 2,
+      "usb": 2
+    },
+    "document_mount": false,
+    "network": true
+  },
+  {
+    "token": "0e016745634a4227b6ce9f423b1ab048",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture 0e016745634a4227b6ce9f423b1ab048",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 0,
+      "configuration": 0,
+      "packages": 0
+    },
+    "system_bus_address": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": true
+  },
+  {
+    "token": "17fc88c892db4e4e854937dd6ac45d5a",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture 17fc88c892db4e4e854937dd6ac45d5a",
+    "write_errno": 0
+  },
+  {
+    "token": "4112e10ee83a4a1a81c1df25d2e91d83",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026532538]"
+    },
+    "read": "shared fixture 4112e10ee83a4a1a81c1df25d2e91d83",
+    "write_errno": 0
+  },
+  {
+    "token": "5dc6f2cb01ae48e68ed93b4f833824d4",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026532538]"
+    },
+    "read": "shared fixture 5dc6f2cb01ae48e68ed93b4f833824d4",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 0,
+      "configuration": 0,
+      "packages": 0
+    },
+    "system_bus_address": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": false
+  },
+  {
+    "token": "6fbf6d78b62344a8b2a4d7b0e2f7396e",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture 6fbf6d78b62344a8b2a4d7b0e2f7396e",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 30,
+      "configuration": 30,
+      "packages": 0
+    },
+    "system_bus_address": "unix:path=/run/outpost/system-bus",
+    "proxy_status": 0,
+    "proxy_names": [
+      "org.freedesktop.DBus",
+      ":1.0",
+      ":1.5",
+      ":1.7",
+      ":1.4597",
+      "org.freedesktop.NetworkManager",
+      "org.freedesktop.login1",
+      "org.freedesktop.systemd1"
+    ],
+    "proxy_error": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": true
+  },
+  {
+    "token": "7001a6f5c83d4d8d9d2741c84d406b74",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture 7001a6f5c83d4d8d9d2741c84d406b74",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 0,
+      "configuration": 0,
+      "packages": 30
+    },
+    "system_bus_address": "unix:path=/run/outpost/system-bus",
+    "proxy_status": 0,
+    "proxy_names": [
+      "org.freedesktop.DBus",
+      ":1.0",
+      ":1.5",
+      ":1.7",
+      ":1.4992",
+      "org.freedesktop.NetworkManager",
+      "org.freedesktop.login1",
+      "org.freedesktop.systemd1"
+    ],
+    "proxy_error": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": true
+  },
+  {
+    "token": "b11eba2f98be4c75bbd3edd4e8db32b8",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture b11eba2f98be4c75bbd3edd4e8db32b8",
+    "write_errno": 0,
+    "sudo_status": 1,
+    "system_paths": null,
+    "system_bus_address": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": true
+  },
+  {
+    "token": "df100962bdaf420c9d82ed5a75b6b53c",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture df100962bdaf420c9d82ed5a75b6b53c",
+    "write_errno": 0,
+    "sudo_status": 0,
+    "system_paths": {
+      "accounts": 30,
+      "configuration": 0,
+      "packages": 0
+    },
+    "system_bus_address": "unix:path=/run/outpost/system-bus",
+    "proxy_status": 0,
+    "proxy_names": [
+      "org.freedesktop.DBus",
+      ":1.0",
+      ":1.5",
+      ":1.7",
+      ":1.2843",
+      "org.freedesktop.NetworkManager",
+      "org.freedesktop.login1",
+      "org.freedesktop.systemd1"
+    ],
+    "proxy_error": "",
+    "upstream_bus": {
+      "/run/dbus/system_bus_socket": false,
+      "/run/outpost/system-bus-upstream": false
+    },
+    "devices": {
+      "camera": 0,
+      "microphone": 0,
+      "usb": 0
+    },
+    "document_mount": true,
+    "network": true
+  },
+  {
+    "token": "e787ceeb895549868d66da3aba69dbf1",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture e787ceeb895549868d66da3aba69dbf1",
+    "write_errno": 0
+  },
+  {
+    "token": "ed41cfcda9fd4bfd8fd3fbc7592b53fc",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026531840]"
+    },
+    "read": "shared fixture ed41cfcda9fd4bfd8fd3fbc7592b53fc",
+    "write_errno": 30
+  },
+  {
+    "token": "fa976188e6a147f4aef9621c466e0945",
+    "uid": 1000,
+    "namespaces": {
+      "mnt": "mnt:[4026532473]",
+      "pid": "pid:[4026532537]",
+      "net": "net:[4026532538]"
+    },
+    "read": "shared fixture fa976188e6a147f4aef9621c466e0945",
+    "write_errno": 30
+  }
+]
