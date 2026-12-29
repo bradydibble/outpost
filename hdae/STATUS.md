@@ -1,14 +1,18 @@
-# Headless PR testing — Phase A authorized
+# Headless PR testing — Phase A session boundary
 
-Active gate: [Headless PR regression and end-to-end testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
-Owner approved moving forward and adding readable Python feature/regression
-modules, AT-SPI control discovery and actual pointer/keyboard input.
-Branch `hdae/headless-pr-testing`, base main `5055983`; proposal commit `50efddc`.
-Next review boundary: Stop A, actual desktop/locator/headless feasibility before
-broader framework expansion. No publication or deployment is authorized.
+Active gate: [Headless PR testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
+Branch `hdae/headless-pr-testing`, base `5055983`, planning commit `cc7aefb`.
+Owner authorized Phase A and directed the established Rocky VM workflow.
+Disposable VM SSH port 2226 is running; existing VM 2222 is unchanged.
+Memory-output compositor builds; strict Clippy, formatting, eight locator tests
+and 234 default-build compositor tests pass (8 ignored, 73 filtered). Actual standalone
+startup fails at the production OLM active-session check before the shell starts.
+AT-SPI bus activation also failed; no policy was relaxed and no GUI journey passed.
+See [the evidence](gates-todo/6.9975-headless-pr-testing/evidence/phase-a-vm.md).
 
-Exact next action: inspect backend/startup and accessible-coordinate boundaries,
-implement the smallest shared-path proof and collect evidence. A1–A9 not run.
+Next review boundary is Stop A. Exact next action: review how to preserve real
+OLM/session authority in the headless lane before further session integration.
+No publication, merge or gate closure. The gate remains partial/blocked.
 Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context
 shift, including required reference and authoritative HDAE documents.
 

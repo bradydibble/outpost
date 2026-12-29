@@ -207,16 +207,20 @@ Planned signed-off commits:
 3. Reusable GUI harness, initial journeys and runner failure tests.
 4. Actions integration, contributor documentation and verification evidence.
 
-Actual implementation commits: none. Proposal commit is identified by Git history.
+Actual commits: proposal `50efddc`, module/locator contract and Phase A
+approval `cc7aefb`; the prototype/evidence commit is identified by Git history.
+The prototype is incomplete and is not a candidate for merge.
 
 ## Evidence, open decisions and exact next action
 
-Phase A is authorized and starting; A1–A9 are **not run**. Backend selection
-remains subject to the feasibility checkpoint; the framework has not passed.
+Phase A used the owner-directed disposable Rocky VM workflow. The memory-output
+prototype builds and eight locator unit checks pass. Actual standalone startup is
+blocked by the production OLM active-session requirement; AT-SPI activation also
+failed. A1/A3 are blocked for this standalone execution, A9 has unit evidence only,
+and the other criteria remain unverified. See [evidence and proposed next
+direction](evidence/phase-a-vm.md) and [prototype commands](../../../tools/gui/README.md).
 
-Scope, dedicated-branch delivery, Stop A and final review boundaries are recorded
-above. Backend selection and hosted-runner Workspace
-support are decisions for Stop A, backed by the feasibility result. If the proof
-requires architectural/security changes beyond this proposal, return for direction.
-Exact next action: implement and verify the Phase A feasibility proof, then stop
-for owner review before expanding the framework.
+Stop A is reached with a blocked feasibility result, not a passing framework.
+Exact next action: owner reviews OLM/session integration before implementation
+continues across that authority boundary. No active-session forgery, launcher
+bypass, SELinux relaxation, framework expansion, or CI publication is authorized.
