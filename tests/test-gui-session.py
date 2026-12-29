@@ -91,14 +91,14 @@ class SessionTests(unittest.TestCase):
                 item = {'role': role, 'name': 'Allow writing', 'path': [0, 1],
                         'showing': True, 'enabled': True, 'focused': True, 'checked': True}
                 with patch.object(desktop, 'accessible', return_value=[frame, item]), \
-                     patch.object(desktop, 'press') as key:
+                     patch.object(desktop, 'key') as key:
                     desktop.set_creation_switch('Allow writing', True)
                     key.assert_not_called()
                     def toggle(*_):
                         item['checked'] = False
                     key.side_effect = toggle
                     desktop.set_creation_switch('Allow writing', False)
-                    key.assert_called_once_with('New Workspace', 'Allow writing', roles)
+                    key.assert_called_once_with('spc')
                 duplicate = dict(item, role=roles[1], path=[0, 2])
                 with patch.object(desktop, 'accessible', return_value=[frame, item, duplicate]):
                     self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))

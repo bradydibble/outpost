@@ -34,7 +34,8 @@ class WorkspaceChecks:
         roles = ('switch', 'check box')
         current = self.wait(lambda: self.control('New Workspace', name, roles), name)
         if current[1]['checked'] != enabled:
-            self.press('New Workspace', name, roles)
+            self.keyboard_focus('New Workspace', name, roles)
+            self.key('spc')
         self.wait(lambda: self.control('New Workspace', name, roles)[1]['checked'] == enabled,
                   'Workspace switch ' + name)
 
