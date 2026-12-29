@@ -80,6 +80,7 @@ qemu-session-test:
 test-e2e-harness:
 	python3 -m unittest discover -s tools/gui -p 'test_*.py' -v
 	python3 tests/test-gui-session.py
+	python3 tests/test-qemu-platform.py
 	python3 tests/test-gui-workspaces.py
 	sh tests/check-qemu-harness.sh
 	python3 tools/qemu/gui-session.py --list

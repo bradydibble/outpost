@@ -285,3 +285,17 @@ OLM development candidate, with SELinux Enforcing. Fast harness checks pass on
 macOS and Rocky. See durable JSON/JUnit and identity evidence. A4/A9 have working
 system-lane implementations; the complete headless/scale/hosted-CI criteria remain
 partial. Owner review pending; no automatic closure.
+
+## Owner-approved critical-path and CI expansion
+The owner requested coverage of basic functionality and every critical user path,
+then automatic CI on every PR and merge to main. Continue on this branch.
+Coverage is tracked in docs/GUI-TEST-COVERAGE.md. Implement live GUI cases for
+session security, applications/search/favorites, Editor save/reopen/clipboard,
+window controls, Files/Search, settings persistence, Workspace lifecycle and
+software management. Reuse native component/model tests for the broader setting,
+policy and failure matrices; clearly distinguish hardware-only qualification.
+Use the working hidden-display Rocky VM lane for full-system CI while the
+QEMU-free OLM prototype remains unresolved. Add native x86_64 host/guest support
+for Linux Actions; keep ARM developer VM behavior. No architecture bypass.
+Planned commits: coverage and critical journeys; Linux/CI execution and artifacts;
+verification evidence. Existing no-publication/no-merge boundary still applies.

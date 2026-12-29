@@ -11,6 +11,10 @@ artifacts=$(CDPATH= cd -- "$artifacts" && pwd)
 export CARGO_TARGET_DIR="$root/target/regression"
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 export RUST_BACKTRACE=1
+# Rendering regressions exercise many frames. Optimize without disabling test
+# assertions or debug assertions, rather than filtering those regressions out.
+export CARGO_PROFILE_TEST_OPT_LEVEL=1
+export CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=true
 # Include library-only crates as well as every shipped application.
 for manifest in crates/*/Cargo.toml applications/*/Cargo.toml; do
     name=$(basename "$(dirname "$manifest")")

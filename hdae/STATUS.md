@@ -1,3 +1,20 @@
+# Critical-path coverage and PR/main CI — implementation in progress
+
+Owner explicitly requested basic functionality and critical user-path tests on
+all PRs and pushes/merges to main. Continuing gate 6.9975 on
+`hdae/headless-pr-testing`. No publication or merge authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload required
+after context shift, together with its reference and HDAE project records.
+
+Current work: native model/component suite, real Editor save/reopen/clipboard
+journey, native x86_64 QEMU support, PR/main Actions job and retained artifacts.
+VM2226 is the owned development fixture; VM2222 remains untouched. Existing
+four-case session/Workspace/crash evidence remains valid only for its recorded
+source. Expanded suite and Linux Actions execution are not yet qualified.
+Next: run expanded cases, reconcile coverage and record failures honestly.
+
+---
+
 # GUI regression harness — working system lane, review pending
 
 Owner authorized OLM cleanup and continued bounded harness repairs. Dedicated

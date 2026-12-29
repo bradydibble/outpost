@@ -5,12 +5,23 @@ project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 cache_dir=${OUTPOST_QEMU_CACHE_DIR:-"$project_root/.cache/outpost-qemu"}
 rocky_release=10.3
 rocky_build=10.3-20261112.0
-rocky_image="Rocky-10-GenericCloud-Base-${rocky_build}.aarch64.qcow2"
-rocky_url="https://download.rockylinux.org/pub/rocky/${rocky_release}/images/aarch64"
+case "$(uname -m)" in
+    arm64|aarch64) guest_arch=aarch64; machine_type=virt; machine_options=,gic-version=3 ;;
+    x86_64) guest_arch=x86_64; machine_type=q35; machine_options= ;;
+    *) printf '%s\n' 'Unsupported QEMU host architecture' >&2; exit 1 ;;
+esac
+qemu_system="qemu-system-$guest_arch"
+rocky_image="Rocky-10-GenericCloud-Base-${rocky_build}.${guest_arch}.qcow2"
+rocky_url="https://download.rockylinux.org/pub/rocky/${rocky_release}/images/$guest_arch"
 cloud_image="$cache_dir/$rocky_image"
 checksum_file="$cache_dir/$rocky_image.CHECKSUM"
 prepared_image="$cache_dir/outpost-rocky-${rocky_build}-prepared.qcow2"
 prepared_stamp="$cache_dir/outpost-rocky-${rocky_build}-prepared.sha256"
+# Preserve existing ARM cache names; never reuse that disk for x86 CI.
+if [ "$guest_arch" != aarch64 ]; then
+    prepared_image="$cache_dir/outpost-rocky-${rocky_build}-${guest_arch}-prepared.qcow2"
+    prepared_stamp="$prepared_image.sha256"
+fi
 ssh_key="$cache_dir/outpost-qemu-ed25519"
 ssh_user=outpost
 ssh_port=${OUTPOST_QEMU_SSH_PORT:-2222}
@@ -73,7 +84,13 @@ find_firmware() {
         return
     fi
 
-    qemu_binary=$(command -v qemu-system-aarch64)
+    if [ "$guest_arch" = x86_64 ]; then
+        for candidate in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd; do
+            if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return; fi
+        done
+        fail 'x86_64 UEFI firmware not found; set OUTPOST_QEMU_FIRMWARE'
+    fi
+    qemu_binary=$(command -v "$qemu_system")
     qemu_prefix=$(CDPATH= cd -- "$(dirname -- "$qemu_binary")/.." && pwd -P)
     for candidate in \
         "$qemu_prefix/share/qemu/edk2-aarch64-code.fd" \
@@ -141,7 +158,7 @@ select_audio_backend() {
 }
 
 check_host() {
-    require_command qemu-system-aarch64
+    require_command "$qemu_system"
     require_command qemu-img
     require_command curl
     require_command ssh
@@ -161,8 +178,8 @@ check_host() {
 
     host_arch=$(uname -m)
     case "$host_arch" in
-        arm64|aarch64) ;;
-        *) fail "this target requires an ARM64 host; found $host_arch" ;;
+        arm64|aarch64|x86_64) ;;
+        *) fail "unsupported host: $host_arch" ;;
     esac
     firmware=$(find_firmware)
     acceleration=$(select_acceleration)
@@ -290,6 +307,17 @@ start_qemu() {
     firmware=$(find_firmware)
     acceleration=$(select_acceleration)
     cpu=$(select_cpu "$acceleration")
+    # x86 OVMF uses separate code and writable variable flash devices.
+    # Keep variables inside this disposable run; never mutate packaged firmware.
+    if [ "$guest_arch" = x86_64 ]; then
+        firmware_vars=${OUTPOST_QEMU_FIRMWARE_VARS:-$(printf '%s' "$firmware" | sed 's/OVMF_CODE/OVMF_VARS/')}
+        test -f "$firmware_vars" || fail 'matching OVMF variable template not found'
+        cp "$firmware_vars" "$run_dir/efivars.fd"
+        set -- -drive "if=pflash,format=raw,readonly=on,file=$firmware" \
+            -drive "if=pflash,format=raw,file=$run_dir/efivars.fd"
+    else
+        set -- -bios "$firmware"
+    fi
 
     if [ "$mode" = gui ] || [ "$mode" = verify ]; then
         if [ "$mode" = gui ]; then
@@ -298,11 +326,11 @@ start_qemu() {
             display=none
         fi
         audio_backend=$(select_audio_backend "$mode")
-        qemu-system-aarch64 \
+        "$qemu_system" \
             -name 'Outpost Gate 4' \
-            -machine "virt,accel=$acceleration,gic-version=3" \
+            -machine "$machine_type,accel=$acceleration$machine_options" \
             -cpu "$cpu" -smp "$guest_cpus" -m "$guest_memory" \
-            -bios "$firmware" \
+            "$@" \
             -drive "if=none,id=osdisk,file=$disk_image,format=qcow2,discard=unmap" \
             -device virtio-blk-pci,drive=osdisk,bootindex=0 \
             -drive "if=none,id=seed,file=$seed_image,format=raw,readonly=on" \
@@ -322,11 +350,11 @@ start_qemu() {
             -qmp "unix:$run_dir/qmp.sock,server=on,wait=off" \
             >"$run_dir/qemu.log" 2>&1 &
     else
-        qemu-system-aarch64 \
+        "$qemu_system" \
             -name 'Outpost Rocky base preparation' \
-            -machine "virt,accel=$acceleration,gic-version=3" \
+            -machine "$machine_type,accel=$acceleration$machine_options" \
             -cpu "$cpu" -smp "$guest_cpus" -m "$guest_memory" \
-            -bios "$firmware" \
+            "$@" \
             -drive "if=none,id=osdisk,file=$disk_image,format=qcow2,discard=unmap" \
             -device virtio-blk-pci,drive=osdisk,bootindex=0 \
             -drive "if=none,id=seed,file=$seed_image,format=raw,readonly=on" \
@@ -1316,7 +1344,7 @@ copy_and_install_rpm() {
         "$project_root/.cache/outpost-rpm/test-source.tar" \
         "$ssh_user@127.0.0.1:/home/outpost/source.tar"
     ssh_guest 'rm -f /home/outpost/outpost-test.rpm'
-    host_rpm="$project_root/outpost-0.1.0-$rpm_release.el10.aarch64.rpm"
+    host_rpm="$project_root/outpost-0.1.0-$rpm_release.el10.$guest_arch.rpm"
     if [ -f "$host_rpm" ]; then
         scp -i "$ssh_key" -P "$ssh_port" -o BatchMode=yes -o StrictHostKeyChecking=no \
             -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$host_rpm" \
@@ -1356,11 +1384,6 @@ cleanup() {
         # hardened login transition.
         collect_security_evidence
     fi
-    if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
-        kill "$qemu_pid" 2>/dev/null || true
-        wait "$qemu_pid" 2>/dev/null || true
-        qemu_pid=
-    fi
     if [ -n "$run_dir" ] && [ -d "$run_dir" ]; then
         if [ "$test_passed" != true ]; then
             evidence_dir=$(mktemp -d "$cache_dir/qemu-failure.XXXXXX") || evidence_dir=
@@ -1374,6 +1397,11 @@ cleanup() {
             printf '%s\n' "${qemu_exit_status:-unknown}" >"$evidence_dir/qemu-exit-status"
             diagnostic_report="$evidence_dir/qemu-exit-status"
             printf 'outpost-qemu: retained failure evidence: %s\n' "$evidence_dir" >&2
+        fi
+        if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
+            kill "$qemu_pid" 2>/dev/null || true
+            wait "$qemu_pid" 2>/dev/null || true
+            qemu_pid=
         fi
         case "$run_dir" in
             "${TMPDIR:-/tmp}"/outpost-qemu.*) rm -rf -- "$run_dir" ;;
@@ -1468,6 +1496,16 @@ run_test() {
         ssh_guest 'sudo install -m 0644 /home/outpost/src/tools/qemu/gui-observe.py /run/outpost-gui-observe.py'
         # Synthetic account fixture only; authentication is entered through GUI input.
         ssh_guest "printf '%s:%s\n' outpost outpost | sudo chpasswd"
+        if [ "${OUTPOST_QEMU_NATIVE_TESTS:-0}" = 1 ]; then
+            mkdir -p "$gui_artifacts/native"
+            ssh_guest 'set -e; sudo dnf -y install weston python3-gobject-base dbus-daemon gnupg2;
+                cd /home/outpost/src;
+                PATH=/usr/bin:/bin OUTPOST_TEST_DISPOSABLE=yes sh tools/test-native-suite.sh /home/outpost/native-results' || native_failed=true
+            scp -q -r -i "$ssh_key" -P "$ssh_port" -o StrictHostKeyChecking=no \
+                -o UserKnownHostsFile=/dev/null outpost@127.0.0.1:/home/outpost/native-results/. \
+                "$gui_artifacts/native/" || fail 'could not collect native test results'
+            [ "${native_failed:-false}" = false ] || fail 'native regression suite failed'
+        fi
         python3 "$project_root/tools/qemu/gui-session.py" \
             --monitor "$run_dir/qmp.sock" --key "$ssh_key" --port "$ssh_port" \
             --owner "$gui_owner" --artifacts "$gui_artifacts"
@@ -1591,7 +1629,7 @@ run_clean_rpm_test() {
     # Subshell cleanup discards the builder before the clean install VM starts.
     (run_rpm "$snapshot" "$snapshot_release")
     rpm_release=$snapshot_release
-    binary_rpm="$project_root/outpost-0.1.0-$rpm_release.el10.aarch64.rpm"
+    binary_rpm="$project_root/outpost-0.1.0-$rpm_release.el10.$guest_arch.rpm"
     test -f "$binary_rpm"
     test -f "$project_root/outpost-0.1.0-$rpm_release.el10.src.rpm"
     run_dir=$(mktemp -d "${TMPDIR:-/tmp}/outpost-qemu.XXXXXX")

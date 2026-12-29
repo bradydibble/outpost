@@ -133,3 +133,15 @@ For rapid iteration on OLM only, an existing owned VM may use
 rejects any RPM drift outside `/usr/local/sbin/outpost-login-manager`. It records
 this explicitly as a development candidate, not a clean packaged-install proof.
 Omit the option for normal RPM integrity enforcement.
+
+## Required PR and main checks
+
+The `Desktop regression tests` workflow runs on pull requests and pushes to
+`main`. The fast harness job is separate from the Rocky full-system job. The
+latter enables `OUTPOST_QEMU_NATIVE_TESTS=1`, which also runs every production
+crate/application's default Rust tests, isolated GTK settings/storefront/greeter
+checks and offline Flatpak lifecycle tests before real GUI input.
+
+See [the coverage map](../../docs/GUI-TEST-COVERAGE.md) for the boundaries and how
+to add a module. ARM64 macOS remains supported; Linux x86_64 uses native QEMU/KVM
+with a fresh OVMF variables file. Missing acceleration fails CI visibly.
