@@ -489,3 +489,9 @@ for Workspace creation, exit code 1. The retained failure screenshot shows
 therefore detected the injected product regression. The mutation remains on the
 PR for inspection and must be reverted before merge. This proof update is local
 only, avoiding another identical failing CI run while the owner reviews it.
+
+### Mutation reverted at owner request
+
+Restore the original Workspace creation visibility guard, identical to passing
+baseline 5b2979f. Preserve the successful mutation-detection evidence as history.
+Publish the signed-off revert to PR #44; do not merge or close the gate.

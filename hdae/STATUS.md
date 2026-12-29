@@ -1,3 +1,13 @@
+# PR #44 — intentional regression reverted
+
+Owner requested reverting mutation 57b8719. The original Workspace creation
+visibility guard is restored, byte-for-byte identical to the passing baseline
+5b2979f. Mutation proof is retained below as history; the product regression is
+no longer active. Publish this signed-off revert and the retained proof to PR #44.
+The automatic CI rerun will verify the restored branch. No merge is authorized.
+
+---
+
 # PR #44 — mutation test proved GUI CI detects broken creation
 
 Intentional source mutation 57b8719 is pushed and remains active on the PR.

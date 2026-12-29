@@ -6773,9 +6773,7 @@ impl State {
                 Ok(())
             }
             ["v1", "workspace-create", token, fields @ ..] => {
-                // Intentional CI mutation: reject creation while its native GUI is visible.
-                // Revert this experiment before merging PR #44.
-                if requesting_workspace.is_some() || self.native_shell_visible() {
+                if requesting_workspace.is_some() || !self.native_shell_visible() {
                     return Err("Workspace creation is unavailable.".into());
                 }
                 self.submit_workspace_creation(token, fields)
