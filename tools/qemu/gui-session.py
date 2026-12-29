@@ -193,6 +193,16 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
         return [row['text'] for row in rows if 'text' in row and row.get('showing')]
 
     def close_editor(self):
+        # A native portal chooser can return a visible but unfocused Editor.
+        # Establish the focused-window precondition before testing Close.
+        self.wait(lambda: not any(r.get('showing') and r.get('role') in ('dialog', 'file chooser')
+                                 for r in self.accessible()), 'file chooser dismissed')
+        self.wait(lambda: self.control('Outpost Editor', 'Close', 'button'),
+                  'Editor available after chooser')
+        self.click(self.width / 2, (self.height - 56) / 2)
+        self.wait(lambda: any('outpost-editor' in line and '\tfocused\t' in line
+                             for line in self.state()['windows'].get('outpost-windows-v2-1', '').splitlines()),
+                  'Editor focused before close')
         root, close = self.wait(lambda: self.control('Outpost Editor', 'Close', 'button'),
                                 'Editor close button')
         _, _, width, height = root['bounds']

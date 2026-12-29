@@ -1,3 +1,24 @@
+# PR #44 — direct Linux implementation delivered; final hosted rerun pending
+
+All 18 direct-Linux GUI cases passed locally in 1019.81s. An interrupted driver
+also failed nonzero and removed its verified GUI session while preserving SSH.
+Hosted run 52574412830 passed real login/application launch after the runner
+environment and greeter fixture corrections. Document save/reopen then exposed
+an unfocused Editor after the native file chooser: the test now waits for chooser
+dismissal, focuses Editor through input, asserts focus and tests Close. Focused
+local document rerun passed in 55.72s. Harness checks pass. The hosted native job
+has not yet reported a final result. Final hosted full-suite success is unproven.
+
+Next: inspect the new PR #44 Actions run after the latest push, diagnose any
+remaining in-scope failure, and update evidence. No QEMU or SSH exists in the
+Actions execution path. Production Ubuntu greeter integration, full-desktop scale
+matrix and hardware qualification remain outside the passing local evidence.
+Gate 6.9975 stays partial/open. Publication authorized; merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; full reload required
+after context change, with its reference and authoritative project records.
+
+---
+
 # PR #44 — full direct Linux suite passed; hosted compatibility pending
 
 All 18 GUI cases passed in 1019.81 seconds after complete installation on owned

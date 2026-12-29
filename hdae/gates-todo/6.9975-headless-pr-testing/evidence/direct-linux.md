@@ -60,3 +60,10 @@ recorded compositor, and preserved the developer SSH connection. The verified
 scope kill can remove the logind session before `terminate-session` arrives;
 that redundant removal is now best-effort after the mandatory successful kill.
 [Interruption evidence](direct-linux/abort-proof.json).
+
+Hosted run 52574412830 passed the real login/application case. The document
+roundtrip saved and reopened its file, but the returned Editor was unfocused and
+the first close click only focused it. The scenario now waits for chooser
+dismissal, focuses through pointer input, asserts focused Editor, then tests the
+Close button. Focused local verification passed in 55.72s. The hosted native job
+and final full hosted GUI rerun remain unverified at this checkpoint.
