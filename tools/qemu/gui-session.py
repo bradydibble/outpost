@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real greeter -> authenticated desktop -> logout, on an owned disposable VM."""
+"""Real greeter -> authenticated desktop -> logout, on an owned disposable Linux system."""
 import argparse
 import importlib.util
 import json

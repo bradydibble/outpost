@@ -1,4 +1,4 @@
-"""Real OLM login, desktop use and logout. Requires an owned Rocky QEMU VM."""
+"""Real OLM login, desktop use and logout. Requires an owned disposable Linux system."""
 
 
 BACKEND = "system-session"

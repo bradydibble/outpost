@@ -125,13 +125,11 @@ pub(super) fn publish_output(
     monitor.output.set_preferred(mode);
 }
 
-/// Only compiled into explicitly requested test builds. No semantic action RPCs.
 #[cfg(feature = "test-headless")]
-pub(super) fn install_input(
-    event_loop: &EventLoop<State>,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn bind_input(
+    runtime: &Path,
+) -> Result<std::os::unix::net::UnixListener, Box<dyn std::error::Error>> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    let runtime = outpost_tokens::runtime_path("outpost-headless-test");
     let parent = runtime.parent().ok_or("missing runtime directory")?;
     let metadata = fs::symlink_metadata(parent)?;
     if !metadata.is_dir()
@@ -140,10 +138,10 @@ pub(super) fn install_input(
     {
         return Err("headless runtime must be a private directory owned by the test user".into());
     }
-    match fs::DirBuilder::new().mode(0o700).create(&runtime) {
+    match fs::DirBuilder::new().mode(0o700).create(runtime) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let metadata = fs::symlink_metadata(&runtime)?;
+            let metadata = fs::symlink_metadata(runtime)?;
             if !metadata.is_dir()
                 || metadata.uid() != unsafe { libc::geteuid() }
                 || metadata.mode() & 0o077 != 0
@@ -152,8 +150,14 @@ pub(super) fn install_input(
             }
             // A previous OLM session may have exited while logind retained the
             // user's runtime directory. Never replace a live test endpoint.
-            if UnixStream::connect(runtime.join("input.sock")).is_ok() {
-                return Err("headless test endpoint is already active".into());
+            match UnixStream::connect(runtime.join("input.sock")) {
+                Ok(_) => return Err("headless test endpoint is already active".into()),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                    ) => {}
+                Err(error) => return Err(error.into()),
             }
             match fs::remove_file(runtime.join("input.sock")) {
                 Ok(()) => {}
@@ -165,6 +169,16 @@ pub(super) fn install_input(
     }
     let listener = std::os::unix::net::UnixListener::bind(runtime.join("input.sock"))?;
     listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// Only compiled into explicitly requested test builds. No semantic action RPCs.
+#[cfg(feature = "test-headless")]
+pub(super) fn install_input(
+    event_loop: &EventLoop<State>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = outpost_tokens::runtime_path("outpost-headless-test");
+    let listener = bind_input(&runtime)?;
     event_loop.handle().insert_source(
         smithay::reexports::calloop::generic::Generic::new(
             listener,
@@ -372,6 +386,34 @@ fn snapshot(state: &State) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "test-headless")]
+    fn input_restart_preserves_live_endpoint_and_rejects_unsafe_directories() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+        let root = env::temp_dir().join(format!("outpost-headless-socket-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let runtime = root.join("input");
+        let listener = bind_input(&runtime).unwrap();
+        assert!(
+            bind_input(&runtime).is_err(),
+            "must not replace a live listener"
+        );
+        drop(listener);
+        drop(bind_input(&runtime).expect("stale socket must be recoverable"));
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            bind_input(&runtime).is_err(),
+            "public input directory must fail"
+        );
+        fs::remove_dir_all(&runtime).unwrap();
+        symlink(&root, &runtime).unwrap();
+        assert!(bind_input(&runtime).is_err(), "symlink must fail");
+        fs::remove_file(&runtime).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(bind_input(&runtime).is_err(), "public parent must fail");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn dimensions_bound_memory_and_reject_invalid_geometry() {

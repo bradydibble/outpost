@@ -24,6 +24,14 @@ for manifest in crates/*/Cargo.toml applications/*/Cargo.toml; do
         exit 1
     fi
 done
+# Explicit test builds must enforce socket ownership/restart behavior and the
+# default builds above must reject headless startup.
+for package in outpost-login-manager outpost-compositor; do
+    if ! cargo test --locked --manifest-path "crates/$package/Cargo.toml" --features test-headless headless -- --test-threads=1 >"$artifacts/$package-headless.log" 2>&1; then
+        cat "$artifacts/$package-headless.log"
+        exit 1
+    fi
+done
 cargo build --locked --manifest-path crates/outpost-flatpak/Cargo.toml
 python3 tests/test-flatpak-lifecycle.py "$CARGO_TARGET_DIR/debug/outpost-flatpak" "$artifacts/flatpak" >"$artifacts/flatpak.log" 2>&1 || { cat "$artifacts/flatpak.log"; exit 1; }
 # Resolve the actual Cargo test artifact rather than guessing its hashed name.

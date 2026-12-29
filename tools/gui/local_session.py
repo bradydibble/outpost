@@ -101,7 +101,7 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         exported = os.environ.get('OUTPOST_TEST_SOURCE_IDENTITY')
         if exported:
             identity = json.loads(Path(exported).read_text())
-            assert identity.get('head') and identity.get('tracked_diff_sha256'), 'Incomplete source identity'
+            assert identity.get('head') and 'status' in identity and identity.get('tracked_diff_sha256'), 'Incomplete source identity'
             return identity
         return super().source_identity(root)
 

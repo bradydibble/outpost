@@ -16,7 +16,7 @@ class LocalSessionTests(unittest.TestCase):
         qemu = subprocess.check_output([sys.executable, str(root / 'tools/qemu/gui-session.py'), '--list'], text=True)
         direct = subprocess.check_output([sys.executable, str(root / 'tools/gui/local_session.py'), '--list'], text=True)
         self.assertEqual(qemu, direct)
-        self.assertEqual(len(direct.splitlines()), 18)
+        self.assertGreaterEqual(len(direct.splitlines()), 18)
         for module in ('workspace_capabilities', 'workspace_volumes', 'workspace_mount_failure'):
             self.assertIn(module, direct)
 

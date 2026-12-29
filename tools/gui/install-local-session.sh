@@ -40,13 +40,14 @@ if [ "$root" != /home/outpost/src ]; then
     chown -R outpost:outpost /home/outpost/src
 fi
 update-desktop-database /usr/share/applications
-if command -v restorecon >/dev/null; then
-    restorecon -R /usr/local/bin /usr/local/sbin /var/lib/outpost-greeter
-fi
+sh /usr/share/outpost/selinux/install-contexts.sh
 # Record every staged file, after applying the distribution's PAM configuration.
 python3 - "$stage" <<'PY'
-import hashlib, json, pathlib, sys
+import hashlib, json, pathlib, shutil, subprocess, sys
 stage = pathlib.Path(sys.argv[1])
+if shutil.which('restorecon'):
+    subprocess.run(['restorecon', '-F'] + [str(pathlib.Path('/') / p.relative_to(stage))
+        for p in stage.rglob('*')], check=True)
 entries = {str(pathlib.Path('/') / p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in stage.rglob('*') if p.is_file()}
 path = pathlib.Path('/run/outpost-headless-install.json')
