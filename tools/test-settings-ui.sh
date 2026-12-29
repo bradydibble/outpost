@@ -23,27 +23,34 @@ for attempt in 1 2 3 4 5; do [ ! -S "$XDG_RUNTIME_DIR/review" ] || break; sleep 
 export WAYLAND_DISPLAY=review GDK_BACKEND=wayland GSK_RENDERER=cairo
 export OUTPOST_ALLOWED_SCREENSAVERS=outpost-drift,outpost-tide,outpost-aurora,outpost-relay,ember-field,orbit-garden
 export OUTPOST_SETTINGS_TEST=1 OUTPOST_SHORTCUT_TEST=1
-"$exe" system_settings::tests::background_page_restores_selection_and_decodes_previews_off_thread --ignored --nocapture
-"$exe" system_settings::tests::saves_remain_responsive_and_restore_rejected_values --ignored --nocapture
-"$exe" shortcuts::tests::recorder_captures_saves_clears_and_restores --ignored --nocapture
-"$exe" system_settings::tests::audio_refreshes_without_reopening --ignored --nocapture
+checked_test() {
+ filter=$1
+ "$exe" "$filter" --ignored --list | grep -Fx "$filter: test" >/dev/null || {
+  printf 'Missing required GTK test: %s\n' "$filter" >&2; return 1;
+ }
+ "$exe" "$filter" --ignored --nocapture
+}
+checked_test system_settings::tests::background_page_restores_selection_and_decodes_previews_off_thread --ignored --nocapture
+checked_test system_settings::tests::saves_remain_responsive_and_restore_rejected_values --ignored --nocapture
+checked_test shortcuts::tests::recorder_captures_saves_clears_and_restores --ignored --nocapture
+checked_test system_settings::tests::audio_refreshes_without_reopening --ignored --nocapture
 if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/interaction"; fi
-"$exe" wifi::tests::native_wifi_journey --ignored --nocapture
-"$exe" panel_tests::settings_restore_page_and_scroll_after_reconstruction --ignored --nocapture
-"$exe" panel_tests::files_restore_folder_sort_selection_and_scroll --ignored --nocapture
-"$exe" panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture
-"$exe" panel_tests::rail_buttons_open_and_switch_popovers --ignored --nocapture
-"$exe" panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture
-"$exe" panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
-"$exe" panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
-"$exe" applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
+checked_test wifi::tests::native_wifi_journey --ignored --nocapture
+checked_test panel_tests::settings_restore_page_and_scroll_after_reconstruction --ignored --nocapture
+checked_test panel_tests::files_restore_folder_sort_selection_and_scroll --ignored --nocapture
+checked_test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture
+checked_test panel_tests::rail_buttons_open_and_switch_popovers --ignored --nocapture
+checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture
+checked_test panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
+checked_test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
+checked_test applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
 for variant in compact standard hidpi; do
  case "$variant" in compact) width=800; height=600; scale=1;; standard) width=1000; height=700; scale=1;; hidpi) width=1000; height=700; scale=2;; esac
  export XDG_CONFIG_HOME="$scratch/config-$variant"
  mkdir -p "$XDG_CONFIG_HOME"
  export OUTPOST_SETTINGS_WIDTH="$width" OUTPOST_SETTINGS_HEIGHT="$height" GDK_SCALE="$scale"
  if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/$variant"; fi
- "$exe" system_settings::tests::native_settings_widget_review --ignored --nocapture
+ checked_test system_settings::tests::native_settings_widget_review --ignored --nocapture
 done
 
 # Non-preset administrator ceilings must show their effective value, not a default.
@@ -51,4 +58,4 @@ export OUTPOST_SCREENSAVER_IDLE_LOCKED=yes OUTPOST_SCREENSAVER_IDLE_SECONDS=45
 export OUTPOST_SCREENSAVER_LOCK_DELAY_LOCKED=yes OUTPOST_SCREENSAVER_LOCK_DELAY_SECONDS=12
 export GDK_SCALE=1
 if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/managed"; fi
-"$exe" system_settings::tests::native_settings_widget_review --ignored --nocapture
+checked_test system_settings::tests::native_settings_widget_review --ignored --nocapture
