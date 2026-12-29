@@ -468,3 +468,13 @@ about 8m16s; native job: about 8m27s; total feedback: about 8.5 minutes.
 Cache restore and save both succeeded. The five-minute total target remains open;
 no sharding, skipped tests or weakened assertions were used. This documentation
 checkpoint does not change the verified code. Gate remains open for owner review.
+
+## Owner-requested mutation proof
+
+The owner requested committing a real source regression and observing CI reject it.
+Invert the compositor's native-shell visibility guard only for workspace-create,
+so the visible wizard cannot create a Workspace. Keep tests/workflow unchanged.
+Expected proof: compile/install succeed; existing account-capability GUI scenario
+fails waiting for the new Workspace after clicking Create. Retain the failing
+commit/run for review. This is an intentional experiment, not mergeable product
+behavior; revert it before merging. No main push, merge or gate closure authorized.

@@ -1,3 +1,19 @@
+# PR #44 — intentional Workspace-creation mutation experiment
+
+Owner explicitly requested a committed source regression to prove GUI CI detects
+broken behavior. The compositor's workspace-create visibility guard is inverted:
+clicking Create Workspace now rejects the request while the native GUI is visible.
+Tests, assertions, timeouts and workflow configuration are unchanged.
+
+Next: push this isolated experiment on hdae/headless-pr-testing and verify that
+build/install succeed, then the real GUI test fails waiting for Workspace creation.
+Preserve the failing run for owner inspection. This branch is intentionally broken
+and must not merge until the mutation is reverted. No merge/closure is authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully after context
+change with its reference and authoritative project/gate records.
+
+---
+
 # PR #44 — final optimized code verified
 
 Code commit d7f1da3 passed every job in hosted run 52628081219. All 18 GUI cases
