@@ -32,7 +32,10 @@ def terminate_owned_session(record_path=Path('/run/outpost/active-session-v1')):
     # leave an abandoned scope alive when KillUserProcesses is disabled.
     subprocess.run(['loginctl', 'kill-session', '--signal=KILL', session_id],
                    check=True, timeout=20)
-    subprocess.run(['loginctl', 'terminate-session', session_id], check=True, timeout=20)
+    # Killing the scope can remove the session before this request arrives.
+    # The scope kill above must succeed; a now-absent session is already clean.
+    subprocess.run(['loginctl', 'terminate-session', session_id], check=False,
+                   capture_output=True, timeout=20)
     return session_id
 
 

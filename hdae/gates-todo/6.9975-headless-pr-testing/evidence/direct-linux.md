@@ -54,3 +54,9 @@ This fixture difference explicitly does not qualify production Ubuntu greeters.
 The next hosted run remains pending at this checkpoint. A passing local run cannot establish hosted success. Ubuntu does not
 qualify Rocky SELinux or hardware DRM/input. The gate remains partial/open for
 its documented scale, repeatability and human acceptance boundaries.
+
+An explicit driver interruption after real login returned nonzero, removed the
+recorded compositor, and preserved the developer SSH connection. The verified
+scope kill can remove the logind session before `terminate-session` arrives;
+that redundant removal is now best-effort after the mandatory successful kill.
+[Interruption evidence](direct-linux/abort-proof.json).
