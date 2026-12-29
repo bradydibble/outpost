@@ -510,6 +510,71 @@ fn global_panel_refits_when_logical_output_changes() {
 
 #[test]
 #[ignore = "requires isolated native GTK display"]
+fn enter_in_search_opens_the_first_result() {
+    gtk::init().unwrap();
+    let files = ui::panel_button(
+        906,
+        "folder-symbolic",
+        "Files",
+        &ui::large_panel("Files", ""),
+    );
+    let settings = ui::panel_button(
+        906,
+        "preferences-system-symbolic",
+        "Settings",
+        &ui::large_panel("Settings", ""),
+    );
+    let page = Rc::new(std::cell::RefCell::new(String::new()));
+    let select: SettingsSelector = Rc::new({
+        let page = Rc::clone(&page);
+        move |name| {
+            page.replace(name.to_owned());
+        }
+    });
+    let panel = search_panel(906, &files, &settings, select);
+    let field = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    let button = ui::panel_button(906, "system-search-symbolic", "Search", &panel);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    for item in [&files, &settings, &button] {
+        rail.append(item.widget());
+    }
+    let window = show(&rail);
+    // Enter arrives before GTK reports the changed text, so nothing settles in between.
+    let enter = |text: &str| {
+        for item in [&files, &settings] {
+            item.popover().popdown();
+        }
+        page.replace(String::new());
+        button.popup();
+        settle();
+        field.set_text(text);
+        field.emit_activate();
+        settle();
+        (
+            files.popover().is_mapped(),
+            settings.popover().is_mapped(),
+            page.borrow().clone(),
+        )
+    };
+    for text in ["", "  ", "no such result"] {
+        assert_eq!(enter(text), (false, false, String::new()), "{text:?}");
+        assert!(button.popover().is_mapped(), "closed with {text:?}");
+    }
+    assert_eq!(enter("folder"), (true, false, String::new()));
+    assert!(!button.popover().is_mapped());
+    // "workspace" matches the Settings application, which opens on Appearance, and the
+    // Workspace page. The application comes first on the screen.
+    assert_eq!(enter("workspace"), (false, true, "appearance".to_owned()));
+    // Only a setting matches here.
+    assert_eq!(enter("placement"), (false, true, "workspace".to_owned()));
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
 fn applications_use_equal_full_width_tiles_and_reset_favorites() {
     gtk::init().unwrap();
     let control = || {

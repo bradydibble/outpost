@@ -3267,6 +3267,41 @@ fn search_panel(
     });
     let application_rows = Rc::new(application_rows);
     let setting_rows = Rc::new(setting_rows);
+    // The text that the listed files belong to. GTK reports a changed text with a delay.
+    let searched = Rc::new(std::cell::RefCell::new(String::new()));
+    search.connect_activate({
+        let application_rows = Rc::clone(&application_rows);
+        let setting_rows = Rc::clone(&setting_rows);
+        let file_rows = file_rows.clone();
+        let searched = Rc::clone(&searched);
+        move |search| {
+            let query = search.text().trim().to_owned();
+            if query.is_empty() {
+                return;
+            }
+            let application = application_rows
+                .iter()
+                .find(|(application, _)| {
+                    workflows::matches_application(*application, "All", &query)
+                })
+                .map(|(_, row)| row.clone());
+            let setting = || {
+                setting_rows
+                    .iter()
+                    .find(|(setting, _)| workflows::matches_search_result(*setting, &query))
+                    .map(|(_, row)| row.clone())
+            };
+            let file = || {
+                file_rows
+                    .first_child()
+                    .filter(|_| *searched.borrow() == query)
+                    .and_downcast::<Button>()
+            };
+            if let Some(row) = application.or_else(setting).or_else(file) {
+                row.emit_clicked();
+            }
+        }
+    });
     search.connect_search_changed({
         let generation = Rc::clone(&generation);
         let application_rows = Rc::clone(&application_rows);
@@ -3292,6 +3327,7 @@ fn search_panel(
                 settings_visible |= visible;
             }
             settings_group.set_visible(settings_visible);
+            searched.replace(query.clone());
             let query_generation = generation.get().wrapping_add(1);
             generation.set(query_generation);
             remove_box_children(&file_rows);
