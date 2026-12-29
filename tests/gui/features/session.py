@@ -1,6 +1,8 @@
 """Real OLM login, desktop use and logout. Requires an owned Rocky QEMU VM."""
 
 
+BACKEND = "qemu-session"
+
 def test_login_desktop_logout(desktop, report):
     desktop.login()
     report['checks'].append('GUI rejected wrong password and accepted valid login')
@@ -8,3 +10,10 @@ def test_login_desktop_logout(desktop, report):
     report['checks'].append('Editor launched and closed through GUI input')
     desktop.logout()
     report['checks'].append('GUI logout returned to greeter and cleaned session descendants')
+
+
+def test_second_login_logout(desktop, report):
+    """The returned greeter must support another real session without restarting OLM."""
+    desktop.login()
+    desktop.logout()
+    report['checks'].append('Second consecutive GUI login/logout passed')

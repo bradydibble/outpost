@@ -1,4 +1,10 @@
-# Headless feasibility prototype
+# GUI regression harness
+
+The usable system lane runs real OLM/GTK/Workspace behavior in a disposable
+Rocky VM with a hidden display. The separate QEMU-free prototype remains blocked
+on session integration; do not describe it as passing E2E coverage.
+
+## QEMU-free feasibility prototype
 
 This is Phase A work for the headless PR-testing gate, **not a passing E2E
 framework**. The memory-output compositor builds, but a standalone launch cannot
@@ -55,13 +61,14 @@ runner and template follow the feasibility checkpoint.
 `make qemu-session-test` creates a disposable Rocky VM with its virtual display
 hidden (`-display none`). It installs the matching RPM, uses the real OLM greeter,
 and runs `tests/gui/features/session.py` through `tools/qemu/gui-session.py`.
-The module covers rejected/accepted login, Editor input/close and GUI logout.
+The modules cover rejected/accepted login, Editor input/close, consecutive GUI
+logouts, and explicit PAM-worker crash injection followed by login recovery.
 The existing OLM protocol tests remain separate.
 
 This lane uses QEMU keyboard/tablet input. AT-SPI reads labels and results; SSH
 prepares the synthetic account and reads session/process state. No test call
 submits authentication or logout directly. The runner refuses VMs without its
-matching ownership marker, bounds execution to five minutes and redacts password
+matching ownership marker, bounds execution to ten minutes and redacts password
 keycodes. The enclosing Makefile harness discards its VM on success or failure.
 
 The initial system fixture is 1280x800 at 100% zoom. Existing calibrated Workspace
@@ -69,3 +76,60 @@ clicks and centered native-dialog bounds are used; this lane does not establish
 the new headless geometry locator or its scale matrix. Failure captures and JSON
 results are stored in the QEMU cache's `session-*` directory. Live result status
 belongs in the active gate, not in this command description.
+
+## Adding and selecting system cases
+
+Put a Python file under `tests/gui/features/` or `tests/gui/regressions/`:
+
+```python
+"""Describe the behavior and its regression/issue reference."""
+BACKEND = "qemu-session"
+
+def test_editor_round_trip(desktop, report):
+    desktop.login()
+    desktop.editor()
+    desktop.logout()
+    report['checks'].append('Editor round trip')
+```
+
+Each case starts and ends at the greeter. Use actual pointer/keyboard helpers;
+SSH is for fixture preparation, read-only observations and explicitly labeled
+fault injection. Never activate AT-SPI actions or directly invoke application
+backends. A failed case stops the suite so later cases cannot inherit bad state.
+
+List cases without a VM:
+
+```sh
+python3 tools/qemu/gui-session.py --list
+python3 tools/qemu/gui-session.py --list --case features/session
+```
+
+For an already-owned disposable fixture, supply `--monitor`, `--key`, `--port`,
+`--owner`, and `--artifacts`. Add `--case features/session` or an exact
+`--case features/session::test_login_desktop_logout`. Without selection, all
+`qemu-session` cases run. Unknown/empty selections fail. Use `make qemu-session-test`
+for provisioning/build/cleanup rather than preparing a personal session.
+
+Every run writes `result.json` and `junit.xml`; failures retain screenshots and
+observer errors. SIGINT/SIGTERM become failures with best-effort evidence; the
+outer Makefile harness owns VM teardown. Password keycodes are redacted.
+Unit checks (no VM):
+
+```sh
+python3 -m unittest discover -s tools/gui -p 'test_*.py' -v
+python3 tests/test-gui-session.py
+python3 tests/test-gui-workspaces.py
+sh tests/check-qemu-harness.sh
+```
+
+The existing `make qemu-gui-test` separately covers Host Access, Ephemeral,
+Sandboxed, cancellation and invalid-share recovery. Neither lane qualifies a
+physical GPU or a different display scale. A read-only PR Actions workflow runs `make test-e2e-harness` on Ubuntu; it is
+explicitly labeled as unit coverage. Actual Actions execution and the QEMU-free
+full desktop remain pending; no green CI claim is made.
+
+For rapid iteration on OLM only, an existing owned VM may use
+`--olm-sha256 <exact-built-binary-sha256>`. The harness requires that checksum and
+rejects any RPM drift outside `/usr/local/sbin/outpost-login-manager`. It records
+this explicitly as a development candidate, not a clean packaged-install proof.
+Omit the option for normal RPM integrity enforcement.

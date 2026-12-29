@@ -24,6 +24,29 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(desktop.secret_input)
             self.assertEqual(desktop.events, [{'input': 'earlier event'}])
 
+    def test_observer_failure_waits_without_inventing_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            error = session.subprocess.CalledProcessError(75, 'observer', stderr='bus not ready')
+            with patch.object(desktop, 'guest', side_effect=error):
+                self.assertEqual(desktop.greeter_controls(), [])
+            self.assertIn('bus not ready', Path(directory, 'greeter-observer-error.txt').read_text())
+
+    def test_candidate_allows_only_exact_olm_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            desktop.olm_sha256 = 'a' * 64
+            drift = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/local/sbin/outpost-login-manager\n')
+            with patch.object(desktop, 'guest', side_effect=[drift, 'a'*64+' file']):
+                desktop.verify_installation()
+            with patch.object(desktop, 'guest', side_effect=[drift, 'b'*64+' file']):
+                with self.assertRaisesRegex(AssertionError, 'checksum'):
+                    desktop.verify_installation()
+            other = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/local/bin/outpost-shell\n')
+            with patch.object(desktop, 'guest', side_effect=other):
+                with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
+                    desktop.verify_installation()
+
     def test_missing_owner_does_not_touch_gui_or_collect_guest_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch('sys.argv', ['gui-session.py', '--monitor', 'unused', '--key', 'unused',

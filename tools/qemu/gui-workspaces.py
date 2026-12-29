@@ -247,9 +247,12 @@ class Desktop:
         assert self.running(self.state())["1"]["supervisor-pid"] == baseline, (
             "closing the test Workspace disturbed the initial Workspace")
 
+    def verify_installation(self):
+        self.guest("rpm -V --noconfig outpost")
+
     def journeys(self, report):
         assert (self.width, self.height) == (1280, 800), "expected 1280x800 GUI fixture"
-        self.guest("rpm -V --noconfig outpost")
+        self.verify_installation()
         initial = self.running(self.state())
         assert set(initial) == {"1"}, "fresh GUI run must start with exactly one Workspace"
         assert self.guest("getenforce").strip() == "Enforcing", "SELinux must remain enforcing"

@@ -75,3 +75,11 @@ help:
 .PHONY: qemu-session-test
 qemu-session-test:
 	./tools/qemu/qemu-test.sh session-verify
+
+.PHONY: test-e2e-harness
+test-e2e-harness:
+	python3 -m unittest discover -s tools/gui -p 'test_*.py' -v
+	python3 tests/test-gui-session.py
+	python3 tests/test-gui-workspaces.py
+	sh tests/check-qemu-harness.sh
+	python3 tools/qemu/gui-session.py --list

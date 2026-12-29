@@ -266,3 +266,10 @@ session runner and Makefile target; [evidence](evidence/olm-session-gui.md) reco
 its live failure and passing harness checks. Product logout cleanup is outside
 this test-framework change; the smallest [corrective proposal](logout-cleanup-proposal.md)
 is ready for owner approval. Do not weaken A10 or claim the complete journey passes.
+
+## Latest owner direction
+Owner explicitly authorized fixing the logout defect and continuing related
+repairs until a reasonable harness exists. Execute the focused correction on
+`hdae/olm-logout-cleanup` and reusable system-test improvements here. Keep
+QEMU-free feasibility and actual Actions execution visibly unproven until run;
+no publication or gate closure is authorized.

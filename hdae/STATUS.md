@@ -1,3 +1,25 @@
+# GUI regression harness — final combined verification
+
+Owner authorized OLM cleanup and continued bounded harness repairs. Dedicated
+correction c42f36f is integrated as 40763f2 on hdae/headless-pr-testing. Native
+Rocky OLM tests (38) and strict Clippy pass. Hidden-display real GUI checks pass:
+login rejection/acceptance, Editor input/close, consecutive logout, worker SIGKILL
+and recovery (103 seconds); all Workspace profile/recovery journeys (87 seconds).
+SELinux remains enforcing. Unit/failure/locator checks: 23 pass plus harness
+contract. Combined four-case run and Linux fast-check replay are next.
+
+Only OLM is a development binary in the retained disposable VM2226; an explicit
+checksum verifies it and rejects unrelated RPM changes. This is not a fresh RPM
+qualification. VM2222 remains untouched. Python modules, selection, JSON/JUnit,
+source/binary evidence, cancellation and failure guards are implemented. A
+read-only Actions unit-check workflow is prepared, not remotely executed.
+QEMU-free desktop feasibility and the scale matrix remain unproven; the gate
+stays partial. No push, merge or gate closure. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; reload with reference and authoritative
+HDAE records after context shift.
+
+---
+
 # Headless PR testing — Phase A session boundary
 
 Active gate: [Headless PR testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
