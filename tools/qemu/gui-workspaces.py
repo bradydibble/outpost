@@ -310,9 +310,9 @@ class Desktop:
         self.press("New Workspace", "Back")
         self.press("New Workspace", "Capabilities")
         root_label = "Permits authenticated sudo within this Workspace's isolation boundary."
-        self.wait(lambda: self.control("New Workspace", root_label, "check box"), "root switch")
+        self.wait(lambda: self.control("New Workspace", root_label, ("switch", "check box")), "root switch")
         self.click(984, 248)  # GTK reports content bounds without this row's CSS padding.
-        self.wait(lambda: not self.control("New Workspace", root_label, "check box")[1]["checked"],
+        self.wait(lambda: not self.control("New Workspace", root_label, ("switch", "check box"))[1]["checked"],
                   "root switch disabled")
         self.press("New Workspace", "Create Workspace")
         policy = self.wait(lambda: self.running(self.state()).get("2"), "corrected creation retry")

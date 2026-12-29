@@ -430,3 +430,11 @@ No sharding, coverage reduction, session-authority bypass or weakened isolation
 assertion. See [profile and limitations](evidence/sequential-optimization.md).
 Harness unit/contract checks pass. Final hosted verification remains required;
 five minutes is not yet established. Keep this gate partial/open.
+
+Run 52620396801 passed native/component checks and 15 desktop cases. The old
+profile-recovery locator still required only `check box`; retained AT-SPI shows
+its exact root-permission control as `switch`. Accept both roles there too;
+focused profile/create/cancel/invalid-share/root-blocked retry passes in 32.74s.
+The full optimized suite had already passed locally; hosted completion remains
+pending. Fix apt-cache archive permissions after installation so successful
+compilation can be saved instead of silently losing the cache on tar errors.
