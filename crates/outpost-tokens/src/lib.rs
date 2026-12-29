@@ -985,15 +985,16 @@ pub fn shell_stylesheet() -> String {
          button.outpost-dropdown-option {{ min-width: 174px; min-height: 34px; padding: 0 12px; background: transparent; border: none; border-radius: 7px; box-shadow: none; }}\n\
          button.outpost-dropdown-option:hover, button.outpost-dropdown-option.active {{ background: rgba(247, 175, 71, 0.18); color: #f7af47; }}\n\
          button.outpost-setting-action:checked {{ background: rgba(247,175,71,0.18); border-color: #f7af47; color: #f7af47; }}\n\
-         .outpost-setting-title {{ font-weight: 600; }}\n\
+         .outpost-setting-title {{ font-size: 15px; font-weight: 600; }}\n\
+         .outpost-setting-detail {{ font-size: 12px; }}\n\
          .outpost-settings-panel calendar.view {{ background: transparent; }}\n\
          .outpost-settings-panel calendar label:selected {{ background: #f7af47; color: #1d2929; border-radius: 4px; }}\n\
          .outpost-settings-panel switch:checked {{ background: #f7af47; }}\n\
          .outpost-settings-panel .error {{ color: #ffb4ab; }}\n\
          .outpost-settings-status .outpost-status-header {{ margin-bottom: 8px; }}\n\
-         .outpost-settings-status .outpost-status-title {{ font-size: 18px; font-weight: 700; }}\n\
+         .outpost-settings-status .outpost-status-title {{ font-size: 16px; font-weight: 700; }}\n\
          .outpost-corner-display {{ padding: 12px; border: 1px solid transparent; border-radius: 9px; }}\n\
-         .outpost-setting-row {{ min-height: 68px; padding: 12px; border: 1px solid rgba(255, 255, 255, 0.13); border-radius: 9px; }}\n\
+         .outpost-setting-row {{ min-height: 44px; padding: 12px; border: 1px solid rgba(255, 255, 255, 0.13); border-radius: 9px; }}\n\
          .outpost-background-catalog {{ padding: 2px 0 6px; }}\n\
          button.outpost-background-back {{ min-height: 34px; padding: 0 10px 0 7px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 7px; box-shadow: none; }}\n\
          button.outpost-background-back:hover {{ color: #f7af47; border-color: rgba(247, 175, 71, 0.58); background: rgba(247, 175, 71, 0.10); }}\n\
@@ -1196,6 +1197,12 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-rail {{ background-color: {rail}; background-image: linear-gradient(100deg, alpha({text}, 0.018), transparent); box-shadow: inset -1px 0 alpha({text}, 0.13), inset -5px 0 8px alpha({canvas}, 0.18); }}
         .outpost-rail button.outpost-panel-control.active {{ background: {selected}; color: {text}; box-shadow: inset 0 1px alpha({text}, 0.10), 0 2px 3px rgba(0,0,0,0.16); }}
         menubutton.outpost-setting-dropdown > button {{ color: {text}; }}
+        menubutton.outpost-setting-dropdown > button:focus-visible {{ outline: 2px solid {accent}; outline-offset: -2px; }}
+        .outpost-setting-detail {{ color: {muted}; }}
+        .outpost-settings-panel scale marks {{ color: {muted}; }}
+        .outpost-settings-panel switch:not(:checked) {{ background: alpha({text}, 0.17); }}
+        .outpost-settings-panel switch:not(:checked) slider {{ background: {text}; }}
+        .outpost-settings-panel switch:checked slider {{ background: {canvas}; }}
         .outpost-setting-row {{ background: alpha({text}, 0.025); border-color: alpha({muted}, 0.13); }}
         .outpost-files-list, columnview.outpost-files-column-view, columnview.outpost-files-column-view listview {{ background: transparent; }}
         .outpost-files-toolbar, .outpost-files-footer {{ background: alpha({text}, 0.018); }}
@@ -1213,7 +1220,7 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
     if high_contrast {
         stylesheet.push_str(
             "\n.outpost-panel-surface, button.outpost-card, button.outpost-path, menubutton.outpost-setting-dropdown > button, .outpost-segmented { border-width: 2px; border-color: #f7af47; }\n\
-             button:focus-visible, entry:focus-within, switch:focus-visible { outline: 3px solid #ffc66b; outline-offset: 2px; }\n\
+             button:focus-visible, menubutton.outpost-setting-dropdown > button:focus-visible, entry:focus-within, switch:focus-visible { outline: 3px solid #ffc66b; outline-offset: 2px; }\n\
              .outpost-panel-subtitle, .outpost-card-detail, .outpost-status { opacity: 1; }\n",
         );
     }

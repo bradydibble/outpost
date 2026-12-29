@@ -3867,6 +3867,20 @@ fn device_row(title: &str, detail: &str) -> GtkBox {
     let info = information_content(title, detail);
     info.set_hexpand(true);
     row.append(&info);
+    // On its first display a list can keep the height of one line of text for a
+    // row that needs two. The cause in GTK is unknown. Measure again once the
+    // row has been laid out.
+    row.connect_map(|row| {
+        let frames = Cell::new(0);
+        row.add_tick_callback(move |row, _| {
+            frames.set(frames.get() + 1);
+            if frames.get() < 3 {
+                return glib::ControlFlow::Continue;
+            }
+            row.queue_resize();
+            glib::ControlFlow::Break
+        });
+    });
     row
 }
 
@@ -3877,14 +3891,16 @@ fn information_row(title: &str, detail: &str) -> GtkBox {
 }
 
 fn information_content(title: &str, detail: &str) -> GtkBox {
-    let row = GtkBox::new(Orientation::Vertical, 4);
+    let row = GtkBox::new(Orientation::Vertical, 2);
     let title = Label::new(Some(title));
     title.add_css_class("outpost-setting-title");
     title.set_halign(Align::Start);
     row.append(&title);
     let detail = Label::new(Some(detail));
     detail.add_css_class("outpost-setting-detail");
-    detail.set_halign(Align::Start);
+    // The whole width of the row, so a long text wraps late.
+    detail.set_hexpand(true);
+    detail.set_xalign(0.0);
     detail.set_wrap(true);
     detail.set_selectable(true);
     row.append(&detail);
