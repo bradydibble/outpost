@@ -299,3 +299,15 @@ QEMU-free OLM prototype remains unresolved. Add native x86_64 host/guest support
 for Linux Actions; keep ARM developer VM behavior. No architecture bypass.
 Planned commits: coverage and critical journeys; Linux/CI execution and artifacts;
 verification evidence. Existing no-publication/no-merge boundary still applies.
+
+## Critical-path expansion verification
+
+The expanded suite and CI configuration are implemented and locally verified:
+9 real GUI cases (446.92 seconds), 801 default Rust tests, 25 isolated GTK
+executions, offline Flatpak lifecycle and 26 harness unit checks pass.
+See [critical-path evidence](evidence/critical-paths.md) and its machine-readable
+reports. CI is configured for every PR and push to main, without path filters.
+Publication and the first hosted x86_64 run remain pending. This is the retained
+ARM development-candidate proof, not fresh RPM acceptance. Hardware, full-system
+scale and QEMU-free criteria remain as documented; the gate is partial/open.
+Next action: owner review/publication direction, then validate hosted CI.

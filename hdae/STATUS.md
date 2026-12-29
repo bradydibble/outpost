@@ -1,17 +1,27 @@
-# Critical-path coverage and PR/main CI — implementation in progress
+# Critical-path suite and PR/main CI — local verification passed
 
-Owner explicitly requested basic functionality and critical user-path tests on
-all PRs and pushes/merges to main. Continuing gate 6.9975 on
-`hdae/headless-pr-testing`. No publication or merge authorized.
-Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload required
-after context shift, together with its reference and HDAE project records.
+Active gate: `gates-todo/6.9975-headless-pr-testing` (partial/open).
+Branch: `hdae/headless-pr-testing`; owner authorized critical-path coverage and
+CI on all PRs and pushes/merges to main. No publication or merge authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; complete reload required
+after context shift, with its reference and authoritative HDAE project records.
 
-Current work: native model/component suite, real Editor save/reopen/clipboard
-journey, native x86_64 QEMU support, PR/main Actions job and retained artifacts.
-VM2226 is the owned development fixture; VM2222 remains untouched. Existing
-four-case session/Workspace/crash evidence remains valid only for its recorded
-source. Expanded suite and Linux Actions execution are not yet qualified.
-Next: run expanded cases, reconcile coverage and record failures honestly.
+Verified: 9 combined real GUI cases pass in 446.92 seconds; 801 default Rust tests,
+25 isolated GTK executions, offline Flatpak lifecycle and 26 harness unit checks
+pass. Source/test inputs match the guest (150 files); SELinux remains Enforcing.
+Actionlint, shell syntax, Python compilation and whitespace checks pass.
+See `gates-todo/6.9975-headless-pr-testing/evidence/critical-paths.md` for commands,
+source identities, JSON/JUnit, precise coverage and limitations.
+
+VM2226 is the owned retained development fixture, at the greeter after tests;
+VM2222 is untouched. Installed GUI candidate uses an explicit OLM checksum over
+the earlier RPM baseline. Native tests use current source. Hosted x86_64 Actions,
+fresh full RPM qualification, QEMU-free OLM and the full-system scale matrix
+remain unverified. Hardware qualification is separate.
+
+Implementation commits: 89959f7, 3cabea0, b77759d, a147e0c, edceaf9, followed by
+this evidence checkpoint. Next: owner review/publication direction, then observe
+the first hosted Actions run. No push, merge, branch-protection change or closure.
 
 ---
 
