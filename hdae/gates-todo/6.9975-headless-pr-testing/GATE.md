@@ -448,3 +448,12 @@ harness checks also passed. Both compiler/package caches saved successfully.
 This proves the corrected Ubuntu locators, DNS fixture and optimized transport.
 It does not establish five-minute total CI, hardware qualification or gate closure.
 Publish this evidence-only checkpoint and measure the resulting cache-backed run.
+
+## Runtime observation race
+
+Warm run 52626497082 caught `outpost-windows-v2-2.tmp` disappearing during an
+atomic publish. Read only numeric, committed Workspace records; tolerate removal
+between enumeration and read, while preserving permission and parse failures.
+Two regression tests cover temporary/removal races and permission-error propagation.
+Harness checks and real account-denial/profile/recovery GUI checks pass (52.89s).
+Full hosted verification of this observer correction remains required.

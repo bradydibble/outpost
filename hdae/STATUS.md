@@ -1,3 +1,20 @@
+# PR #44 — cache-backed run exposed a snapshot race
+
+The optimized full hosted suite passed at 25819ed (run 52623880622), GUI 401.12s.
+Warm run 52626497082 reached GUI much sooner but caught the observer reading
+outpost-windows-v2-2.tmp during atomic rename. The read-only helper now ignores
+non-numeric temporary names and skips committed records removed during enumeration;
+other errors still fail. Regression tests and focused GUI capability/lifecycle
+checks pass (52.89s). No production code or assertion was weakened.
+
+Next: publish the snapshot fix and verify the full hosted run. Native checks in
+the previous run are still finishing. Five-minute total CI remains unproven.
+Gate 6.9975 stays partial/open. PR #44 publication is authorized; merge/closure
+are not. Active skill `.agents/skills/hdae-development/SKILL.md`; reload fully
+after context change with its reference and authoritative project/gate records.
+
+---
+
 # PR #44 — optimized hosted suite passed
 
 Commit 25819ed passed all jobs in Actions run 52623880622: harness guards,
