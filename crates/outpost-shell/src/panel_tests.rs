@@ -510,6 +510,35 @@ fn global_panel_refits_when_logical_output_changes() {
 
 #[test]
 #[ignore = "requires isolated native GTK display"]
+fn escape_in_a_search_field_closes_its_panel() {
+    gtk::init().unwrap();
+    let panel = ui::large_panel("Applications", "");
+    let search = ui::search_field("Search installed apps");
+    panel.append(&search);
+    let button = ui::panel_button(901, "folder-symbolic", "Applications", &panel);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    rail.append(button.widget());
+    let outside = ui::search_field("Outside a panel");
+    rail.append(&outside);
+    let window = show(&rail);
+    for text in ["", "calc"] {
+        button.popup();
+        settle();
+        search.grab_focus();
+        search.set_text(text);
+        // GTK turns Escape in a search entry into this signal.
+        outside.emit_stop_search();
+        settle();
+        assert!(button.popover().is_mapped(), "closed by a field outside");
+        search.emit_stop_search();
+        settle();
+        assert!(!button.popover().is_mapped(), "still open with {text:?}");
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
 fn applications_use_equal_full_width_tiles_and_reset_favorites() {
     gtk::init().unwrap();
     let control = || {
