@@ -27,9 +27,9 @@ if sys.argv[1:] == ['root']:
     print(json.dumps(system_paths()))
     raise SystemExit(0)
 
-assert os.geteuid() == 1000, 'Probe must start as the ordinary Workspace user'
 fixture = Path(__file__).resolve().parent
 config = json.loads((fixture / 'config.json').read_text())
+assert os.geteuid() == config['uid'], 'Probe must start as the ordinary Workspace user'
 result = {'token': config['token'], 'uid': os.getuid(),
           'namespaces': {name: os.readlink('/proc/self/ns/' + name) for name in ('mnt', 'pid', 'net')},
           'read': (fixture / 'input.txt').read_text()}
@@ -71,7 +71,7 @@ if config.get('capabilities'):
             result['devices'][name] = 0
         except OSError as error:
             result['devices'][name] = error.errno
-    result['document_mount'] = any(' /run/user/1000/doc ' in row and 'fuse' in row
+    result['document_mount'] = any(f' /run/user/{os.geteuid()}/doc ' in row and 'fuse' in row
                                    for row in Path('/proc/self/mountinfo').read_text().splitlines())
     try:
         with socket.create_connection(tuple(config['endpoint']), timeout=3) as connection:

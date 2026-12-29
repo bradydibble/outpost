@@ -1,7 +1,7 @@
 """Real OLM login, desktop use and logout. Requires an owned Rocky QEMU VM."""
 
 
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 def test_login_desktop_logout(desktop, report):
     desktop.login()

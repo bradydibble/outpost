@@ -140,7 +140,29 @@ pub(super) fn install_input(
     {
         return Err("headless runtime must be a private directory owned by the test user".into());
     }
-    fs::DirBuilder::new().mode(0o700).create(&runtime)?;
+    match fs::DirBuilder::new().mode(0o700).create(&runtime) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(&runtime)?;
+            if !metadata.is_dir()
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.mode() & 0o077 != 0
+            {
+                return Err("unsafe headless test directory".into());
+            }
+            // A previous OLM session may have exited while logind retained the
+            // user's runtime directory. Never replace a live test endpoint.
+            if UnixStream::connect(runtime.join("input.sock")).is_ok() {
+                return Err("headless test endpoint is already active".into());
+            }
+            match fs::remove_file(runtime.join("input.sock")) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
     let listener = std::os::unix::net::UnixListener::bind(runtime.join("input.sock"))?;
     listener.set_nonblocking(true)?;
     event_loop.handle().insert_source(

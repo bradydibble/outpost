@@ -2,7 +2,7 @@
 
 Uses the existing real-input Workspace journeys; no control-socket shortcuts.
 """
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_workspace_profiles_and_recovery(desktop, report):

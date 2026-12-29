@@ -1,5 +1,5 @@
 """Capabilities change actual application behavior, with an enabled control."""
-BACKEND = 'qemu-session'
+BACKEND = 'system-session'
 
 
 def test_enabled_and_root_blocked(desktop, report):

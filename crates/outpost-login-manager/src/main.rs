@@ -54,6 +54,20 @@ mod linux {
     const SMART_CARD_PAM_SERVICE: &str = "outpost-smartcard";
     const GREETER_PAM_SERVICE: &str = "outpost-greeter";
     const GREETER_USER: &str = "outpost-greeter";
+    // Set only by root's explicit command line in an opt-in test build.
+    static HEADLESS_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn headless_test() -> bool {
+        HEADLESS_TEST.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn accepts_headless_flag(argument_count: usize) -> bool {
+        cfg!(feature = "test-headless") && argument_count == 2
+    }
+
+    fn login_tty() -> &'static str {
+        if headless_test() { "" } else { "tty1" }
+    }
     const GREETER_ACCEPTED_TRANSITION_DELAY: Duration = Duration::from_millis(
         outpost_tokens::LOGIN_HANDOFF_ANIMATION_MS + outpost_tokens::LOGIN_HANDOFF_GRACE_MS,
     );
@@ -67,6 +81,9 @@ mod linux {
             return Err("OLM must run as root".into());
         }
         match std::env::args().nth(1).as_deref() {
+            Some("--test-headless") if accepts_headless_flag(std::env::args().len()) => {
+                HEADLESS_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Some("--prepare-sleep") => {
                 return outpost_login_manager::sleep::prepare().map_err(Into::into);
             }
@@ -94,7 +111,15 @@ mod linux {
         if let Some(maximum) = configuration.authentication.maximum_failed_attempts {
             validate_faillock_policy(Path::new(FAILLOCK_CONFIG_PATH), maximum)?;
         }
-        let sessions = load_system_sessions(Path::new(SESSION_DIRECTORY))?;
+        let mut sessions = load_system_sessions(Path::new(SESSION_DIRECTORY))?;
+        if headless_test() {
+            sessions.retain(|session| session.id == "outpost");
+            for session in &mut sessions {
+                session
+                    .command
+                    .extend(["--test-headless".into(), "1280x800".into()]);
+            }
+        }
         if sessions.is_empty() {
             return Err("no trusted Wayland sessions are installed".into());
         }
@@ -127,19 +152,23 @@ mod linux {
         default_session: &str,
         configuration: &LoginManagerConfiguration,
     ) -> io::Result<()> {
-        let reserved_console = reserve_user_console()
-            .map_err(|error| {
-                log_event(
-                    "branding-handoff",
-                    &format!("console=fallback error={error}"),
-                );
-                error
-            })
-            .ok();
+        let reserved_console = if headless_test() {
+            None
+        } else {
+            reserve_user_console()
+                .map_err(|error| {
+                    log_event(
+                        "branding-handoff",
+                        &format!("console=fallback error={error}"),
+                    );
+                    error
+                })
+                .ok()
+        };
         let user_tty = reserved_console
             .as_ref()
             .map(|(_, name)| name.as_str())
-            .unwrap_or("tty1");
+            .unwrap_or(login_tty());
         let handoff_token = format!(
             "{}-{}",
             std::process::id(),
@@ -150,8 +179,9 @@ mod linux {
         );
         let _ = fs::remove_file(handoff::IMAGE);
         let empty = SecretBytes::new(Vec::new()).map_err(io::Error::other)?;
-        let mut greeter_backend = PamBackend::new(GREETER_PAM_SERVICE, "tty1", "outpost-greeter")
-            .map_err(io::Error::other)?;
+        let mut greeter_backend =
+            PamBackend::new(GREETER_PAM_SERVICE, login_tty(), "outpost-greeter")
+                .map_err(io::Error::other)?;
         let greeter_login = greeter_backend
             .authenticate(GREETER_USER, &empty)
             .map_err(io::Error::other)?;
@@ -233,7 +263,7 @@ mod linux {
                 if session.id == "outpost" {
                     user_tty
                 } else {
-                    "tty1"
+                    login_tty()
                 },
                 &session.id,
             )
@@ -650,7 +680,7 @@ mod linux {
                 AuthenticationMode::Password => PAM_SERVICE,
                 AuthenticationMode::SmartCardOnly => SMART_CARD_PAM_SERVICE,
             };
-            let mut backend = PamBackend::new(pam_service, "tty1", session_id)
+            let mut backend = PamBackend::new(pam_service, login_tty(), session_id)
                 .map_err(io::Error::other)?
                 .with_selinux_transition(configuration.selinux.clone());
             let result = backend.authenticate(username, &request.password);
@@ -705,6 +735,11 @@ mod linux {
         let id = environment
             .get("XDG_SESSION_ID")
             .ok_or_else(|| io::Error::other("missing login session ID"))?;
+        // A virtual output has no VT to activate. PAM/logind still opened the
+        // real session; OLM's PID/start-time record and launcher checks remain.
+        if headless_test() {
+            return Ok(None);
+        }
         let number = environment
             .get("XDG_VTNR")
             .and_then(|s| s.parse::<u32>().ok())
@@ -904,6 +939,9 @@ mod linux {
             command.push("OUTPOST_LOGIN_HIGH_CONTRAST_LOCKED=1".into());
         }
         command.push("/usr/local/bin/outpost-compositor".into());
+        if headless_test() {
+            command.extend(["--test-headless".into(), "1280x800".into()]);
+        }
         Session {
             id: "outpost-greeter".to_owned(),
             name: "Outpost Greeter".to_owned(),
@@ -1263,6 +1301,16 @@ mod linux {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn headless_requires_explicit_test_build_and_exact_argument() {
+            assert_eq!(
+                super::accepts_headless_flag(2),
+                cfg!(feature = "test-headless")
+            );
+            assert!(!super::accepts_headless_flag(1));
+            assert!(!super::accepts_headless_flag(3));
+        }
+
         use super::*;
 
         #[test]

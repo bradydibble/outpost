@@ -1,5 +1,5 @@
 """User appearance survives a complete OLM logout/login cycle."""
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_appearance_persists_across_sessions(desktop, report):

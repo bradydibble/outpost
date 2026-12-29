@@ -363,3 +363,19 @@ argument combinations. A real local x86 QEMU qtree comparison reproduces the
 extra VGA device and confirms its removal with `-vga none`. No production code
 or test acceptance criteria change. Hosted rerun remains pending; this is not a
 claim that the full hosted GUI suite passed.
+
+## Owner correction: direct Linux CI
+
+The owner clarified that QEMU was only the macOS development environment and
+explicitly authorized restoring the original QEMU-free Actions arrangement.
+This supersedes the temporary VM-first CI checkpoint above. Implement a real
+OLM-owned seatless PAM/logind session with the existing test-only memory output,
+then reuse all 18 GUI cases through local subprocesses and actual input injection.
+No fabricated session records, launcher bypasses or isolation relaxation.
+
+Planned commits: OLM integration and shared local adapter; disposable Linux
+provisioning and Actions replacement; regression guards and verified evidence.
+Verify focused login/logout, the complete suite inside the owned Linux VM using
+only the local driver, then actual hosted Actions. Report host security mode
+truthfully: Ubuntu does not qualify Rocky SELinux or physical DRM/input hardware.
+Publication to PR #44 is authorized; merge and gate closure remain unauthorized.

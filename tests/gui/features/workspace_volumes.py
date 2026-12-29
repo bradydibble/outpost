@@ -1,5 +1,5 @@
 """Real mounted folders, app reads/writes and denied writes in both private profiles."""
-BACKEND = 'qemu-session'
+BACKEND = 'system-session'
 
 
 def test_ephemeral_read_only_and_read_write(desktop, report):

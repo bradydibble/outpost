@@ -67,19 +67,23 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
         case = getattr(self, 'case_name', '').replace('/', '-').replace('::', '-')
         return super().capture((case + '-' if case else '') + name)
 
+    def source_identity(self, root):
+        identity = {}
+        for name, command in [('head', ['rev-parse', 'HEAD']), ('status', ['status', '--short'])]:
+            identity[name] = subprocess.run(['git', '-c', 'safe.directory=' + str(root)] + command,
+                cwd=root, check=True, capture_output=True, text=True).stdout
+        diff = subprocess.run(['git', '-c', 'safe.directory=' + str(root), 'diff', 'HEAD'],
+                              cwd=root, check=True, capture_output=True).stdout
+        identity['tracked_diff_sha256'] = hashlib.sha256(diff).hexdigest()
+        return identity
+
     def evidence(self):
         root = Path(__file__).resolve().parents[2]
-        identity = {}
-        for name, command in [('head', ['git', 'rev-parse', 'HEAD']),
-                              ('status', ['git', 'status', '--short'])]:
-            identity[name] = subprocess.run(command, cwd=root, check=True,
-                                            capture_output=True, text=True).stdout
-        diff = subprocess.run(['git', 'diff', 'HEAD'], cwd=root, check=True,
-                              capture_output=True).stdout
-        identity['tracked_diff_sha256'] = hashlib.sha256(diff).hexdigest()
+        identity = self.source_identity(root)
         sources = [Path(__file__), root / 'tools/qemu/gui-workspaces.py',
                    root / 'tools/qemu/gui-observe.py', root / 'tools/gui/cases.py', root / 'tools/gui/workspace_checks.py',
                    root / 'tests/fixtures/workspace/probe.py', root / 'tests/fixtures/workspace/network_server.py']
+        sources.extend((root / 'tools/gui').glob('*.py'))
         sources.extend((root / 'tests/gui').rglob('*.py'))
         identity['harness_sha256'] = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
                                       for p in sources}
@@ -163,8 +167,8 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
         self.type('gui smoke')
         def entered_text():
             rows = json.loads(self.guest(
-                'XDG_RUNTIME_DIR=/run/user/1000 '
-                'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus '
+                f'XDG_RUNTIME_DIR=/run/user/{self.user_uid} '
+                f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.user_uid}/bus '
                 'python3 /home/outpost/src/tools/qemu/gui-observe.py editor-text'))
             return any('gui smoke' in row.get('text', '') for row in rows)
         self.wait(entered_text, 'Editor received typed text')
@@ -183,8 +187,8 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
 
     def editor_text(self):
         rows = json.loads(self.guest(
-            'XDG_RUNTIME_DIR=/run/user/1000 '
-            'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus '
+            f'XDG_RUNTIME_DIR=/run/user/{self.user_uid} '
+            f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.user_uid}/bus '
             'python3 /home/outpost/src/tools/qemu/gui-observe.py editor-text'))
         return [row['text'] for row in rows if 'text' in row and row.get('showing')]
 
@@ -386,7 +390,7 @@ os.kill(worker, signal.SIGKILL)
         self.capture('worker-crash-recovered')
 
 
-def main():
+def main(desktop_type=SessionDesktop, local=False):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('monitor', 'key', 'owner', 'artifacts'):
         parser.add_argument('--'+name)
@@ -396,7 +400,7 @@ def main():
     parser.add_argument('--launcher-sha256', help='Exact development Workspace launcher; other RPM files must verify')
     parser.add_argument('--case', action='append', default=[], help='Module or module::test_name; repeatable')
     args = parser.parse_args()
-    available = cases.discover(Path(__file__).resolve().parents[2] / 'tests/gui', 'qemu-session')
+    available = cases.discover(Path(__file__).resolve().parents[2] / 'tests/gui', 'system-session')
     try:
         selected = cases.select(available, args.case)
     except ValueError as error:
@@ -404,22 +408,23 @@ def main():
     if args.list:
         print('\n'.join(selected))
         return 0
-    if any(getattr(args, name) is None for name in ('monitor', 'key', 'port', 'owner', 'artifacts')):
-        parser.error('Execution requires --monitor --key --port --owner --artifacts')
+    required = ('owner', 'artifacts') if local else ('monitor', 'key', 'port', 'owner', 'artifacts')
+    if any(getattr(args, name) is None for name in required):
+        parser.error('Execution requires ' + ' '.join('--' + name for name in required))
     if args.olm_sha256 and not re.fullmatch('[0-9a-f]{64}', args.olm_sha256):
         parser.error('--olm-sha256 must be a lowercase SHA-256 digest')
     if args.launcher_sha256 and not re.fullmatch('[0-9a-f]{64}', args.launcher_sha256):
         parser.error('--launcher-sha256 must be a lowercase SHA-256 digest')
-    desktop = SessionDesktop(args.monitor, args.key, args.port, args.artifacts)
+    desktop = desktop_type(args.artifacts) if local else desktop_type(args.monitor, args.key, args.port, args.artifacts)
     desktop.olm_sha256 = args.olm_sha256
     desktop.launcher_sha256 = args.launcher_sha256
-    report = {'status': 'failed', 'coverage': 'full-system-gui-session', 'checks': []}
+    report = {'status': 'failed', 'coverage': 'local-headless-olm-session' if local else 'full-system-gui-session', 'checks': []}
     owned = False
     started = time.monotonic()
     try:
         marker = desktop.guest('cat /run/outpost-gui-test-owner').strip()
         if not args.owner or marker != args.owner:
-            raise RuntimeError('Refusing a VM not owned by this disposable test run')
+            raise RuntimeError('Refusing an environment not owned by this disposable test run')
         owned = True
         def expired(_signal, _frame):
             raise TimeoutError('Session GUI suite exceeded thirty-minute deadline')
@@ -433,7 +438,7 @@ def main():
         desktop.capture('initial')
         assert (desktop.width, desktop.height) == (1280, 800), (
             f'Expected 1280x800 laboratory fixture, captured {desktop.width}x{desktop.height}; '
-            'check the QEMU display device and active output')
+            'check the configured display and active output')
         cases.execute(selected, desktop, report)
         report['status'] = 'passed'
     except Exception as error:

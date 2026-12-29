@@ -2,6 +2,7 @@
 """Read native accessibility state; never invoke accessibility actions."""
 import json
 import pathlib
+import pwd
 import sys
 import gi
 
@@ -42,7 +43,8 @@ def visit(node, path, depth=0, editor=False):
 
 
 def runtime_state():
-    runtime = pathlib.Path("/run/user/1000")
+    uid = pwd.getpwnam("outpost").pw_uid
+    runtime = pathlib.Path(f"/run/user/{uid}")
     policies = {}
     for path in runtime.glob("outpost-workspace-policy-v1-*"):
         values = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
@@ -51,7 +53,7 @@ def runtime_state():
     for path in pathlib.Path("/proc").glob("[0-9]*"):
         try:
             status = dict(line.split(":", 1) for line in (path / "status").read_text().splitlines())
-            if status["Uid"].split()[0] != "1000":
+            if status["Uid"].split()[0] != str(uid):
                 continue
             processes[path.name] = {
                 "parent": status["PPid"].strip(), "name": status["Name"].strip(),

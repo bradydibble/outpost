@@ -1,3 +1,20 @@
+# PR #44 — direct Linux headless execution in progress
+
+Owner clarified and approved the original arrangement: Actions runs the full GUI
+suite directly on Linux, without QEMU or SSH. macOS uses a VM only to supply Linux.
+OLM test builds now start real seatless PAM/logind greeter and desktop sessions
+using the existing memory output, normal rendering/input and launcher authority.
+Linux compilation passes; live startup is next. The local adapter reuses all 18
+system-session cases. No production isolation or session verification bypass.
+
+Next: validate local login/logout on owned VM2226, then all cases, then replace
+Actions VM execution with the same local command and validate hosted results.
+Gate 6.9975 remains open; PR publication authorized, merge/closure unauthorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload completely with
+its reference and authoritative HDAE records after context shifts.
+
+---
+
 # PR #44 — hosted CI display fixture correction
 
 Owner authorized publication and then investigation/correction of the failed PR

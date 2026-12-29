@@ -16,6 +16,8 @@ import time
 
 
 class Desktop:
+    user_uid = 1000
+    expected_selinux = "Enforcing"
     def __init__(self, monitor, key, port, artifacts):
         self.monitor = str(monitor)
         self.artifacts = pathlib.Path(artifacts).resolve()
@@ -132,8 +134,8 @@ class Desktop:
 
     def accessible(self):
         data = json.loads(self.guest(
-            "XDG_RUNTIME_DIR=/run/user/1000 "
-            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
+            f"XDG_RUNTIME_DIR=/run/user/{self.user_uid} "
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.user_uid}/bus "
             "python3 /home/outpost/src/tools/qemu/gui-observe.py"))
         (self.artifacts / "accessibility.json").write_text(json.dumps(data, indent=2))
         return data
@@ -255,7 +257,7 @@ class Desktop:
         self.verify_installation()
         initial = self.running(self.state())
         assert set(initial) == {"1"}, "fresh GUI run must start with exactly one Workspace"
-        assert self.guest("getenforce").strip() == "Enforcing", "SELinux must remain enforcing"
+        assert self.guest("getenforce").strip() == self.expected_selinux, "SELinux mode changed"
         baseline = initial["1"]["supervisor-pid"]
         self.overview()
         self.new_workspace("Sandboxed")
@@ -273,7 +275,7 @@ class Desktop:
                                label + " creation")
             assert policy["profile"] == profile, "created wrong isolation profile"
             assert policy["network"] == "enabled", "default network was silently disabled"
-            assert policy["selinux-enforcing"] == "true", "creation disabled SELinux"
+            assert policy["selinux-enforcing"] == str(self.expected_selinux == "Enforcing").lower(), "Workspace SELinux mode differs from host"
             self.capture(profile + "-created")
             descendants = self.launch_editor("2")
             self.capture(profile + "-editor")
@@ -311,15 +313,18 @@ class Desktop:
         self.close_workspace("2", descendants, baseline)
         report["checks"].append("invalid share: visible failure, correction, root-blocked retry and cleanup")
 
+    def installation_identity_command(self):
+        return "rpm -q outpost; uname -a; sha256sum /usr/local/bin/outpost-compositor /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-network-broker; rpm -V --noconfig outpost"
+
     def evidence(self):
         commands = {
-            "identity.txt": "rpm -q outpost; uname -a; sha256sum /usr/local/bin/outpost-compositor /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-network-broker; rpm -V --noconfig outpost",
+            "identity.txt": self.installation_identity_command(),
             "journal.txt": "sudo journalctl -b --no-pager -n 1000",
             "selinux.txt": "getenforce; sudo tail -n 400 /var/log/audit/audit.log",
             "processes.txt": "ps -eo pid,ppid,stat,args",
-            "policy.txt": "cat /run/user/1000/outpost-workspace-policy-v1-* 2>/dev/null || true",
-            "windows.txt": "cat /run/user/1000/outpost-windows-v2-* 2>/dev/null || true",
-            "metrics.txt": "cat /run/user/1000/outpost-gate4-metrics 2>/dev/null || true",
+            "policy.txt": f"cat /run/user/{self.user_uid}/outpost-workspace-policy-v1-* 2>/dev/null || true",
+            "windows.txt": f"cat /run/user/{self.user_uid}/outpost-windows-v2-* 2>/dev/null || true",
+            "metrics.txt": f"cat /run/user/{self.user_uid}/outpost-gate4-metrics 2>/dev/null || true",
         }
         for name, command in commands.items():
             try:

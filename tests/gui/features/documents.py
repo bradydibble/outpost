@@ -1,5 +1,5 @@
 """Critical create/edit/copy/paste/save/close/reopen document journey."""
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_document_roundtrip(desktop, report):

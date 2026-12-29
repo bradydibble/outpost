@@ -22,7 +22,7 @@ class WorkspaceChecks:
         directory = self.guest('mktemp -d /home/outpost/gui-volume.XXXXXX').strip()
         assert re.fullmatch('/home/outpost/gui-volume[.][A-Za-z0-9]+', directory), directory
         token = uuid.uuid4().hex
-        config = {'token': token}
+        config = {'token': token, 'uid': self.user_uid}
         self.fixture_write(directory + '/input.txt', 'shared fixture ' + token)
         self.fixture_write(directory + '/config.json', json.dumps(config))
         probe = Path(__file__).resolve().parents[2] / 'tests/fixtures/workspace/probe.py'
@@ -62,7 +62,7 @@ class WorkspaceChecks:
             text = self.guest('sudo cat ' + path + ' 2>/dev/null || true')
             return json.loads(text) if text else None
         result = self.wait(read_result, 'in-Workspace application probe', timeout=30)
-        assert result['token'] == token and result['uid'] == 1000
+        assert result['token'] == token and result['uid'] == self.user_uid
         assert result['namespaces'] == state['processes'][editor]['namespaces'], 'Probe escaped the Editor Workspace'
         (self.artifacts / ('workspace-probe-' + token + '.json')).write_text(json.dumps(result, indent=2))
         current = self.state()

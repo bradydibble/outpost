@@ -2,7 +2,7 @@
 
 This case explicitly injects a process failure; login/recovery still use the GUI.
 """
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_worker_crash_recovery(desktop, report):

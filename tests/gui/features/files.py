@@ -1,5 +1,5 @@
 """Files navigates to a real directory; Workspace search filters its results."""
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_files_navigation_and_workspace_search(desktop, report):

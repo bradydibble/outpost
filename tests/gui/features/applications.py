@@ -1,5 +1,5 @@
 """Real launcher search, filtering and keyboard activation."""
-BACKEND = "qemu-session"
+BACKEND = "system-session"
 
 
 def test_search_and_launch(desktop, report):
