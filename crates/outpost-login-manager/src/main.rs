@@ -18,7 +18,7 @@ mod linux {
             fd::{AsRawFd, FromRawFd, OwnedFd},
             unix::{
                 fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-                net::{UnixListener, UnixStream},
+                net::{UnixDatagram, UnixListener, UnixStream},
             },
         },
         path::{Path, PathBuf},
@@ -39,9 +39,9 @@ mod linux {
         pam::{PamBackend, capture_exec_context, clear_exec_context, restore_exec_context},
         read_login_manager_request,
         supervisor::{
-            ACTIVE_SESSION_PATH, ActiveSession, cleanup_recorded_session,
+            ACTIVE_SESSION_PATH, ActiveSession, cleanup_ended_session, cleanup_recorded_session,
             cleanup_session_process_group, process_start_time, remove_active_session,
-            spawn_session, terminate_session, write_active_session,
+            spawn_session, terminate_recorded_process, terminate_session, write_active_session,
         },
         validate_login_background_png, write_authentication_response,
     };
@@ -458,6 +458,11 @@ mod linux {
         mut retained_greeter: Option<GreeterWorker>,
         handoff_token: &str,
     ) -> io::Result<()> {
+        // An inherited, private datagram transfers cleanup ownership even if
+        // logind kills the PAM worker before its normal teardown. CLOEXEC keeps
+        // application descendants from retaining this channel.
+        let (manager_record, worker_record) = UnixDatagram::pair()?;
+        manager_record.set_nonblocking(true)?;
         let username = login.identity().username.clone();
         let login_uid = login.identity().uid;
         let session_id = session.id.clone();
@@ -480,7 +485,8 @@ mod linux {
                 // SAFETY: no parent-side destructors may run in the fork child.
                 unsafe { libc::_exit(1) };
             }
-            let result = session_worker(session, &mut login);
+            drop(manager_record);
+            let result = session_worker(session, &mut login, &worker_record);
             if let Err(error) = &result {
                 log_event("session-worker-failed", &format!("error={error}"));
             }
@@ -493,6 +499,7 @@ mod linux {
         // unopened parent copy releases manager-side PAM storage without
         // affecting the child session lifecycle.
         drop(login);
+        drop(worker_record);
 
         let handoff_deadline = std::time::Instant::now() + Duration::from_secs(10);
         let ready_path = PathBuf::from(format!("/run/user/{login_uid}/{}", handoff::READY_NAME));
@@ -535,6 +542,26 @@ mod linux {
                 return Err(error);
             }
         }
+        loop {
+            let mut bytes = [0u8; 18];
+            match manager_record.recv(&mut bytes) {
+                Ok(17) => {
+                    let record = ActiveSession {
+                        pid: u32::from_ne_bytes(bytes[1..5].try_into().unwrap()),
+                        uid: u32::from_ne_bytes(bytes[5..9].try_into().unwrap()),
+                        start_time: u64::from_ne_bytes(bytes[9..17].try_into().unwrap()),
+                    };
+                    match bytes[0] {
+                        0 => terminate_recorded_process(&record)?,
+                        1 => cleanup_ended_session(Path::new(ACTIVE_SESSION_PATH), &record)?,
+                        _ => return Err(io::Error::other("invalid worker child kind")),
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error),
+                Ok(_) => return Err(io::Error::other("invalid worker child identity")),
+            }
+        }
         if let Some(greeter) = retained_greeter.take() {
             stop_greeter_worker(greeter)?;
         }
@@ -544,7 +571,11 @@ mod linux {
         if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
             Ok(())
         } else {
-            Err(io::Error::other("authenticated session worker failed"))
+            Err(io::Error::other(format!(
+                "authenticated session worker ended: exit={:?} signal={:?}",
+                libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status)),
+                libc::WIFSIGNALED(status).then(|| libc::WTERMSIG(status)),
+            )))
         }
     }
 
@@ -696,7 +727,21 @@ mod linux {
         Ok(Some(console))
     }
 
-    fn session_worker(session: &Session, login: &mut impl ManagedLogin) -> io::Result<()> {
+    fn register_cleanup(socket: &UnixDatagram, kind: u8, record: &ActiveSession) -> io::Result<()> {
+        let mut bytes = [0u8; 17];
+        bytes[0] = kind;
+        bytes[1..5].copy_from_slice(&record.pid.to_ne_bytes());
+        bytes[5..9].copy_from_slice(&record.uid.to_ne_bytes());
+        bytes[9..17].copy_from_slice(&record.start_time.to_ne_bytes());
+        socket.send(&bytes)?;
+        Ok(())
+    }
+
+    fn session_worker(
+        session: &Session,
+        login: &mut impl ManagedLogin,
+        manager_record: &UnixDatagram,
+    ) -> io::Result<()> {
         login.open().map_err(io::Error::other)?;
         log_event(
             "session-seat",
@@ -720,6 +765,15 @@ mod linux {
         let exec_context = capture_exec_context()?;
         clear_exec_context()?;
         let mut broker = spawn_network_broker(login.identity().uid)?;
+        register_cleanup(
+            manager_record,
+            0,
+            &ActiveSession {
+                pid: broker.id(),
+                uid: 0,
+                start_time: process_start_time(broker.id())?,
+            },
+        )?;
         if let Some(context) = &exec_context
             && let Err(error) = restore_exec_context(context)
         {
@@ -743,6 +797,7 @@ mod linux {
             uid: login.identity().uid,
             start_time: process_start_time(child.id())?,
         };
+        register_cleanup(manager_record, 1, &record)?;
         write_active_session(Path::new(ACTIVE_SESSION_PATH), &record)?;
         if let Err(error) =
             outpost_login_manager::sleep::configure_session(&record, login.identity())
