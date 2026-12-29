@@ -4,6 +4,11 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 exe=${1:?usage: test-settings-ui.sh /absolute/path/to/shell-test-executable [screenshot-directory]}
 case "$exe" in /*) ;; *) exe="$PWD/$exe" ;; esac
+# Use this checkout's assets, not an unrelated installed desktop package.
+export OUTPOST_BUNDLED_BACKGROUND_DIR="$root/design/backgrounds"
+[ -r "$OUTPOST_BUNDLED_BACKGROUND_DIR/aurora-fold.png" ] || {
+ echo 'Missing bundled wallpaper fixture: aurora-fold.png' >&2; exit 2;
+}
 scratch=$(mktemp -d /tmp/outpost-settings-review.XXXXXX)
 pid=
 cleanup() { if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi; rm -rf "$scratch"; }

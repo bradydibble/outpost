@@ -195,7 +195,8 @@ class Desktop:
         matches = [row for row in rows if row.get("name") == name
                    and row.get("showing") and row.get("enabled")
                    and row["path"][:len(root["path"])] == root["path"]
-                   and (role is None or row.get("role") == role)]
+                   and (role is None or row.get("role") in
+                        (role if isinstance(role, tuple) else (role,)))]
         return (root, matches[0]) if len(matches) == 1 else None
 
     def press(self, frame, name, role="button"):

@@ -393,3 +393,14 @@ logind user/service/type before terminating only the disposable GUI scope.
 Default/feature startup guards, endpoint ownership tests and compositor Clippy
 pass on Linux. Harness checks pass. Final combined and hosted results are pending;
 none of these partial results closes or accepts the gate.
+
+## Hosted portability and runtime optimization follow-up
+
+Owner requested fixing run 52576755802, optimizing test duration and publishing.
+Seven hosted GUI scenarios passed, then the exact switch locator rejected Ubuntu's
+`switch` role. Accept both GTK switch roles without weakening scope/ambiguity
+checks. Component tests must resolve bundled images from this checkout instead
+of assuming installed assets. Preserve all tests and add build caching keyed by
+compiler, lockfiles, architecture and lane; every invocation still runs Cargo.
+Focused local account-write denial passes in 59.83s; thumbnail test passes in
+0.06s; harness checks pass. Full hosted verification remains pending.

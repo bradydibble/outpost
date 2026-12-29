@@ -1,3 +1,26 @@
+# PR #44 — CI portability fixes and build caching
+
+Hosted run 52576755802 completed with failures, not a timeout. Seven GUI cases
+passed before GTK exposed Allow writing as role switch instead of check box.
+The locator now accepts both exact roles while rejecting ambiguous controls.
+The GTK component lane lacked installed wallpaper assets; its runner now uses
+the current checkout explicitly and fails early if the fixture is missing.
+
+Harness checks pass; the focused real Workspace account-write scenario passes
+in 59.83s on owned Rocky Linux. The thumbnail GTK test passes in 0.06s. A broader
+local component run exposed scroll-restoration timing under concurrent desktop
+load; serial verification is in progress. Ubuntu hosted rerun remains required.
+Compilation caches are keyed by job, architecture, compiler and Cargo locks,
+with source-specific saves and normal Cargo validation on every run. Coverage,
+input routing and isolation assertions are unchanged. GUI summaries show timings.
+
+Next: publish these fixes to PR #44 and inspect both hosted jobs to completion.
+Gate 6.9975 remains partial/open; publication authorized, merge/closure not.
+Active skill `.agents/skills/hdae-development/SKILL.md`; full reload with its
+reference and authoritative project/gate records required after context change.
+
+---
+
 # PR #44 — direct Linux implementation delivered; final hosted rerun pending
 
 All 18 direct-Linux GUI cases passed locally in 1019.81s. An interrupted driver

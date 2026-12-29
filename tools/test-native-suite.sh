@@ -11,6 +11,10 @@ artifacts=$(CDPATH= cd -- "$artifacts" && pwd)
 export CARGO_TARGET_DIR="$root/target/regression"
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 export RUST_BACKTRACE=1
+# Fail before compiling if this checkout is missing the real GTK test assets.
+[ -r "$root/design/backgrounds/aurora-fold.png" ] || {
+    echo 'Missing bundled wallpaper fixture: aurora-fold.png' >&2; exit 2;
+}
 # Rendering regressions exercise many frames. Optimize without disabling test
 # assertions or debug assertions, rather than filtering those regressions out.
 export CARGO_PROFILE_TEST_OPT_LEVEL=1

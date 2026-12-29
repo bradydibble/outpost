@@ -30,10 +30,12 @@ class WorkspaceChecks:
         return directory, config
 
     def set_creation_switch(self, name, enabled):
-        self.keyboard_focus('New Workspace', name, 'check box')
-        if self.control('New Workspace', name, 'check box')[1]['checked'] != enabled:
+        # GTK versions expose Switch as either the older check box or switch.
+        roles = ('switch', 'check box')
+        self.keyboard_focus('New Workspace', name, roles)
+        if self.control('New Workspace', name, roles)[1]['checked'] != enabled:
             self.key('spc')
-        self.wait(lambda: self.control('New Workspace', name, 'check box')[1]['checked'] == enabled,
+        self.wait(lambda: self.control('New Workspace', name, roles)[1]['checked'] == enabled,
                   'Workspace switch ' + name)
 
     def configure_share(self, source, writable, destination='/mnt/outpost-fixture'):

@@ -82,6 +82,30 @@ class SessionTests(unittest.TestCase):
             with patch.object(desktop, 'accessible', return_value=rows):
                 self.assertIsNone(desktop.control('Fixture', 'Open', 'button'))
 
+    def test_switch_roles_are_portable_and_ambiguity_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            frame = {'role': 'frame', 'name': 'New Workspace', 'path': [0], 'showing': True}
+            roles = ('switch', 'check box')
+            for role in roles:
+                item = {'role': role, 'name': 'Allow writing', 'path': [0, 1],
+                        'showing': True, 'enabled': True, 'focused': True, 'checked': True}
+                with patch.object(desktop, 'accessible', return_value=[frame, item]), \
+                     patch.object(desktop, 'key') as key:
+                    desktop.set_creation_switch('Allow writing', True)
+                    key.assert_not_called()
+                    def toggle(_):
+                        item['checked'] = False
+                    key.side_effect = toggle
+                    desktop.set_creation_switch('Allow writing', False)
+                    key.assert_called_once_with('spc')
+                duplicate = dict(item, role=roles[1], path=[0, 2])
+                with patch.object(desktop, 'accessible', return_value=[frame, item, duplicate]):
+                    self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))
+                for field in ('enabled', 'showing'):
+                    with patch.object(desktop, 'accessible', return_value=[frame, dict(item, **{field: False})]):
+                        self.assertIsNone(desktop.control('New Workspace', 'Allow writing', roles))
+
     def test_keyboard_focus_has_bounded_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
