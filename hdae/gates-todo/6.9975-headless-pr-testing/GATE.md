@@ -129,8 +129,10 @@ Acceptance A10: on a clean disposable VM, real GUI input demonstrates invalid
 login rejection, valid login, OLM-created session identity, usable desktop/Editor,
 GUI logout, removal of the authenticated session and return to a usable greeter.
 Preserve screenshots, bounded results and process/session observations, with
-password input redacted. This criterion is **failed** in the baseline VM: login and Editor pass,
-but logout leaves a stale session record. See [live evidence](evidence/olm-session-gui.md). Headless OLM feasibility
+password input redacted. The baseline failure and reproduction are preserved in [live evidence](evidence/olm-session-gui.md).
+The corrected development candidate passes login/Editor/logout and recovery; see
+[system harness evidence](evidence/system-harness.md). Fresh full-RPM qualification
+is still pending. Headless OLM feasibility
 and backend selection still return at Stop A before general suite expansion.
 
 ## Initial journeys
@@ -273,3 +275,13 @@ repairs until a reasonable harness exists. Execute the focused correction on
 `hdae/olm-logout-cleanup` and reusable system-test improvements here. Keep
 QEMU-free feasibility and actual Actions execution visibly unproven until run;
 no publication or gate closure is authorized.
+
+Current system-harness evidence: [working GUI module suite](evidence/system-harness.md).
+The latest authorization permits continuing bounded harness repairs; remaining
+QEMU-free/backend decisions and final acceptance remain explicit limitations.
+
+Final combined system suite: all four cases pass in 189.70 seconds on the explicit
+OLM development candidate, with SELinux Enforcing. Fast harness checks pass on
+macOS and Rocky. See durable JSON/JUnit and identity evidence. A4/A9 have working
+system-lane implementations; the complete headless/scale/hosted-CI criteria remain
+partial. Owner review pending; no automatic closure.

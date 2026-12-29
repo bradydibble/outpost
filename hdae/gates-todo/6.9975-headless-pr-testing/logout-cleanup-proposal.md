@@ -1,7 +1,9 @@
 # Proposed corrective gate: OLM logout cleanup
 
-Pending owner authorization. Proposed position: 6.9974, before final acceptance
-of the active headless-testing gate. No product correction has been implemented.
+Owner approved this correction and continued bounded harness repair. The
+authoritative correction is [Gate 6.9974](../6.9974-olm-logout-cleanup/GATE.md);
+implementation c42f36f is integrated in this branch as 40763f2. The original
+proposal below is retained for its scope and delivery decision.
 
 Goal: GUI logout returns to a usable greeter with no stale active-session record
 or surviving owned desktop processes, including when logind terminates the PAM

@@ -1,4 +1,4 @@
-# GUI regression harness — final combined verification
+# GUI regression harness — working system lane, review pending
 
 Owner authorized OLM cleanup and continued bounded harness repairs. Dedicated
 correction c42f36f is integrated as 40763f2 on hdae/headless-pr-testing. Native
@@ -6,7 +6,9 @@ Rocky OLM tests (38) and strict Clippy pass. Hidden-display real GUI checks pass
 login rejection/acceptance, Editor input/close, consecutive logout, worker SIGKILL
 and recovery (103 seconds); all Workspace profile/recovery journeys (87 seconds).
 SELinux remains enforcing. Unit/failure/locator checks: 23 pass plus harness
-contract. Combined four-case run and Linux fast-check replay are next.
+contract. Combined four-case run passes in 189.70 seconds. Linux fast-check replay passes.
+Durable evidence: gates-todo/6.9975-headless-pr-testing/evidence/system-harness.md.
+Next review: usable system harness and remaining QEMU-free/scale/Actions scope.
 
 Only OLM is a development binary in the retained disposable VM2226; an explicit
 checksum verifies it and rejects unrelated RPM changes. This is not a fresh RPM

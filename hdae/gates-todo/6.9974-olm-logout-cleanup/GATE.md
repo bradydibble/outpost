@@ -24,7 +24,7 @@ Dedicated branch `hdae/olm-logout-cleanup`, baseline main snapshot `5055983`.
 Focused signed-off implementation and evidence commits; future PR intended.
 Use harness from `hdae/headless-pr-testing`; record tested combinations.
 Owner authorized continued in-scope repair loops; final review remains required.
-No push, merge, publication or gate closure authorized. Status: implementing.
+No push, merge, publication or gate closure authorized. Status: verified development candidate; owner review pending.
 Active skill `.agents/skills/hdae-development/SKILL.md`; reload after context shift.
 
 ## Current evidence
@@ -33,3 +33,9 @@ Two consecutive GUI sessions passed before the crash regression exposed an
 orphaned broker. A parent-death signal alone did not remove that broker; replaced
 it with parent-owned pidfd cleanup and an exact-process identity regression.
 The full final GUI suite is running. No final passage claimed yet.
+
+## Verified result
+The final three-case real GUI session suite passed, including broker crash
+cleanup and subsequent login. See [verification](evidence/verification.md) and
+machine-readable result. Technical verification uses the explicit development
+binary, not a new full RPM. Owner acceptance and publication remain pending.
