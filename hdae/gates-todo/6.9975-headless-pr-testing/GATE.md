@@ -457,3 +457,14 @@ between enumeration and read, while preserving permission and parse failures.
 Two regression tests cover temporary/removal races and permission-error propagation.
 Harness checks and real account-denial/profile/recovery GUI checks pass (52.89s).
 Full hosted verification of this observer correction remains required.
+
+## Final code verification
+
+Code commit d7f1da3 passed all three jobs in
+[run 52628081219](https://github.com/gmkurtzer/outpost/actions/runs/52628081219).
+All 18 sequential GUI cases passed in 378.00s (6m18s), including the corrected
+runtime observation and failure recovery. Cached runtime build: 52s. Desktop job:
+about 8m16s; native job: about 8m27s; total feedback: about 8.5 minutes.
+Cache restore and save both succeeded. The five-minute total target remains open;
+no sharding, skipped tests or weakened assertions were used. This documentation
+checkpoint does not change the verified code. Gate remains open for owner review.

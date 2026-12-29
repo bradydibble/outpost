@@ -1,3 +1,23 @@
+# PR #44 — final optimized code verified
+
+Code commit d7f1da3 passed every job in hosted run 52628081219. All 18 GUI cases
+passed sequentially in 378.00s (6m18s). Cache restore/save succeeded; runtime
+build took 52s. Desktop job was about 8m16s, native job about 8m27s, and total
+feedback about 8.5 minutes. Five-minute total feedback is still unmet.
+
+The snapshot race fix passed its regression tests and the complete hosted suite.
+No tests were removed, sessions bypassed, assertions weakened or runners added.
+PR #44 contains the optimization and evidence; publication is authorized, merge
+and gate closure are not. Gate 6.9975 remains partial/open for owner review and
+its recorded qualification/performance limits. This final checkpoint changes
+documentation only; its automatic rerun is separate from the verified code run.
+
+Next: owner review of the measured result and remaining five-minute target.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload completely after
+context change with its reference and authoritative project/gate records.
+
+---
+
 # PR #44 — cache-backed run exposed a snapshot race
 
 The optimized full hosted suite passed at 25819ed (run 52623880622), GUI 401.12s.
