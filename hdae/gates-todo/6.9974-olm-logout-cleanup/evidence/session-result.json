@@ -1,0 +1,29 @@
+{
+  "status": "passed",
+  "coverage": "full-system-gui-session",
+  "checks": [
+    "GUI rejected wrong password and accepted valid login",
+    "Editor launched and closed through GUI input",
+    "GUI logout returned to greeter and cleaned session descendants",
+    "Second consecutive GUI login/logout passed",
+    "Worker SIGKILL cleaned its session and a new GUI login succeeded"
+  ],
+  "cases": [
+    {
+      "name": "features/session::test_login_desktop_logout",
+      "status": "passed",
+      "duration_seconds": 31.532151209
+    },
+    {
+      "name": "features/session::test_second_login_logout",
+      "status": "passed",
+      "duration_seconds": 24.690090624999996
+    },
+    {
+      "name": "regressions/worker_exit::test_worker_crash_recovery",
+      "status": "passed",
+      "duration_seconds": 44.975880042
+    }
+  ],
+  "duration_seconds": 102.640411208
+}

@@ -1,0 +1,163 @@
+name: Desktop regression tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: gui-harness-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  harness-unit:
+    name: Harness and locator unit checks (no desktop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Record tested source
+        run: git rev-parse HEAD
+      - name: Verify harness failure guards and module discovery
+        run: make test-e2e-harness
+      - name: State coverage
+        if: always()
+        run: |
+          printf '%s\n' 'This job tests harness/locator logic, not the desktop GUI.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'Real OLM and Workspace GUI coverage runs directly on Linux with Outpost memory output.' >> "$GITHUB_STEP_SUMMARY"
+
+  desktop-system:
+    name: Headless Linux desktop critical paths
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      OUTPOST_TEST_DISPOSABLE: 'yes'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Identify Rust cache compatibility
+        id: rust-cache-key
+        run: echo "compiler=$(rustc -vV | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cache/apt
+            target/headless
+          key: outpost-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.rust-cache-key.outputs.compiler }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            outpost-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.rust-cache-key.outputs.compiler }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-
+      - name: Install Linux build and runtime dependencies
+        run: sudo OUTPOST_TEST_DISPOSABLE=yes sh tools/gui/install-ubuntu-deps.sh
+      - name: Build runtime with explicit memory output support
+        run: |
+          mkdir -p test-results
+          git rev-parse HEAD > test-results/source.txt
+          rustc --version > test-results/toolchain.txt
+          sh tools/gui/build-local-session.sh 2>&1 | tee test-results/build.log
+      - name: Install the complete runtime in this disposable runner
+        run: sudo OUTPOST_TEST_DISPOSABLE=yes sh tools/gui/install-local-session.sh
+      - name: Exercise real OLM and Workspaces directly on Linux
+        run: sudo OUTPOST_TEST_DISPOSABLE=yes sh tools/gui/run-local-session.sh "$PWD/test-results/gui" 2>&1 | tee test-results/gui.log
+      - name: Summarize GUI results
+        if: always()
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          path = Path('test-results/gui/result.json')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('Real OLM/PAM/logind and Workspace GUI journeys run directly on Linux using Outpost memory output. No QEMU, SSH, physical display or GPU.\n\n')
+              summary.write('Ubuntu native security is exercised; Rocky SELinux and physical hardware remain separate qualification.\n\n')
+              if path.exists():
+                  report = json.loads(path.read_text())
+                  summary.write('GUI suite: **' + report['status'] + '**\n\n')
+                  for case in report.get('cases', []):
+                      summary.write('- ' + case['name'] + ': ' + case['status'] + ' (' + str(round(case.get('duration_seconds', 0), 1)) + 's)\n')
+              else:
+                  summary.write('No completed GUI report. Inspect retained build and runtime logs.\n')
+          PYTHON
+      - name: Make root-owned test evidence readable
+        if: always()
+        run: sudo chmod -R a+rX test-results || true
+      # Preserve successful compilation even when a subsequent test fails.
+      # Cargo still rebuilds/checks every target against the current checkout.
+      - name: Save Rust build cache
+        if: ${{ !cancelled() && steps.rust-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cache/apt
+            target/headless
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Retain reports and failure evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: test-results/
+
+  native-components:
+    name: Native model and GTK component checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      OUTPOST_TEST_DISPOSABLE: 'yes'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Identify Rust cache compatibility
+        id: rust-cache-key
+        run: echo "compiler=$(rustc -vV | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cache/apt
+            target/regression
+          key: outpost-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.rust-cache-key.outputs.compiler }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            outpost-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.rust-cache-key.outputs.compiler }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-
+      - name: Install Linux dependencies
+        run: sudo OUTPOST_TEST_DISPOSABLE=yes sh tools/gui/install-ubuntu-deps.sh
+      - name: Native model, offline Flatpak and isolated GTK tests
+        run: sh tools/test-native-suite.sh "$PWD/test-results/native"
+      # Preserve successful compilation even when a subsequent test fails.
+      # Cargo still rebuilds/checks every target against the current checkout.
+      - name: Save Rust build cache
+        if: ${{ !cancelled() && steps.rust-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cache/apt
+            target/regression
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Retain component test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-components-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: test-results/

@@ -9,6 +9,7 @@ import json
 import pathlib
 import socket
 import signal
+import shlex
 import subprocess
 import struct
 import zlib
@@ -16,6 +17,8 @@ import time
 
 
 class Desktop:
+    user_uid = 1000
+    expected_selinux = "Enforcing"
     def __init__(self, monitor, key, port, artifacts):
         self.monitor = str(monitor)
         self.artifacts = pathlib.Path(artifacts).resolve()
@@ -130,11 +133,12 @@ class Desktop:
     def state(self):
         return json.loads(self.guest("sudo python3 /home/outpost/src/tools/qemu/gui-observe.py state"))
 
-    def accessible(self):
+    def accessible(self, frame=None):
+        selector = '' if frame is None else ' frame ' + shlex.quote(frame)
         data = json.loads(self.guest(
-            "XDG_RUNTIME_DIR=/run/user/1000 "
-            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
-            "python3 /home/outpost/src/tools/qemu/gui-observe.py"))
+            f"XDG_RUNTIME_DIR=/run/user/{self.user_uid} "
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.user_uid}/bus "
+            "python3 /home/outpost/src/tools/qemu/gui-observe.py" + selector))
         (self.artifacts / "accessibility.json").write_text(json.dumps(data, indent=2))
         return data
 
@@ -184,7 +188,7 @@ class Desktop:
         return descendants
 
     def control(self, frame, name, role=None):
-        rows = self.accessible()
+        rows = self.accessible(frame)
         frames = [row for row in rows if row.get("role") == "frame"
                   and row.get("name") == frame and row.get("showing")]
         if len(frames) != 1:
@@ -193,8 +197,9 @@ class Desktop:
         matches = [row for row in rows if row.get("name") == name
                    and row.get("showing") and row.get("enabled")
                    and row["path"][:len(root["path"])] == root["path"]
-                   and (role is None or row.get("role") == role)]
-        return (root, matches[0]) if matches else None
+                   and (role is None or row.get("role") in
+                        (role if isinstance(role, tuple) else (role,)))]
+        return (root, matches[0]) if len(matches) == 1 else None
 
     def press(self, frame, name, role="button"):
         root, item = self.wait(lambda: self.control(frame, name, role),
@@ -220,6 +225,12 @@ class Desktop:
         time.sleep(.7)  # Complete the production Overview transition before clicking.
 
     def launch_editor(self, workspace):
+        # The launcher can publish its policy before GTK removes the modal.
+        # Shortcuts sent under that modal correctly go to the dialog instead.
+        self.wait(lambda: not self.state()['creation_pending'], 'Workspace creation completed')
+        self.wait(lambda: not any(row.get('role') == 'frame' and row.get('name') == 'New Workspace'
+                                 and row.get('showing') for row in self.accessible()),
+                  'Workspace creation dialog dismissed')
         self.key("ctrl-" + workspace)
         self.wait(lambda: "view=work" in self.state()["metrics"], "Workspace view")
         time.sleep(.7)
@@ -247,12 +258,15 @@ class Desktop:
         assert self.running(self.state())["1"]["supervisor-pid"] == baseline, (
             "closing the test Workspace disturbed the initial Workspace")
 
+    def verify_installation(self):
+        self.guest("rpm -V --noconfig outpost")
+
     def journeys(self, report):
         assert (self.width, self.height) == (1280, 800), "expected 1280x800 GUI fixture"
-        self.guest("rpm -V --noconfig outpost")
+        self.verify_installation()
         initial = self.running(self.state())
         assert set(initial) == {"1"}, "fresh GUI run must start with exactly one Workspace"
-        assert self.guest("getenforce").strip() == "Enforcing", "SELinux must remain enforcing"
+        assert self.guest("getenforce").strip() == self.expected_selinux, "SELinux mode changed"
         baseline = initial["1"]["supervisor-pid"]
         self.overview()
         self.new_workspace("Sandboxed")
@@ -270,7 +284,7 @@ class Desktop:
                                label + " creation")
             assert policy["profile"] == profile, "created wrong isolation profile"
             assert policy["network"] == "enabled", "default network was silently disabled"
-            assert policy["selinux-enforcing"] == "true", "creation disabled SELinux"
+            assert policy["selinux-enforcing"] == str(self.expected_selinux == "Enforcing").lower(), "Workspace SELinux mode differs from host"
             self.capture(profile + "-created")
             descendants = self.launch_editor("2")
             self.capture(profile + "-editor")
@@ -296,9 +310,9 @@ class Desktop:
         self.press("New Workspace", "Back")
         self.press("New Workspace", "Capabilities")
         root_label = "Permits authenticated sudo within this Workspace's isolation boundary."
-        self.wait(lambda: self.control("New Workspace", root_label, "check box"), "root switch")
+        self.wait(lambda: self.control("New Workspace", root_label, ("switch", "check box")), "root switch")
         self.click(984, 248)  # GTK reports content bounds without this row's CSS padding.
-        self.wait(lambda: not self.control("New Workspace", root_label, "check box")[1]["checked"],
+        self.wait(lambda: not self.control("New Workspace", root_label, ("switch", "check box"))[1]["checked"],
                   "root switch disabled")
         self.press("New Workspace", "Create Workspace")
         policy = self.wait(lambda: self.running(self.state()).get("2"), "corrected creation retry")
@@ -308,15 +322,18 @@ class Desktop:
         self.close_workspace("2", descendants, baseline)
         report["checks"].append("invalid share: visible failure, correction, root-blocked retry and cleanup")
 
+    def installation_identity_command(self):
+        return "rpm -q outpost; uname -a; sha256sum /usr/local/bin/outpost-compositor /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-network-broker; rpm -V --noconfig outpost"
+
     def evidence(self):
         commands = {
-            "identity.txt": "rpm -q outpost; uname -a; sha256sum /usr/local/bin/outpost-compositor /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-network-broker; rpm -V --noconfig outpost",
+            "identity.txt": self.installation_identity_command(),
             "journal.txt": "sudo journalctl -b --no-pager -n 1000",
             "selinux.txt": "getenforce; sudo tail -n 400 /var/log/audit/audit.log",
             "processes.txt": "ps -eo pid,ppid,stat,args",
-            "policy.txt": "cat /run/user/1000/outpost-workspace-policy-v1-* 2>/dev/null || true",
-            "windows.txt": "cat /run/user/1000/outpost-windows-v2-* 2>/dev/null || true",
-            "metrics.txt": "cat /run/user/1000/outpost-gate4-metrics 2>/dev/null || true",
+            "policy.txt": f"cat /run/user/{self.user_uid}/outpost-workspace-policy-v1-* 2>/dev/null || true",
+            "windows.txt": f"cat /run/user/{self.user_uid}/outpost-windows-v2-* 2>/dev/null || true",
+            "metrics.txt": f"cat /run/user/{self.user_uid}/outpost-gate4-metrics 2>/dev/null || true",
         }
         for name, command in commands.items():
             try:

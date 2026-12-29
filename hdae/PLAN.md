@@ -183,3 +183,18 @@ The 6.975 host-to-Workspace investigation used the wrong threat-model assumption
 it is stopped and no longer blocks Flatpak. Preserve its record as superseded,
 not as a passed security gate. Continue 6.98 B with Workspace-to-host confinement
 and the approved default-on, administrator-restrictable FUSE capability.
+
+
+## Proposed headless PR feedback lane
+
+[Headless PR regression and end-to-end testing](gates-todo/6.9975-headless-pr-testing/GATE.md)
+builds on the merged Workspace GUI regressions. The proposed default PR lane
+runs the actual desktop headlessly on Linux without QEMU. GTK component tests
+remain separately labeled. Backend feasibility and coverage require owner review
+before suite expansion, followed by final acceptance of actual Actions evidence.
+
+This proposal does not replace the universal Rocky system/hardware evidence
+contract above. Backend changes still run the existing Rocky GUI suite; headless
+checks do not establish login, SELinux, physical-device or unsupported isolation
+coverage. Approval of this gate would authorize the additional CI lane, not removal
+of those checks. The gate owns its scope, tasks and pending delivery decisions.

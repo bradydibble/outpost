@@ -1,0 +1,206 @@
+{
+  "result": {
+    "status": "passed",
+    "coverage": "local-headless-olm-session",
+    "checks": [
+      "Application search excludes nonmatches and launches Editor through keyboard input",
+      "Editor clipboard and disk save/reopen roundtrip through real input",
+      "Files listed the fixture directory and Workspace search filtered application results",
+      "Lock rejects wrong password and unlock restores the same usable session",
+      "GUI rejected wrong password and accepted valid login",
+      "Editor launched and closed through GUI input",
+      "GUI logout returned to greeter and cleaned session descendants",
+      "Second consecutive GUI login/logout passed",
+      "Workspace appearance saved through GUI and remained selected after a new session",
+      "GUI capability behavior: accounts denied",
+      "GUI capability behavior: camera, microphone, usb, fuse denied",
+      "GUI capability behavior: all enabled positive control",
+      "GUI capability behavior: root denied",
+      "GUI capability behavior: network denied",
+      "GUI capability behavior: configuration denied",
+      "GUI capability behavior: packages denied",
+      "Ephemeral RO share allowed read and rejected write with EROFS",
+      "Ephemeral RW share persisted the application write",
+      "Sandboxed RO share allowed read and rejected write with EROFS",
+      "Sandboxed RW share persisted the application write",
+      "cancel leaves initial Workspace unchanged",
+      "Host Access: create, Editor domain, Overview, close, cleanup",
+      "Sandboxed: create, Editor domain, Overview, close, cleanup",
+      "Ephemeral: create, Editor domain, Overview, close, cleanup",
+      "invalid share: visible failure, correction, root-blocked retry and cleanup",
+      "Worker SIGKILL cleaned its session and a new GUI login succeeded",
+      "Mount setup failure cleaned up, retained the dialog and recovered after destination correction"
+    ],
+    "cases": [
+      {
+        "name": "features/applications::test_search_and_launch",
+        "status": "passed",
+        "duration_seconds": 14.835371054999996
+      },
+      {
+        "name": "features/documents::test_document_roundtrip",
+        "status": "passed",
+        "duration_seconds": 17.487830891001067
+      },
+      {
+        "name": "features/files::test_files_navigation_and_workspace_search",
+        "status": "passed",
+        "duration_seconds": 14.380669754998962
+      },
+      {
+        "name": "features/session::test_lock_rejects_wrong_password_and_restores_session",
+        "status": "passed",
+        "duration_seconds": 15.46458211099889
+      },
+      {
+        "name": "features/session::test_login_desktop_logout",
+        "status": "passed",
+        "duration_seconds": 14.400231996998627
+      },
+      {
+        "name": "features/session::test_second_login_logout",
+        "status": "passed",
+        "duration_seconds": 9.961847353002668
+      },
+      {
+        "name": "features/settings::test_appearance_persists_across_sessions",
+        "status": "passed",
+        "duration_seconds": 24.496711118998064
+      },
+      {
+        "name": "features/workspace_capabilities::test_account_write_denied",
+        "status": "passed",
+        "duration_seconds": 19.857466417997784
+      },
+      {
+        "name": "features/workspace_capabilities::test_device_and_document_mount_denials",
+        "status": "passed",
+        "duration_seconds": 22.057006130002264
+      },
+      {
+        "name": "features/workspace_capabilities::test_enabled_and_root_blocked",
+        "status": "passed",
+        "duration_seconds": 29.049984870001936
+      },
+      {
+        "name": "features/workspace_capabilities::test_network_connection_denied",
+        "status": "passed",
+        "duration_seconds": 19.88241931399898
+      },
+      {
+        "name": "features/workspace_capabilities::test_system_configuration_write_denied",
+        "status": "passed",
+        "duration_seconds": 20.731660367997392
+      },
+      {
+        "name": "features/workspace_capabilities::test_system_software_write_denied",
+        "status": "passed",
+        "duration_seconds": 20.17783372899794
+      },
+      {
+        "name": "features/workspace_volumes::test_ephemeral_read_only_and_read_write",
+        "status": "passed",
+        "duration_seconds": 27.628369791000296
+      },
+      {
+        "name": "features/workspace_volumes::test_sandboxed_read_only_and_read_write",
+        "status": "passed",
+        "duration_seconds": 27.534812367000995
+      },
+      {
+        "name": "features/workspaces::test_workspace_profiles_and_recovery",
+        "status": "passed",
+        "duration_seconds": 32.10160847599764
+      },
+      {
+        "name": "regressions/worker_exit::test_worker_crash_recovery",
+        "status": "passed",
+        "duration_seconds": 18.574080441998376
+      },
+      {
+        "name": "regressions/workspace_mount_failure::test_mount_setup_failure_and_retry",
+        "status": "passed",
+        "duration_seconds": 19.479056643998774
+      }
+    ],
+    "duration_seconds": 368.4462315009987
+  },
+  "timings": {
+    "guest": {
+      "calls": 1425,
+      "seconds": 129.6687976289977
+    },
+    "capture": {
+      "calls": 147,
+      "seconds": 7.227743346000352
+    },
+    "greeter_controls": {
+      "calls": 380,
+      "seconds": 36.28749891397456
+    },
+    "click": {
+      "calls": 258,
+      "seconds": 1.4286296799655247
+    },
+    "key": {
+      "calls": 2203,
+      "seconds": 0.9468019820196787
+    },
+    "type": {
+      "calls": 90,
+      "seconds": 0.38419547700323164
+    },
+    "accessible": {
+      "calls": 772,
+      "seconds": 89.90293774501697
+    },
+    "login": {
+      "calls": 20,
+      "seconds": 144.88972509200175
+    },
+    "state": {
+      "calls": 371,
+      "seconds": 1.8627258499764139
+    },
+    "logout": {
+      "calls": 19,
+      "seconds": 57.17634422599076
+    }
+  },
+  "harness_sha256": {
+    "tools/qemu/gui-session.py": "ca63b631f27c3f0dcde362a8decc9510859ec93c98ecdaebc5c6e0cf55e01e23",
+    "tools/qemu/gui-workspaces.py": "88820e192e45b8435a54970089ca99b0b3bc5b7f1cb1ad412b8d40ea97167e30",
+    "tools/qemu/gui-observe.py": "ae09402ec815a9933c2b633dde011900d0c5e488b1990223fe029f23f94ffd26",
+    "tools/gui/cases.py": "29239da98bfee1d180dda2ab59b8ce11d21541b5637a46d4bae02cb16812885a",
+    "tools/gui/workspace_checks.py": "b1e20be567f633f1ef3cbf6e646eb350c2e4fcb75efdde3436ef91ec27449462",
+    "tests/fixtures/workspace/probe.py": "b0cdca7f77d702b15ac4740ebf519df575e6b7cd91026d16b3d92daa50bb47f9",
+    "tests/fixtures/workspace/network_server.py": "1f0b63eae6c25155b39de18bd171c33567e2773bf41d3883a95034eb01f19739",
+    "tools/gui/atspi.py": "f67d5ba0149c42cf95500faf2980b6b3be0c84c30291d7ff597de9e417306843",
+    "tools/gui/controls.py": "9dfaa40489ee7b6d5077fa11c8ef84a3f110e4e0a9c8ee6b8770303f7b245a36",
+    "tools/gui/test_controls.py": "cc58b8a1e3c47b2dbec82379d7ee2413bfc25ec86bb7585e36f5e50b2d731181",
+    "tools/gui/memory_backend.py": "9c057ce5a05b8c2538ccbd40acecf65a108c0bc57d38b14250918d3abf3422a0",
+    "tools/gui/probe.py": "30ab489f23716a2750b0125c77999cea2e5201029a5560ccbef7bc6ae0766ff5",
+    "tools/gui/test_cases.py": "70b5bfdb3932af6e1c7714a7fab3083c6d9006db5533dfe9cba37f615e5fbd13",
+    "tools/gui/local_session.py": "6c488d883f05aca94af8557288d5fc2b4ec30b52b07eeea8d1c6a562f179bfcc",
+    "tools/gui/test_local_session.py": "199faf09850492b8dfea2bc5e2abbd7ac2205a021d92f47fca15b89a82b84579",
+    "tools/gui/cleanup_local_session.py": "a17372b77f137afacafbe1998c94b5a45a971fc56b0dccd32955cbe58b2afdfa",
+    "tools/gui/install_staged.py": "389262c97afbdfe8d53b3828cbf33416079ac7e94da3cf114193df9beaedd5cd",
+    "tools/gui/prepare_runner_environment.py": "41a8960d9d13d5478d36a28ce069471578005204f86d1a3d0c6b3e9ef8726b2f",
+    "tools/gui/timing.py": "570629a17402849e9cdc35134cf5da6bf23c176a17612cc678719358d7ca3dc8",
+    "tools/gui/test_timing.py": "473db5eb8957156bc29ace825a1d5f94c6c94b27f7b4a5da20bfba8964649a86",
+    "tools/gui/prepare_runner_resolver.py": "25e542c184ccc4d192681f2c1653b18f5d3aa21cb61bc2cb5ee9ed27e6c093e6",
+    "tools/gui/runtime_state.py": "a567b980af34e931e5d72890b1c26032b8e22a258ffca121c9f902131330ddec",
+    "tools/gui/test_runner_resolver.py": "6b43c24a1b0db581a06839d8f0ce3c96e4a3c08a59fdee2a88b9a966b4643a2f",
+    "tests/gui/features/applications.py": "5bf6f532f46df91115131443c961a0166fbc695fb627121374a81a9cfd13fc66",
+    "tests/gui/features/applications_smoke.py": "c482396cc605307c029f7d9a59dc1fb86ccb1125090e4735359350e2b1e3d983",
+    "tests/gui/features/documents.py": "9ec99696a1a66e7e3e1887f96cb15ab27502b2e111e27ba79c68e1c294f84772",
+    "tests/gui/features/files.py": "60fe02f7533a365fb7a214d7b695074bcbb6fe1d0dd3da1f67072573e2f08917",
+    "tests/gui/features/session.py": "b98db55311b55c1a37c3d5104bf7ac2a1121e2c7072629507db2dfa1f56161a0",
+    "tests/gui/features/settings.py": "83c72b3385bf87b83e6eb646005e2a9a6e14c9fdba92d6241d58e0be75b0597a",
+    "tests/gui/features/workspace_capabilities.py": "d00836485ebff8170e2eafce7e8eef786350353f3ca3d109e100b91a2bdf0299",
+    "tests/gui/features/workspace_volumes.py": "0ba12ce4bedde8588db6339ae6bbfda567b0864dc13e9b4a42e315844a81fdee",
+    "tests/gui/features/workspaces.py": "4eff9a8a62de224a736b7f97d87357e7aaf762f960780b94feee6ec9b43ae648",
+    "tests/gui/regressions/worker_exit.py": "e92369d2bcd0dd236291ee3796f76c7fbf0614873cfee5758799dd42bd2fde71",
+    "tests/gui/regressions/workspace_mount_failure.py": "3ded7dc531c6f88c8858515d46ea31428da1e2a38e4d628e1d121fc5ad3f5af4"
+  }
+}

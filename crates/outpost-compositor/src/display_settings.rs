@@ -131,6 +131,8 @@ impl State {
             let c = self
                 .output
                 .device
+                .as_ref()
+                .ok_or("Physical display unavailable")?
                 .get_connector(head.connector, false)
                 .map_err(|e| e.to_string())?;
             let screen = Screen {
@@ -190,6 +192,8 @@ impl State {
                     let c = self
                         .output
                         .device
+                        .as_ref()
+                        .ok_or("Physical display unavailable")?
                         .get_connector(head.connector, false)
                         .map_err(|e| e.to_string())?;
                     if !c.modes().iter().any(|m| mode_key(m) == item.mode) {
@@ -211,7 +215,12 @@ impl State {
                     .output
                     .heads
                     .iter()
-                    .find(|h| h.link_bad(&self.output.device) == Some(true))
+                    .find(|h| {
+                        self.output
+                            .device
+                            .as_ref()
+                            .is_some_and(|device| h.link_bad(device) == Some(true))
+                    })
                     .map(|h| h.name.as_str());
                 if let Err(error) = self.display_settings.check_trial_links(failed) {
                     self.next_probe = Instant::now();

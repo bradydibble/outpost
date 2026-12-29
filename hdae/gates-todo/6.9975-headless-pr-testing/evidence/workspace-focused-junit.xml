@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="full-system-gui-session" tests="2" failures="0"><testcase name="features/workspace_capabilities::test_account_write_denied" time="74.574913125" /><testcase name="regressions/workspace_mount_failure::test_mount_setup_failure_and_retry" time="78.672330625" /></testsuite>

@@ -1525,11 +1525,15 @@ Recommended applications:\n\
         let editor = path_command_for(PathApplication::Editor, Path::new("/tmp/note.md"));
         assert_eq!(editor.get_program(), "outpost-editor");
         let profile = firefox_profile(3, false, 8);
-        assert_eq!(profile, "/run/user/1000/outpost-firefox-workspace-3");
+        let runtime = outpost_tokens::runtime_dir();
+        assert_eq!(
+            Path::new(&profile),
+            runtime.join("outpost-firefox-workspace-3")
+        );
         let private_profile = firefox_profile(3, true, 8);
         assert_eq!(
-            private_profile,
-            "/run/user/1000/outpost-firefox-workspace-3-8"
+            Path::new(&private_profile),
+            runtime.join("outpost-firefox-workspace-3-8")
         );
     }
 
