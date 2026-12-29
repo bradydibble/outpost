@@ -47,6 +47,24 @@ class SessionTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
                     desktop.verify_installation()
 
+    def test_ambiguous_native_control_is_not_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            rows = [{'role': 'frame', 'name': 'Fixture', 'path': [0], 'showing': True}]
+            rows += [{'role': 'button', 'name': 'Open', 'path': [0, i],
+                      'showing': True, 'enabled': True} for i in (0, 1)]
+            with patch.object(desktop, 'accessible', return_value=rows):
+                self.assertIsNone(desktop.control('Fixture', 'Open', 'button'))
+
+    def test_keyboard_focus_has_bounded_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            with patch.object(desktop, 'control', return_value=None), \
+                 patch.object(desktop, 'key') as key:
+                with self.assertRaisesRegex(AssertionError, 'cannot reach'):
+                    desktop.keyboard_focus('Fixture', 'Missing')
+                self.assertEqual(key.call_count, 40)
+
     def test_missing_owner_does_not_touch_gui_or_collect_guest_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch('sys.argv', ['gui-session.py', '--monitor', 'unused', '--key', 'unused',

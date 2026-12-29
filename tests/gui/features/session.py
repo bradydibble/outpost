@@ -17,3 +17,11 @@ def test_second_login_logout(desktop, report):
     desktop.login()
     desktop.logout()
     report['checks'].append('Second consecutive GUI login/logout passed')
+
+
+def test_lock_rejects_wrong_password_and_restores_session(desktop, report):
+    desktop.login()
+    desktop.lock_unlock()
+    desktop.editor()
+    desktop.logout()
+    report['checks'].append('Lock rejects wrong password and unlock restores the same usable session')

@@ -35,6 +35,8 @@ if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/interaction"; fi
 "$exe" panel_tests::rail_buttons_open_and_switch_popovers --ignored --nocapture
 "$exe" panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture
 "$exe" panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
+"$exe" panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
+"$exe" applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
 for variant in compact standard hidpi; do
  case "$variant" in compact) width=800; height=600; scale=1;; standard) width=1000; height=700; scale=1;; hidpi) width=1000; height=700; scale=2;; esac
  export XDG_CONFIG_HOME="$scratch/config-$variant"

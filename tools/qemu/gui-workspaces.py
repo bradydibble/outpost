@@ -194,7 +194,7 @@ class Desktop:
                    and row.get("showing") and row.get("enabled")
                    and row["path"][:len(root["path"])] == root["path"]
                    and (role is None or row.get("role") == role)]
-        return (root, matches[0]) if matches else None
+        return (root, matches[0]) if len(matches) == 1 else None
 
     def press(self, frame, name, role="button"):
         root, item = self.wait(lambda: self.control(frame, name, role),

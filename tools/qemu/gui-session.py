@@ -173,6 +173,100 @@ class SessionDesktop(workspace_gui.Desktop):
         self.wait(lambda: 'outpost-editor' not in self.state()['windows'].get('outpost-windows-v2-1', ''),
                   'Editor window closed')
 
+    def editor_text(self):
+        rows = json.loads(self.guest(
+            'XDG_RUNTIME_DIR=/run/user/1000 '
+            'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus '
+            'python3 /home/outpost/src/tools/qemu/gui-observe.py editor-text'))
+        return [row['text'] for row in rows if 'text' in row and row.get('showing')]
+
+    def close_editor(self):
+        root, close = self.wait(lambda: self.control('Outpost Editor', 'Close', 'button'),
+                                'Editor close button')
+        _, _, width, height = root['bounds']
+        x, y, w, h = close['bounds']
+        self.click((self.width-width)/2+x+w/2, (self.height-56-height)/2+y+h/2)
+        self.wait(lambda: 'outpost-editor' not in self.state()['windows'].get('outpost-windows-v2-1', ''),
+                  'Editor closed')
+
+    def document_roundtrip(self):
+        # SSH creates only an empty fixture directory; GUI writes and reopens the file.
+        directory = self.guest('mktemp -d /home/outpost/gui-document.XXXXXX').strip()
+        assert re.fullmatch('/home/outpost/gui-document[.][A-Za-z0-9]+', directory)
+        path = directory + '/document.txt'
+        self.launch_editor('1')
+        self.type('critical path document')
+        self.wait(lambda: 'critical path document' in self.editor_text(), 'typed document')
+        self.key('ctrl-a')
+        self.key('ctrl-c')
+        self.key('backspace')
+        self.wait(lambda: '' in self.editor_text(), 'selected text deleted')
+        self.key('ctrl-v')
+        self.wait(lambda: 'critical path document' in self.editor_text(), 'clipboard restored text')
+        self.key('ctrl-s')
+        self.wait(lambda: any(r.get('name') == 'Name' and r.get('role') == 'text'
+                             and r.get('focused') for r in self.accessible()), 'Save filename field')
+        self.key('ctrl-a')
+        self.type(path)
+        self.key('ret')
+        self.wait(lambda: self.guest('cat ' + path + ' 2>/dev/null || true').strip()
+                  == 'critical path document', 'GUI saved exact document')
+        self.capture('document-saved')
+        self.close_editor()
+        self.launch_editor('1')
+        self.key('ctrl-o')
+        self.wait(lambda: any(r.get('role') in ('dialog', 'file chooser') and r.get('showing')
+                             for r in self.accessible()), 'Open dialog')
+        self.key('ctrl-l')
+        self.type(path)
+        self.key('ret')
+        self.wait(lambda: 'critical path document' in self.editor_text(), 'reopened document')
+        self.capture('document-reopened')
+        self.close_editor()
+
+    def keyboard_focus(self, frame, name, role='button'):
+        for _ in range(40):
+            match = self.control(frame, name, role)
+            if match and match[1].get('focused'):
+                return
+            self.key('tab')
+        raise AssertionError('Keyboard cannot reach ' + frame + ': ' + name)
+
+    def application_search(self):
+        self.key('ctrl-1')
+        self.click(74, 766)
+        frame = 'Outpost Shell Workspace 1'
+        self.wait(lambda: self.control(frame, 'Favorites', 'button'), 'Applications panel')
+        self.keyboard_focus(frame, '', 'entry')
+        self.type('zzzz-no-such-application')
+        self.wait(lambda: not self.control(frame, 'Editor', 'button'), 'search removes nonmatches')
+        self.key('ctrl-a')
+        self.type('editor')
+        self.wait(lambda: self.control(frame, 'Editor', 'button'), 'Editor search result')
+        assert not self.control(frame, 'Terminal', 'button'), 'Search retained an unrelated app'
+        self.capture('application-search')
+        self.keyboard_focus(frame, 'Editor')
+        self.key('ret')
+        self.wait(lambda: self.application_domain(self.state(), '1'), 'searched app launched')
+        self.close_editor()
+
+    def lock_unlock(self):
+        record = self.session_record()
+        self.key('meta_l-l')
+        self.wait(lambda: self.control('Outpost Login', 'Session locked', 'label'), 'lock screen')
+        assert self.session_record() == record, 'Lock replaced the session'
+        self.password('incorrect-test-password')
+        self.key('ret')
+        self.wait(lambda: self.control('Outpost Login', 'That sign-in could not be completed.', 'label'),
+                  'wrong unlock password rejected', timeout=30)
+        self.capture('unlock-rejected')
+        self.password('outpost')
+        self.key('ret')
+        self.wait(lambda: not self.control('Outpost Login', 'Session locked', 'label'),
+                  'lock screen dismissed', timeout=30)
+        assert self.session_record() == record, 'Unlock replaced the session'
+        self.capture('unlocked')
+
     def logout(self):
         state = self.state()
         root = dict(line.split('=', 1) for line in self.authenticated_record.splitlines() if '=' in line)['pid']
