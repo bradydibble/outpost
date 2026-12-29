@@ -1,0 +1,21 @@
+{
+  "status": "passed",
+  "coverage": "full-system-gui-session",
+  "checks": [
+    "GUI capability behavior: accounts denied",
+    "Mount setup failure cleaned up, retained the dialog and recovered after destination correction"
+  ],
+  "cases": [
+    {
+      "name": "features/workspace_capabilities::test_account_write_denied",
+      "status": "passed",
+      "duration_seconds": 74.574913125
+    },
+    {
+      "name": "regressions/workspace_mount_failure::test_mount_setup_failure_and_retry",
+      "status": "passed",
+      "duration_seconds": 78.672330625
+    }
+  ],
+  "duration_seconds": 155.37620325
+}

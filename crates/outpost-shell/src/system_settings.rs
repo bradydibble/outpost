@@ -919,15 +919,28 @@ mod tests {
             }
             if let Some(directory) = env::var_os("OUTPOST_UI_REVIEW_DIR") {
                 fs::create_dir_all(&directory).unwrap();
-                let snapshot = gtk::Snapshot::new();
-                let paintable = gtk::WidgetPaintable::new(Some(&window));
-                paintable.snapshot(
-                    &snapshot,
-                    f64::from(window.width()),
-                    f64::from(window.height()),
-                );
-                let node = snapshot.to_node().unwrap();
-                let texture = window.renderer().unwrap().render_texture(&node, None);
+                let capture = || {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    loop {
+                        let snapshot = gtk::Snapshot::new();
+                        let paintable = gtk::WidgetPaintable::new(Some(&window));
+                        paintable.snapshot(
+                            &snapshot,
+                            f64::from(window.width()),
+                            f64::from(window.height()),
+                        );
+                        if let Some(node) = snapshot.to_node() {
+                            break window.renderer().unwrap().render_texture(&node, None);
+                        }
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "{name}: no rendered frame"
+                        );
+                        window.queue_draw();
+                        settle();
+                    }
+                };
+                let texture = capture();
                 texture
                     .save_to_png(PathBuf::from(&directory).join(format!("native-{name}.png")))
                     .unwrap();
@@ -938,16 +951,7 @@ mod tests {
                             let adjustment = scroll.vadjustment();
                             adjustment.set_value(adjustment.upper() - adjustment.page_size());
                             settle();
-                            let snapshot = gtk::Snapshot::new();
-                            paintable.snapshot(
-                                &snapshot,
-                                f64::from(window.width()),
-                                f64::from(window.height()),
-                            );
-                            let texture = window
-                                .renderer()
-                                .unwrap()
-                                .render_texture(snapshot.to_node().unwrap(), None);
+                            let texture = capture();
                             texture
                                 .save_to_png(
                                     PathBuf::from(&directory)

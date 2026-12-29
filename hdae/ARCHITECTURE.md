@@ -45,6 +45,17 @@ greeter until a per-login readiness token acknowledges desktop presentation, wit
 a ten-second bound. Login forms, credentials and Workspace pixels are not
 transferred across identities. Missing/corrupt artwork uses an opaque black cover.
 
+For disposable Linux regression runs, explicit `test-headless` builds of OLM
+and the compositor use a memory output with the same scene, Pixman renderer and
+input handlers. OLM opens real seatless PAM/logind sessions and retains its
+normal authenticated PID/start-time record and Workspace launcher verification.
+Only hardware VT allocation/activation is omitted. Default builds reject the
+headless CLI. A private per-user test socket accepts physical input events and
+read-only scene/capture requests; it does not execute semantic application actions.
+The driver runs locally on Linux; a macOS development VM supplies Linux but is
+not part of the Actions test architecture. Physical DRM/input and Rocky SELinux
+qualification remain separate from the native Ubuntu Actions lane.
+
 Every Workspace owns one complete ordered scene and one complete live
 framebuffer. Wallpaper, rail, client surfaces, popups, overlays, scrims, and
 modals enter that scene exactly once. Work and Overview sample the same
