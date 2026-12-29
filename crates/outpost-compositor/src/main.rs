@@ -9614,23 +9614,31 @@ impl State {
                                 }
                                 return smithay::input::keyboard::FilterResult::Intercept(());
                             }
-                            if state.native_shell_visible()
+                            if key_state == smithay::backend::input::KeyState::Pressed
+                                && state.native_shell_visible()
                                 && state.native_shell.popups.is_empty()
                                 && state.workspace_creation.is_none()
                                 && state.dnd_icon.is_none()
                                 && state.touch.entries.is_empty()
+                                && state.view_transition.is_none()
                                 && !modifiers.ctrl
                                 && !modifiers.logo
                                 && !modifiers.alt
-                                && !modifiers.shift
-                                && let Some(action) = overview_keys::card_action(
-                                    key.modified_sym().raw(),
-                                    state.output.primary_size(),
-                                    &state.workspace_active,
-                                    state.overview_hovered,
-                                )
                             {
-                                if key_state == smithay::backend::input::KeyState::Pressed {
+                                let symbol = key.modified_sym().raw();
+                                if matches!(symbol, keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab) {
+                                    // Tab moves focus into GTK. Its buttons own Enter until a card
+                                    // is highlighted again by an arrow or pointer movement.
+                                    state.set_overview_hovered(None);
+                                } else if !modifiers.shift
+                                    && let Some(action) = overview_keys::card_action(
+                                        symbol,
+                                        state.output.primary_size(),
+                                        &state.workspace_active,
+                                        state.overview_hovered,
+                                    )
+                                {
+                                    state.held_hardware_keys.intercept(key_code.raw());
                                     match action {
                                         overview_keys::CardAction::Highlight(index) => {
                                             state.set_overview_hovered(Some(index))
@@ -9639,8 +9647,8 @@ impl State {
                                             requested_view = Some(ViewMode::Workspace(index))
                                         }
                                     }
+                                    return smithay::input::keyboard::FilterResult::Intercept(());
                                 }
-                                return smithay::input::keyboard::FilterResult::Intercept(());
                             }
                             if modifiers.ctrl
                                 && modifiers.logo
@@ -9697,9 +9705,7 @@ impl State {
                 if let Err(error) = self.refresh_notification_toasts(Instant::now()) {
                     tracing::warn!(?error, "could not update notification hover");
                 }
-                if self.view_transition.is_none() {
-                    self.update_overview_hover();
-                }
+                self.update_overview_hover();
                 self.damage_cursor_motion(previous);
                 if !self.touch.dragging() {
                     self.update_interactive_action();
@@ -9824,6 +9830,7 @@ impl State {
         {
             if state == ButtonState::Pressed {
                 self.native_shell.pointer_buttons.insert(button);
+                self.set_overview_hovered(None);
                 self.focus_native_shell();
             } else {
                 self.native_shell.pointer_buttons.remove(&button);

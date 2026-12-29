@@ -16,7 +16,8 @@ focus. Bluetooth offers adapter power control; pairing is not part of this panel
 
 Select a live card with the pointer or use the arrow keys. Press Enter to open
 the highlighted card. Opening Overview with the keyboard highlights the
-Workspace you came from. Moving the pointer changes the highlight.
+Workspace you came from. Moving the pointer changes the highlight. Use Tab
+to focus the Overview controls and Enter to activate a focused button.
 
 Return to Overview from the rail or with the configured Overview shortcut.
 Global Settings includes a shortcut recorder, and reserved system bindings

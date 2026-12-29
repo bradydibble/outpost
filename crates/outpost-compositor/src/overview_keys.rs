@@ -27,7 +27,10 @@ pub(super) fn card_action(
 
     let cards = overview_layout(size, active);
     let Some((origin, index)) = cards.iter().find(|(_, index)| Some(*index) == focused) else {
-        // Establish a visible selection before Enter can open a Workspace.
+        // Without a selected card, Enter belongs to the native controls.
+        if matches!(key, keysyms::KEY_Return | keysyms::KEY_KP_Enter) {
+            return None;
+        }
         return cards
             .first()
             .map(|(_, index)| CardAction::Highlight(*index));
@@ -75,12 +78,22 @@ mod tests {
     fn missing_focus_must_be_visible_before_activation() {
         let size = (1280, 800).into();
         for focused in [None, Some(0), Some(100)] {
+            assert_eq!(card_action(KEY_Return, size, &[false, true], focused), None);
             assert_eq!(
-                card_action(KEY_Return, size, &[false, true], focused),
+                card_action(KEY_Right, size, &[false, true], focused),
                 Some(CardAction::Highlight(1))
             );
         }
         assert_eq!(card_action(KEY_Left, size, &[false], None), None);
+    }
+
+    #[test]
+    fn activation_release_is_consumed_once_after_the_view_switch() {
+        let mut held = hardware_keys::HeldKeys::default();
+        assert!(held.intercept(28));
+        assert!(!held.release(105));
+        assert!(held.release(28));
+        assert!(!held.release(28));
     }
 
     #[test]
