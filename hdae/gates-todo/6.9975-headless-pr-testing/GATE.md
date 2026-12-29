@@ -4,7 +4,10 @@
 
 Owner requested regression/E2E testing for PRs, runnable in GitHub Actions
 headlessly and preferably without QEMU, then requested this gate and a summary.
-This authorizes the proposal only. Implementation and publication are pending.
+Owner subsequently approved adding readable Python modules, accessibility-based
+control discovery and real pointer/keyboard input, and moving forward. Phase A
+implementation is authorized on this dedicated branch; Stop A remains the next
+human review boundary. Publication is not yet authorized.
 
 The outcome is a repeatable Linux CI job that drives the actual Outpost GUI,
 checks resulting behavior, fails reliably on regressions, and preserves useful
@@ -23,7 +26,7 @@ workflow directory exists at this baseline.
 Preserve [product intent](../../PROJECT.md), [architecture](../../ARCHITECTURE.md),
 and the engineering contract. Existing gate acceptance records are unchanged.
 
-## Proposed scope and architecture
+## Approved scope and architecture
 
 - Add a selectable headless/nested output and input backend for the actual
   compositor. Reuse its scene, renderer, hit testing, shell, window management,
@@ -52,6 +55,53 @@ and the engineering contract. Existing gate acceptance records are unchanged.
   credentials, and do not execute untrusted PR code in a privileged reporting job.
 - Produce a job summary and downloadable evidence. Automatic PR comments and
   repository branch-protection changes are outside this gate.
+
+## Test authoring and control discovery contract
+
+Use ordinary Python test modules and a small shared GUI API, not a new DSL.
+Keep one cohesive module per feature or regression, with a plain-language behavior
+statement and issue/PR reference when applicable. Provide a copyable template,
+a worked regression example, and commands to list/run one case, a module or all
+cases. Declare requirements such as headless or Rocky system; unsupported required
+coverage must never silently pass. Modules belong under `tests/gui/features/`
+and `tests/gui/regressions/`; shared machinery belongs outside the gate directory.
+
+Both explicit interaction steps and reusable workflows are supported:
+
+```python
+def test_editor_launch(desktop):
+    desktop.button("Applications").click()
+    desktop.tab("Your apps").click()
+    desktop.tab("All").click()
+    desktop.button("Editor").click()
+    desktop.window("Editor").expect_visible()
+```
+
+This is the intended API, not a claim about current accessible labels. Verify
+actual roles/names first. A helper such as `workspace.apps.launch("Editor")` must
+execute and log the same GUI steps, never invoke the launch backend directly.
+
+GTK controls are discovered through AT-SPI role/name metadata, scoped to the
+correct application/window and Workspace. Stable automation IDs may disambiguate
+controls where supported. Discover bounds read-only, transform window-relative
+coordinates through the compositor's authoritative geometry and zoom, then send
+real input. Do not assume Wayland clients know absolute screen positions.
+Re-resolve controls before interaction; missing, hidden, disabled, stale or
+ambiguous targets must fail with diagnostic context rather than guessing.
+
+Compositor-owned controls require read-only semantic descriptions derived from
+existing scene/hit-test geometry, enabled only for the test session. This does
+not authorize a second layout or privileged action interface. AT-SPI is an
+observer: no Action activation, editable-text mutation or value-setting shortcuts
+in E2E. Verify the visible outcome after input, including cases where an overlay
+blocks the intended target. Screenshots support diagnostics/render assertions;
+pixel recognition is not the default locator and is not required by this gate.
+
+Before Stop A, prove at least one real GTK control can be discovered and clicked
+using this method, and verify coordinate conversion under changed zoom. Full
+module library expansion follows Stop A. Add deterministic checks for duplicate
+labels, hidden/disabled/stale controls, translated/localized labels through a fixed
+test locale, moved windows, scale changes and bounded discovery failures.
 
 ## Initial journeys
 
@@ -91,7 +141,7 @@ acceptance. Removing other system/hardware evidence is not proposed.
 ## Ordered work and human checkpoints
 
 - [x] Inspect current main, existing harnesses and HDAE constraints; write proposal.
-- [ ] Obtain scope, delivery and checkpoint approval before implementation.
+- [x] Owner approved scope, dedicated-branch delivery and proceeding to Stop A.
 - [ ] A: prove the actual compositor and one Editor/Overview/close journey on a
   clean hosted Linux runner without QEMU, a physical display, or a physical GPU.
   Record backend choice, dependencies, startup privileges, software-rendering
@@ -119,6 +169,7 @@ none is claimed to exist or pass today. Keep command names consistent in docs/CI
 | A5 Repeatability and recovery | Three fresh consecutive headless suite runs, then interrupted-run cleanup/restart test | All pass without automatic retries; runs do not alter each other's state; interruption leaves no owned processes; fresh restart passes |
 | A6 Existing behavior | Existing relevant Rust tests, formatting/Clippy, `make test-ui`, and `make qemu-gui-test` on the exact candidate | Component tests remain labeled as such; production Rocky desktop/Workspace journeys pass with SELinux enforcing; no production test endpoint |
 | A7 CI and evidence | Actual PR Actions success plus deliberate failure; inspect summary/artifacts and permissions | Check status matches assertion outcome, fork-safe read-only execution, useful evidence on failure, no false-green empty suite or masked retry |
+| A9 Readable modules and reliable locators | Run the documented template/example and locator failure tests | One case/module/suite selection works; helpers log actual GUI steps; correct scoped target/bounds at changed zoom; duplicates, unavailable controls and occlusion produce diagnosable failures |
 | A8 Reproduction and cost | Follow documented clean Linux setup and entry point; retain timings/resource measurements | Same scenarios/results locally and in CI; cold job bounded to 30 minutes and test execution to 10 minutes initially; exceeding a budget requires review, not silently raising it |
 
 Artifact contract: JSON or JUnit case results, environment/toolchain and source
@@ -146,8 +197,8 @@ behavioral evidence, not automated aesthetic acceptance.
 
 The proposal is on local branch `hdae/headless-pr-testing`, based on main
 `505598341395afee1317a4b60b1fe0a1cd2b81cb`, in a separate worktree to preserve
-ongoing work. Proposed implementation delivery is this dedicated branch and a
-new PR against `main`; confirm that choice before implementation. No push, PR,
+ongoing work. Implementation delivery uses this dedicated branch, with an intended future
+PR against `main`. No push, PR,
 deployment, merge or issue/gate closure is authorized by drafting this document.
 
 Planned signed-off commits:
@@ -160,11 +211,12 @@ Actual implementation commits: none. Proposal commit is identified by Git histor
 
 ## Evidence, open decisions and exact next action
 
-Documentation baseline inspection only; A1–A8 are **not run**. This gate is a
-proposal, not an approved backend architecture or a passed test framework.
+Phase A is authorized and starting; A1–A9 are **not run**. Backend selection
+remains subject to the feasibility checkpoint; the framework has not passed.
 
-Before implementation, confirm proposed scope, dedicated-branch/PR delivery,
-Stop A and final review boundaries. Backend selection and hosted-runner Workspace
+Scope, dedicated-branch delivery, Stop A and final review boundaries are recorded
+above. Backend selection and hosted-runner Workspace
 support are decisions for Stop A, backed by the feasibility result. If the proof
 requires architectural/security changes beyond this proposal, return for direction.
-Exact next action: owner reviews this gate; then execute only the approved phase.
+Exact next action: implement and verify the Phase A feasibility proof, then stop
+for owner review before expanding the framework.

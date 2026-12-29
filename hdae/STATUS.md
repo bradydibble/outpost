@@ -1,20 +1,16 @@
-# Headless PR testing — proposal awaiting review
+# Headless PR testing — Phase A authorized
 
-Active proposal: [Headless PR regression and end-to-end testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
-Owner requested a gate draft and summary only. Local planning branch:
-`hdae/headless-pr-testing`, based on main `5055983` (PRs #38 and #39 merged).
-The older checkpoints below are historical; their PR state is not current.
-Existing gate closure/acceptance records are not changed by those merges.
+Active gate: [Headless PR regression and end-to-end testing](gates-todo/6.9975-headless-pr-testing/GATE.md).
+Owner approved moving forward and adding readable Python feature/regression
+modules, AT-SPI control discovery and actual pointer/keyboard input.
+Branch `hdae/headless-pr-testing`, base main `5055983`; proposal commit `50efddc`.
+Next review boundary: Stop A, actual desktop/locator/headless feasibility before
+broader framework expansion. No publication or deployment is authorized.
 
-Completed: inspected current architecture, GTK/headless and QEMU GUI harnesses;
-wrote the proposed scope, acceptance mapping and review checkpoints.
-Implementation, CI execution and publication have not started. All new runtime
-criteria are not run. Exact next action: owner reviews scope, branch/PR delivery,
-and the feasibility checkpoint before implementation. The gate owns details.
-
-Active skill: `hdae-development`.
-Discovery path: `.agents/skills/hdae-development/SKILL.md`.
-Reload after context shift: required, including its reference and HDAE context.
+Exact next action: inspect backend/startup and accessible-coordinate boundaries,
+implement the smallest shared-path proof and collect evidence. A1–A9 not run.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context
+shift, including required reference and authoritative HDAE documents.
 
 ---
 
