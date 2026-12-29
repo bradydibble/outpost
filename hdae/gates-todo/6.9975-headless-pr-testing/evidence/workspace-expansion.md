@@ -36,7 +36,27 @@ registered GUI cases. See `workspace-native-results.json` for native counts.
 
 The clean focused run passed both account restriction and mount-failure/retry
 in 155.38 seconds; see `workspace-focused-result.json` and its JUnit report.
-The complete 18-case run is in progress. Do not infer combined passage yet.
+The complete 18-case GUI suite passed in 1250.05 seconds (20 minutes 50 seconds).
+See `workspace-full-result.json`, `workspace-full-junit.xml`, the twelve actual
+application outputs in `workspace-probes.json`, and `workspace-source-identity.json`.
+All 143 native Rust source, manifest and lockfile inputs match the checkout.
+
+Both product and harness changes were committed with sign-off: startup correction
+`607a5a0`; test expansion `32ee8fc`. The final run used exactly the committed code.
+The VM returned to the greeter, with no authenticated session remaining.
+
+Reproduce on a fresh disposable VM with:
+
+```sh
+make test-e2e-harness
+OUTPOST_QEMU_NATIVE_TESTS=1 make qemu-session-test
+```
+
+For the retained development fixture, the full run used `tools/qemu/gui-session.py`
+with no `--case` filters, port 2226, owner `critical-path-test`, and both explicit
+hashes in `workspace-candidate-verification.txt`. The framework discovers all
+feature/regression modules automatically in the PR/main CI job. No workflow
+publication or hosted run occurred in this turn.
 
 ## Limits
 

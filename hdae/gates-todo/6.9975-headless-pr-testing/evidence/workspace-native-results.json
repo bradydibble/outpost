@@ -93,5 +93,8 @@
       "default_ignored": 2
     }
   ],
-  "flatpak": "PASS offline Flatpak consent rejection, installation, update and removal"
+  "flatpak": "PASS offline Flatpak consent rejection, installation, update and removal",
+  "source_commit": "32ee8fc",
+  "matching_native_input_count": 143,
+  "native_inputs_sha256": "33f070f4f2a2ceb9f6f5e340f053c3fbefc0cc92b7f7c6a95d112a4e95ec3c66"
 }

@@ -329,3 +329,17 @@ Use owned temporary fixtures and harmless device nodes only in the disposable VM
 Do not bypass application launch with nsenter or control-socket commands. Keep
 hardware behavior separate from deterministic device exposure tests. Run cases
 through normal module discovery/CI, with bounded waits and retained reports.
+
+## Workspace expansion verification
+
+All 18 combined real GUI cases passed in 1250.05 seconds, including 12 application
+probes of volumes/capabilities and the failed-mount cleanup/retry scenario. The
+approved startup correction is 607a5a0; expansion is 32ee8fc. Full native rerun
+passed 801 default Rust tests, 25 GTK executions and offline Flatpak lifecycle;
+28 fast harness checks plus contract/discovery pass. All 143 native inputs match.
+[Evidence and limits](evidence/workspace-expansion.md) include JSON/JUnit, actual
+probe outputs, exact source identity and development-candidate checksums.
+
+The requested coverage expansion is implemented and locally verified. This gate
+remains partial/open for the previously recorded hosted-CI, fresh-RPM, QEMU-free,
+full-system scale and hardware limits. Owner review/publication direction is next.

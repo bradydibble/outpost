@@ -57,8 +57,8 @@ and verified evidence. Human review required; gate stays open.
 ## Remaining work
 
 - [x] Preserve and mask upstream bus across private-root setup.
-- [ ] Verify restricted startup, bus access, cleanup and native regressions.
-- [ ] Complete expanded GUI suite and record results.
+- [x] Verify restricted startup, bus access, cleanup and native regressions.
+- [x] Complete expanded GUI suite and record results.
 
 ## Implementation evidence
 
@@ -73,4 +73,22 @@ Installed development launcher SHA-256 is
 The clean focused account case now passes: GUI startup, EROFS on account writes,
 allowed writes opened without modification elsewhere, GIO ListNames succeeds,
 both upstream socket paths reject connections, and all launcher/proxy descendants
-are removed after GUI close. Combined final verification remains in progress.
+are removed after GUI close. Combined final verification passed: all 18 GUI cases in 1250.05 seconds.
+
+## Final criterion reconciliation
+
+- Startup and write enforcement: account, configuration and package restriction
+  cases pass; all-enabled/root-blocked controls pass.
+- Bus boundary: restricted probes use the filtered address, GIO ListNames returns
+  successfully, both upstream paths deny connections; native service-allowlist
+  tests pass. No capability policy was relaxed.
+- Cleanup/recovery: all launcher/proxy descendants disappear after GUI closure;
+  failed mount setup retains its error/dialog, leaves host mounts unchanged except
+  unrelated greeter-runtime teardown, and succeeds after destination correction.
+- Regressions: both private profiles pass RO/RW shares; all 18 combined GUI cases,
+  801 default Rust tests, 25 GTK executions, offline Flatpak and 28 harness checks
+  pass. Evidence: [Workspace expansion](../6.9975-headless-pr-testing/evidence/workspace-expansion.md).
+
+Technical criteria above passed; human acceptance remains pending. Keep this gate
+open. No push/merge or closure. Actual commits: 607a5a0 and 32ee8fc, followed by
+this evidence update. Fresh RPM and hosted CI qualification remain separate limits.

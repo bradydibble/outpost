@@ -1,3 +1,25 @@
+# Workspace expansion — combined verification passed, review pending
+
+Branch `hdae/headless-pr-testing`. Startup fix 607a5a0 and test expansion 32ee8fc
+are committed with sign-off. All 18 GUI cases pass together in 1250.05 seconds,
+including actual RO/RW shares, capability positive/negative controls, filtered-bus
+access, process cleanup and failed-mount correction/retry. Full native rerun:
+801 default Rust tests, 25 GTK executions, offline Flatpak lifecycle. Harness:
+28 unit checks plus contract/discovery. All 143 native inputs match this checkout.
+
+Evidence: `gates-todo/6.9975-headless-pr-testing/evidence/workspace-expansion.md`.
+Owned VM2226 is back at the greeter. It uses explicit development OLM/launcher
+hashes and retains SELinux Enforcing. VM2222 remains untouched.
+
+Corrective gate 6.99745 has passed its technical criteria and awaits human review;
+6.9975 remains partial/open for hosted x86_64 Actions, fresh full RPM, QEMU-free
+OLM, full-system scale and hardware qualification. No push/merge/closure occurred.
+Next: owner review/publication direction. Do not extend scope or close gates.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; full reload after context
+shift required with its reference and authoritative HDAE records.
+
+---
+
 # Workspace correction — full GUI regression run in progress
 
 Current branch `hdae/headless-pr-testing`; startup correction committed as 607a5a0.
