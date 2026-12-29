@@ -14,9 +14,13 @@ The top-right battery, network, Bluetooth, and audio icons open compact status
 popovers. The buttons are transparent, with a highlight on hover or keyboard
 focus. Bluetooth offers adapter power control; pairing is not part of this panel.
 
-Enter a Workspace by selecting its live card. Return to Overview from the rail
-or with the configured Overview shortcut. Global Settings includes a shortcut
-recorder, and reserved system bindings remain protected from conflicts. On a
+Select a live card with the pointer or use the arrow keys. Press Enter to open
+the highlighted card. Opening Overview with the keyboard highlights the
+Workspace you came from. Moving the pointer changes the highlight.
+
+Return to Overview from the rail or with the configured Overview shortcut.
+Global Settings includes a shortcut recorder, and reserved system bindings
+remain protected from conflicts. On a
 trackpad supporting native three-finger swipes, swipe up to open Overview and
 down to return to the most recently used active Workspace. Navigation occurs
 when the fingers lift after a deliberate vertical swipe. Short, horizontal or

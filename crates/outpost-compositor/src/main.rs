@@ -7,6 +7,7 @@ mod displays;
 mod gestures;
 mod hardware_cursor;
 mod hardware_keys;
+mod overview_keys;
 mod surface_input;
 #[cfg(test)]
 use smithay::desktop::WindowSurfaceType;
@@ -4731,6 +4732,9 @@ impl State {
     }
 
     fn overview_hover_frame(&mut self, now: Instant) -> Option<OverviewHoverFrame> {
+        if self.view_transition.is_some() {
+            return None;
+        }
         if self.preferences.reduced_motion {
             self.overview_hover_animation = None;
             return self.overview_hovered.map(|workspace| OverviewHoverFrame {
@@ -8268,7 +8272,12 @@ impl State {
                 ),
             );
             if self.view_mode == ViewMode::Overview {
-                self.set_overview_hovered(hovered);
+                if self.overview_hovered.is_some() {
+                    // The keyboard selection can be painted now, even with motion reduced.
+                    self.output_dirty = true;
+                } else {
+                    self.set_overview_hovered(hovered);
+                }
             }
         }
         if self
@@ -9317,7 +9326,12 @@ impl State {
         }
         match action {
             ShortcutAction::Overview => {
+                let previous = self.view_mode;
                 self.set_view_mode(ViewMode::Overview, Instant::now());
+                if let ViewMode::Workspace(index) = previous {
+                    // Keep keyboard focus on the originating card until the pointer moves.
+                    self.set_overview_hovered(Some(index));
+                }
                 return;
             }
             ShortcutAction::Settings => {
@@ -9530,6 +9544,7 @@ impl State {
                 let key_state = event.state();
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     let mut requested_desktop = None;
+                    let mut requested_view = None;
                     keyboard.input::<(), _>(
                         self,
                         key_code,
@@ -9599,6 +9614,34 @@ impl State {
                                 }
                                 return smithay::input::keyboard::FilterResult::Intercept(());
                             }
+                            if state.native_shell_visible()
+                                && state.native_shell.popups.is_empty()
+                                && state.workspace_creation.is_none()
+                                && state.dnd_icon.is_none()
+                                && state.touch.entries.is_empty()
+                                && !modifiers.ctrl
+                                && !modifiers.logo
+                                && !modifiers.alt
+                                && !modifiers.shift
+                                && let Some(action) = overview_keys::card_action(
+                                    key.modified_sym().raw(),
+                                    state.output.primary_size(),
+                                    &state.workspace_active,
+                                    state.overview_hovered,
+                                )
+                            {
+                                if key_state == smithay::backend::input::KeyState::Pressed {
+                                    match action {
+                                        overview_keys::CardAction::Highlight(index) => {
+                                            state.set_overview_hovered(Some(index))
+                                        }
+                                        overview_keys::CardAction::Open(index) => {
+                                            requested_view = Some(ViewMode::Workspace(index))
+                                        }
+                                    }
+                                }
+                                return smithay::input::keyboard::FilterResult::Intercept(());
+                            }
                             if modifiers.ctrl
                                 && modifiers.logo
                                 && !modifiers.alt
@@ -9629,7 +9672,7 @@ impl State {
                                 )
                             }) {
                                 if key_state == smithay::backend::input::KeyState::Pressed {
-                                    state.set_view_mode(view, input_at);
+                                    requested_view = Some(view);
                                 }
                                 smithay::input::keyboard::FilterResult::Intercept(())
                             } else if state.view_transition.is_some() {
@@ -9640,7 +9683,9 @@ impl State {
                         },
                     );
                     // Setting keyboard focus inside the input filter would re-enter Smithay.
-                    if let Some((workspace, desktop)) = requested_desktop {
+                    if let Some(view) = requested_view {
+                        self.set_view_mode(view, input_at);
+                    } else if let Some((workspace, desktop)) = requested_desktop {
                         self.switch_local_desktop(workspace, desktop, time);
                     }
                 }
