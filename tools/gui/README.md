@@ -49,3 +49,23 @@ production session record to make the probe pass.
 format: real key presses, metadata-located button clicks, and an observed window
 assertion. It is not yet a completed Editor/Overview/close journey. The full module
 runner and template follow the feasibility checkpoint.
+
+## Full OLM system journey
+
+`make qemu-session-test` creates a disposable Rocky VM with its virtual display
+hidden (`-display none`). It installs the matching RPM, uses the real OLM greeter,
+and runs `tests/gui/features/session.py` through `tools/qemu/gui-session.py`.
+The module covers rejected/accepted login, Editor input/close and GUI logout.
+The existing OLM protocol tests remain separate.
+
+This lane uses QEMU keyboard/tablet input. AT-SPI reads labels and results; SSH
+prepares the synthetic account and reads session/process state. No test call
+submits authentication or logout directly. The runner refuses VMs without its
+matching ownership marker, bounds execution to five minutes and redacts password
+keycodes. The enclosing Makefile harness discards its VM on success or failure.
+
+The initial system fixture is 1280x800 at 100% zoom. Existing calibrated Workspace
+clicks and centered native-dialog bounds are used; this lane does not establish
+the new headless geometry locator or its scale matrix. Failure captures and JSON
+results are stored in the QEMU cache's `session-*` directory. Live result status
+belongs in the active gate, not in this command description.

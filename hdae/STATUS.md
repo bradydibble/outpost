@@ -14,8 +14,15 @@ Owner approved continued session-integration feasibility and requested full
 OLM-to-desktop testing. Gate A10 now requires real greeter input, failed/successful
 login, desktop/Editor use, GUI logout and return to the greeter in the disposable
 VM. Existing VM authentication uses OLM's socket, so GUI login remains untested.
-Next action: implement that GUI journey and investigate OLM-owned headless startup;
-return at Stop A with measured coverage before broader framework expansion.
+Implemented `make qemu-session-test`, its feature module and real-input runner.
+Live baseline VM proof passed rejected/accepted login and Editor text/close, but
+GUI logout leaves a stale active-session record after the PAM worker exits.
+The runner correctly exits 1; A10 fails. See
+[full evidence](gates-todo/6.9975-headless-pr-testing/evidence/olm-session-gui.md).
+Next action: owner review of the bounded
+[OLM cleanup proposal](gates-todo/6.9975-headless-pr-testing/logout-cleanup-proposal.md),
+then implement the authorized correction and rerun. QEMU-free OLM startup remains
+unresolved. No product/session check has been bypassed.
 No publication, merge or gate closure. The gate remains partial/blocked.
 Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context
 shift, including required reference and authoritative HDAE documents.

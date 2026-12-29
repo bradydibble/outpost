@@ -1411,7 +1411,7 @@ run_test() {
     make_cloud_init "outpost-test-$(date +%s)" \
         "$run_dir/test-seed" "$run_dir/test-seed.iso"
     qemu_mode=gui
-    if [ "$run_mode" = verify ] || [ "$run_mode" = rpm-verify ]; then
+    if [ "$run_mode" = verify ] || [ "$run_mode" = rpm-verify ] || [ "$run_mode" = session-verify ]; then
         qemu_mode=verify
     fi
     start_qemu "$qemu_mode" "$run_dir/test.qcow2" "$run_dir/test-seed.iso" \
@@ -1439,6 +1439,13 @@ run_test() {
     if [ "$run_mode" = verify ]; then
         prepare_verification_workspaces
     fi
+    if [ "$run_mode" = session-verify ]; then
+        ssh_guest 'mkdir -p /home/outpost/.config/outpost;
+            printf "%s\n" version=1 workspace-count=1 zoom-percent=100 zoom-output=1280x800 \
+                reduced-motion=enabled workspace.1.profile=host-access workspace.1.root=blocked \
+                > /home/outpost/.config/outpost/preferences.conf;
+            chmod 0600 /home/outpost/.config/outpost/preferences.conf'
+    fi
     say 'starting Outpost Login Manager'
     ssh_guest 'sudo systemctl start graphical.target'
     ssh_guest 'sudo systemctl restart outpost-login-manager.service'
@@ -1451,6 +1458,23 @@ run_test() {
         qemu_pid=
         test "$qemu_exit_status" -eq 0 || fail "QEMU exited with status $qemu_exit_status"
         test_passed=true
+        return
+    fi
+    if [ "$run_mode" = session-verify ]; then
+        require_command python3
+        gui_artifacts="$cache_dir/session-$(date +%Y%m%d-%H%M%S)-$$"
+        gui_owner="outpost-session-$(date +%s)-$$"
+        ssh_guest "printf '%s\n' '$gui_owner' | sudo tee /run/outpost-gui-test-owner >/dev/null"
+        ssh_guest 'sudo install -m 0644 /home/outpost/src/tools/qemu/gui-observe.py /run/outpost-gui-observe.py'
+        # Synthetic account fixture only; authentication is entered through GUI input.
+        ssh_guest "printf '%s:%s\n' outpost outpost | sudo chpasswd"
+        python3 "$project_root/tools/qemu/gui-session.py" \
+            --monitor "$run_dir/qmp.sock" --key "$ssh_key" --port "$ssh_port" \
+            --owner "$gui_owner" --artifacts "$gui_artifacts"
+        ssh_guest 'sudo poweroff' >/dev/null 2>&1 || true
+        wait_for_qemu_exit
+        test_passed=true
+        say "OLM GUI session journey passed; artifacts: $gui_artifacts"
         return
     fi
     say 'authenticating the disposable test user through OLM'
@@ -1684,9 +1708,10 @@ case "${1:-test}" in
     test) run_test review ;;
     verify) run_test verify ;;
     gui-verify) run_test gui-verify ;;
+    session-verify) run_test session-verify ;;
     security-targeted) run_security_test targeted ;;
     security-mls) run_security_test mls ;;
     security-stig) run_security_test stig ;;
     security-stig-gui) run_security_test stig_gui ;;
-    *) fail "usage: $0 [check|rpm|rpm-test|rpm-verify|redeploy|test|verify|gui-verify|security-targeted|security-mls|security-stig|security-stig-gui]" ;;
+    *) fail "usage: $0 [check|rpm|rpm-test|rpm-verify|redeploy|test|verify|gui-verify|session-verify|security-targeted|security-mls|security-stig|security-stig-gui]" ;;
 esac

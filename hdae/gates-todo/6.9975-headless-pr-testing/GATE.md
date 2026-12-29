@@ -129,7 +129,8 @@ Acceptance A10: on a clean disposable VM, real GUI input demonstrates invalid
 login rejection, valid login, OLM-created session identity, usable desktop/Editor,
 GUI logout, removal of the authenticated session and return to a usable greeter.
 Preserve screenshots, bounded results and process/session observations, with
-password input redacted. This criterion is **not run**. Headless OLM feasibility
+password input redacted. This criterion is **failed** in the baseline VM: login and Editor pass,
+but logout leaves a stale session record. See [live evidence](evidence/olm-session-gui.md). Headless OLM feasibility
 and backend selection still return at Stop A before general suite expansion.
 
 ## Initial journeys
@@ -257,3 +258,11 @@ OLM-owned headless startup. Preserve launcher/session checks and report each
 lane separately. Stop A remains a feasibility review, not gate acceptance.
 No active-session forgery, launcher bypass, SELinux relaxation, general framework
 expansion beyond the proof, or CI publication is authorized.
+
+## Full-session implementation checkpoint
+
+Owner explicitly authorized implementation and verification. Added the full GUI
+session runner and Makefile target; [evidence](evidence/olm-session-gui.md) records
+its live failure and passing harness checks. Product logout cleanup is outside
+this test-framework change; the smallest [corrective proposal](logout-cleanup-proposal.md)
+is ready for owner approval. Do not weaken A10 or claim the complete journey passes.

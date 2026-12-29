@@ -71,3 +71,7 @@ help:
 	  'Package builds use committed sources and write RPMs to the repository root.' \
 	  'Prerequisites and offline rebuilds: packaging/README.md' \
 	  'Development and testing: docs/DEVELOPING-OUTPOST.md'
+
+.PHONY: qemu-session-test
+qemu-session-test:
+	./tools/qemu/qemu-test.sh session-verify
