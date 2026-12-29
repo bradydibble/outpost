@@ -84,3 +84,7 @@ test-e2e-harness:
 	python3 tests/test-gui-workspaces.py
 	sh tests/check-qemu-harness.sh
 	python3 tools/qemu/gui-session.py --list
+
+.PHONY: test-e2e-headless
+test-e2e-headless:
+	sudo OUTPOST_TEST_DISPOSABLE=yes sh tools/gui/run-local-session.sh "$(CURDIR)/test-results/gui" $(if $(CASE),--case $(CASE),)

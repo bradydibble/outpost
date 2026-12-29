@@ -1,10 +1,13 @@
 # Desktop regression coverage
 
 `make test-e2e-harness` checks the runner, discovery, selectors and failure guards.
-`OUTPOST_QEMU_NATIVE_TESTS=1 make qemu-session-test` builds the exact source RPM,
-installs it in a disposable Rocky VM, runs native tests, then uses real keyboard
-and pointer input for the OLM-to-desktop journeys. A failure fails the command;
-missing KVM in CI is an infrastructure failure, never a skipped green test.
+`make test-e2e-headless` runs real OLM/PAM/logind and Workspace journeys directly
+on an explicitly provisioned disposable Linux machine, using Outpost memory
+output and normal input handlers. No QEMU or SSH is used by this driver.
+`OUTPOST_QEMU_NATIVE_TESTS=1 make qemu-session-test` remains optional Rocky RPM,
+SELinux and VM-display qualification. Both drivers discover the same 18 cases.
+The native component suite is a separate Actions job; it remains distinguishable
+from actual desktop input coverage.
 
 The Actions workflow runs on every pull request and every push to `main`, with
 no path filters. PR runs test GitHub's merge checkout. Reports, screenshots,
@@ -43,9 +46,9 @@ and battery behavior require hardware qualification. The full-system fixture is
 ## Adding a feature or regression
 
 Add a small `tests/gui/features/<feature>.py` or
-`tests/gui/regressions/<issue>.py` module with `BACKEND = "qemu-session"` and
+`tests/gui/regressions/<issue>.py` module with `BACKEND = "system-session"` and
 `test_<behavior>(desktop, report)` functions. Discovery includes matching modules
-automatically. Use QMP input for user actions and read-only AT-SPI/system state
+automatically. Use the desktop adapter's real input for user actions and read-only AT-SPI/system state
 for assertions. Fixture preparation and deliberate fault injection must be
 explicit. Keep each test independently login/logout bounded; never pass by
 catching assertion failures. Use `--list` and `--case module::test_name` for local
@@ -66,7 +69,7 @@ Editor process root and verifies matching mount, PID and network namespaces.
 No `nsenter` or launch-control socket substitutes for application input.
 
 Fixtures are unique temporary directories and harmless null device nodes in the
-owned disposable VM. A fixture TCP listener proves connection success/denial;
+owned disposable Linux environment. A fixture TCP listener proves connection success/denial;
 this is not an Internet availability test. Permission probes open system files
 without truncating or writing them, including through allowed sudo. Restricted
 system-bus cases also verify that applications cannot connect to either upstream
