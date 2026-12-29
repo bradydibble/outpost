@@ -10,8 +10,12 @@ startup fails at the production OLM active-session check before the shell starts
 AT-SPI bus activation also failed; no policy was relaxed and no GUI journey passed.
 See [the evidence](gates-todo/6.9975-headless-pr-testing/evidence/phase-a-vm.md).
 
-Next review boundary is Stop A. Exact next action: review how to preserve real
-OLM/session authority in the headless lane before further session integration.
+Owner approved continued session-integration feasibility and requested full
+OLM-to-desktop testing. Gate A10 now requires real greeter input, failed/successful
+login, desktop/Editor use, GUI logout and return to the greeter in the disposable
+VM. Existing VM authentication uses OLM's socket, so GUI login remains untested.
+Next action: implement that GUI journey and investigate OLM-owned headless startup;
+return at Stop A with measured coverage before broader framework expansion.
 No publication, merge or gate closure. The gate remains partial/blocked.
 Active skill: `.agents/skills/hdae-development/SKILL.md`; reload after context
 shift, including required reference and authoritative HDAE documents.

@@ -103,6 +103,35 @@ module library expansion follows Stop A. Add deterministic checks for duplicate
 labels, hidden/disabled/stale controls, translated/localized labels through a fixed
 test locale, moved windows, scale changes and bounded discovery failures.
 
+## Complete login-to-desktop coverage
+
+Owner directed that testing include the complete OLM → desktop experience and
+approved continuing session-integration feasibility. Use two complementary lanes:
+
+- Full-system GUI: the disposable Rocky VM runs real OLM, PAM/logind, the greeter,
+  authenticated desktop and Workspace launchers. Drive credentials and Sign in
+  through the greeter's actual GUI, then launch/use/close Editor, log out through
+  the desktop GUI and assert a fresh greeter plus session/process cleanup. Include
+  a wrong-password rejection followed by successful login. Synthetic credentials
+  belong only to the disposable VM and must not appear in diagnostic input logs.
+- Faster headless desktop: continue assessing a real OLM-owned session bootstrap
+  with the memory output. Reuse session authority rather than fabricating the
+  active-session record. Keep this lane's coverage explicit until demonstrated;
+  a passing component or desktop-only test cannot stand in for the full journey.
+
+The existing `tools/qemu/qemu-test.sh` already performs real OLM authentication
+through its socket and checks desktop readiness. That is integration coverage,
+not greeter GUI coverage. Extend the input-driven journey rather than replacing
+those useful protocol checks. QEMU-free execution remains the goal for the fast
+PR lane; it is not a prerequisite for full-system login coverage.
+
+Acceptance A10: on a clean disposable VM, real GUI input demonstrates invalid
+login rejection, valid login, OLM-created session identity, usable desktop/Editor,
+GUI logout, removal of the authenticated session and return to a usable greeter.
+Preserve screenshots, bounded results and process/session observations, with
+password input redacted. This criterion is **not run**. Headless OLM feasibility
+and backend selection still return at Stop A before general suite expansion.
+
 ## Initial journeys
 
 1. Applications: open, search for installed Editor, launch, type and verify text,
@@ -221,6 +250,10 @@ and the other criteria remain unverified. See [evidence and proposed next
 direction](evidence/phase-a-vm.md) and [prototype commands](../../../tools/gui/README.md).
 
 Stop A is reached with a blocked feasibility result, not a passing framework.
-Exact next action: owner reviews OLM/session integration before implementation
-continues across that authority boundary. No active-session forgery, launcher
-bypass, SELinux relaxation, framework expansion, or CI publication is authorized.
+Owner subsequently approved continuing session-integration feasibility and
+requested complete OLM-to-desktop coverage (A10 above). Exact next action: extend
+the VM journey to drive the actual greeter and logout GUI, while investigating
+OLM-owned headless startup. Preserve launcher/session checks and report each
+lane separately. Stop A remains a feasibility review, not gate acceptance.
+No active-session forgery, launcher bypass, SELinux relaxation, general framework
+expansion beyond the proof, or CI publication is authorized.
