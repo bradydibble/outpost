@@ -31,7 +31,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -441,7 +441,9 @@ impl SessionAction {
         }
     }
 
-    fn loginctl_arguments(self, session_id: Option<&OsStr>) -> io::Result<Vec<OsString>> {
+    /// The program and arguments. `loginctl` ends a session, but only
+    /// `systemctl` has the restart and power off commands.
+    fn command(self, session_id: Option<&OsStr>) -> io::Result<(&'static str, Vec<OsString>)> {
         match self {
             Self::Lock => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -456,13 +458,22 @@ impl SessionAction {
                             "the graphical logind session ID is unavailable",
                         )
                     })?;
-                Ok(vec![
-                    OsString::from("terminate-session"),
-                    session_id.to_os_string(),
-                ])
+                Ok((
+                    "loginctl",
+                    vec![
+                        OsString::from("terminate-session"),
+                        session_id.to_os_string(),
+                    ],
+                ))
             }
-            Self::Restart => Ok(vec![OsString::from("reboot")]),
-            Self::PowerOff => Ok(vec![OsString::from("poweroff")]),
+            Self::Restart => Ok((
+                "systemctl",
+                vec!["reboot".into(), "--no-ask-password".into()],
+            )),
+            Self::PowerOff => Ok((
+                "systemctl",
+                vec!["poweroff".into(), "--no-ask-password".into()],
+            )),
         }
     }
 }
@@ -503,16 +514,33 @@ const fn workspace_capability_backend_available(capability: WorkspaceCapability)
         || matches!(capability, WorkspaceCapability::SoftwareUpdate)
 }
 
-fn start_session_action(action: SessionAction) -> io::Result<()> {
+fn spawn_session_action(action: SessionAction) -> io::Result<Child> {
     let session_id = env::var_os("XDG_SESSION_ID");
-    let arguments = action.loginctl_arguments(session_id.as_deref())?;
-    Command::new("loginctl")
+    let (program, arguments) = action.command(session_id.as_deref())?;
+    Command::new(program)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+}
+
+/// The session goes on when the system refuses an action, so finished commands
+/// have to be collected.
+fn collect_session_commands(commands: &mut Vec<(SessionAction, Child)>) {
+    commands.retain_mut(|(action, command)| match command.try_wait() {
+        Ok(None) => true,
+        Ok(Some(status)) => {
+            if !status.success() {
+                tracing::warn!(?action, %status, "the power action failed");
+            }
+            false
+        }
+        Err(error) => {
+            tracing::warn!(?action, ?error, "could not inspect the power action");
+            false
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -4116,6 +4144,7 @@ struct State {
     workspace_supervisors: Vec<Option<WorkspaceSupervisor>>,
     workspace_runtime_policies: Vec<Option<SealedWorkspacePolicy>>,
     workspace_shells: Vec<Option<std::process::Child>>,
+    session_commands: Vec<(SessionAction, Child)>,
     next_shell_check: Instant,
     shell_retry_after: HashMap<usize, Instant>,
     preferences: Preferences,
@@ -7503,7 +7532,7 @@ impl State {
                 if action == SessionAction::Lock {
                     self.lock_session()
                 } else {
-                    start_session_action(action)
+                    self.start_session_action(action)
                         .map_err(|error| format!("The power action could not be started: {error}"))
                 }
             }
@@ -8826,12 +8855,19 @@ impl State {
         Ok(index)
     }
 
+    fn start_session_action(&mut self, action: SessionAction) -> io::Result<()> {
+        self.session_commands
+            .push((action, spawn_session_action(action)?));
+        Ok(())
+    }
+
     fn apply_overview_power_action(&mut self, action: OverviewPowerAction) -> Result<(), String> {
         self.output_dirty = true;
         self.full_output_damage = true;
         match action {
             OverviewPowerAction::Lock => self.lock_session(),
-            OverviewPowerAction::Logout => start_session_action(SessionAction::Logout)
+            OverviewPowerAction::Logout => self
+                .start_session_action(SessionAction::Logout)
                 .map_err(|error| format!("Log out could not be started: {error}")),
             OverviewPowerAction::Restart | OverviewPowerAction::PowerOff => {
                 if !self
@@ -8845,7 +8881,7 @@ impl State {
                 } else {
                     SessionAction::PowerOff
                 };
-                start_session_action(action)
+                self.start_session_action(action)
                     .map_err(|error| format!("The power action could not be started: {error}"))
             }
         }
@@ -12113,6 +12149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         workspace_supervisors: (0..workspace_count).map(|_| None).collect(),
         workspace_runtime_policies: (0..workspace_count).map(|_| None).collect(),
         workspace_shells: (0..workspace_count).map(|_| None).collect(),
+        session_commands: Vec::new(),
         next_shell_check: Instant::now(),
         shell_retry_after: HashMap::new(),
         preferences,
@@ -12230,6 +12267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.begin_pending_clipboard_capture();
         state.finish_clipboard_captures();
         state.reap_exited_workspace_supervisors();
+        collect_session_commands(&mut state.session_commands);
         state.check_connectors();
         state.sync_membership();
         state.render_if_dirty()?;
@@ -16533,24 +16571,71 @@ mod tests {
     }
 
     #[test]
-    fn session_actions_map_only_to_bounded_logind_commands() {
+    fn finished_session_commands_are_collected_and_running_ones_stay() {
+        let command = |program: &str| {
+            Command::new(program)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        // "cat" runs until its input is closed.
+        let mut commands = vec![
+            (SessionAction::Restart, command("cat")),
+            (SessionAction::PowerOff, command("false")),
+            (SessionAction::Restart, command("cat")),
+            (SessionAction::Logout, command("true")),
+        ];
+        let collected = |commands: &mut Vec<_>, left: usize| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while commands.len() > left && Instant::now() < end {
+                collect_session_commands(commands);
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        collected(&mut commands, 2);
+        assert!(
+            commands
+                .iter()
+                .all(|(action, _)| *action == SessionAction::Restart)
+        );
+        assert_eq!(commands.len(), 2);
+        drop(commands[0].1.stdin.take());
+        collected(&mut commands, 1);
+        assert_eq!(commands.len(), 1);
+        drop(commands[0].1.stdin.take());
+        collected(&mut commands, 0);
+        assert!(commands.is_empty());
+    }
+
+    #[test]
+    fn session_actions_map_only_to_bounded_commands() {
         assert_eq!(SessionAction::parse("lock"), Some(SessionAction::Lock));
-        assert!(SessionAction::Lock.loginctl_arguments(None).is_err());
+        assert!(SessionAction::Lock.command(None).is_err());
         assert_eq!(
             SessionAction::Logout
-                .loginctl_arguments(Some(OsStr::new("962")))
+                .command(Some(OsStr::new("962")))
                 .unwrap(),
-            [OsString::from("terminate-session"), OsString::from("962")]
+            (
+                "loginctl",
+                vec![OsString::from("terminate-session"), OsString::from("962")]
+            )
         );
         assert_eq!(
-            SessionAction::Restart.loginctl_arguments(None).unwrap(),
-            [OsString::from("reboot")]
+            SessionAction::Restart.command(None).unwrap(),
+            (
+                "systemctl",
+                vec!["reboot".into(), "--no-ask-password".into()]
+            )
         );
         assert_eq!(
-            SessionAction::PowerOff.loginctl_arguments(None).unwrap(),
-            [OsString::from("poweroff")]
+            SessionAction::PowerOff.command(None).unwrap(),
+            (
+                "systemctl",
+                vec!["poweroff".into(), "--no-ask-password".into()]
+            )
         );
-        assert!(SessionAction::Logout.loginctl_arguments(None).is_err());
+        assert!(SessionAction::Logout.command(None).is_err());
         assert_eq!(SessionAction::parse("suspend"), None);
     }
 
