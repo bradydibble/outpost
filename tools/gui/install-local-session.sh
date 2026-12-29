@@ -21,6 +21,13 @@ session required pam_loginuid.so
 session optional pam_keyinit.so force revoke
 @include common-session
 PAM
+    # This pre-authentication fixture has no desktop portals. Newer GTK tries
+    # them by default and waits for a backend that intentionally is not started.
+    # Apply only to the greeter PAM service, never authenticated applications.
+    install -d "$stage/etc/outpost"
+    printf '%s\n' 'GDK_DEBUG=no-portals' > "$stage/etc/outpost/headless-greeter.env"
+    printf '%s\n' 'session optional pam_env.so envfile=/etc/outpost/headless-greeter.env readenv=1' >> "$stage/etc/pam.d/outpost-greeter"
+
 fi
 getent group outpost-greeter >/dev/null || groupadd -r outpost-greeter
 getent passwd outpost-greeter >/dev/null || useradd -r -g outpost-greeter -d /var/lib/outpost-greeter -s /usr/sbin/nologin outpost-greeter

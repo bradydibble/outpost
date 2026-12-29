@@ -23,6 +23,9 @@ The Ubuntu setup removes globally exported per-user paths from `/etc/environment
 ([runner image issue](https://github.com/actions/runner-images/issues/14649)),
 preserving unrelated settings and saving the original privately under `/run`.
 PAM/logind then supply each test user's own runtime and configuration directories.
+The disposable Ubuntu greeter fixture disables GTK's automatic desktop-portal
+lookup through its own PAM environment. Authenticated applications retain their
+normal portals; this does not qualify Ubuntu's production greeter integration.
 Ubuntu 26.04 dependencies and runtime setup:
 
 ```sh

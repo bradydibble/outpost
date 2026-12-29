@@ -1,3 +1,19 @@
+# PR #44 — full direct Linux suite passed; hosted compatibility pending
+
+All 18 GUI cases passed in 1019.81 seconds after complete installation on owned
+Rocky VM2226, using only the local memory-output driver. Cleanup passed.
+Evidence: gates-todo/6.9975-headless-pr-testing/evidence/direct-linux.md.
+Hosted run 52572243220 fixed the environment fault, then exposed newer GTK
+waiting for desktop portals in the unauthenticated greeter. The disposable
+Debian-family greeter PAM fixture now disables only that GTK portal lookup;
+authenticated applications and all isolation assertions remain unchanged.
+Harness checks pass. Next: publish the fixture correction and validate hosted CI.
+Gate stays partial/open; no merge/closure authorized. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; full reload required after context
+change with its reference and authoritative project/gate records.
+
+---
+
 # PR #44 — hosted runner environment correction
 
 Five focused direct-Linux volume/lifecycle/recovery cases passed in 345.95s.
