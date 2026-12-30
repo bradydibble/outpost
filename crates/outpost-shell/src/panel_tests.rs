@@ -766,3 +766,154 @@ fn panel_search_fields_take_focus_and_select_the_previous_query() {
     }
     window.close();
 }
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
+fn enter_in_search_opens_the_first_result() {
+    gtk::init().unwrap();
+    let files = ui::panel_button(
+        906,
+        "folder-symbolic",
+        "Files",
+        &ui::large_panel("Files", ""),
+    );
+    let settings = ui::panel_button(
+        906,
+        "preferences-system-symbolic",
+        "Settings",
+        &ui::large_panel("Settings", ""),
+    );
+    let page = Rc::new(std::cell::RefCell::new(String::new()));
+    let select: SettingsSelector = Rc::new({
+        let page = Rc::clone(&page);
+        move |name| {
+            page.replace(name.to_owned());
+        }
+    });
+    let panel = search_panel(906, &files, &settings, select);
+    let field = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    let button = ui::panel_button(906, "system-search-symbolic", "Search", &panel);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    for item in [&files, &settings, &button] {
+        rail.append(item.widget());
+    }
+    let window = show(&rail);
+    // Enter arrives before GTK reports the changed text, so nothing settles in between.
+    let enter = |text: &str| {
+        for item in [&files, &settings] {
+            item.popover().popdown();
+        }
+        page.replace(String::new());
+        button.popup();
+        settle();
+        field.set_text(text);
+        field.emit_activate();
+        settle();
+        (
+            files.popover().is_mapped(),
+            settings.popover().is_mapped(),
+            page.borrow().clone(),
+        )
+    };
+    for text in ["", "  ", "no such result"] {
+        assert_eq!(enter(text), (false, false, String::new()), "{text:?}");
+        assert!(button.popover().is_mapped(), "closed with {text:?}");
+    }
+    assert_eq!(enter("folder"), (true, false, String::new()));
+    assert!(!button.popover().is_mapped());
+    // "workspace" matches the Settings application, which opens on Appearance, and the
+    // Workspace page. The application comes first on the screen.
+    assert_eq!(enter("workspace"), (false, true, "appearance".to_owned()));
+    // Only a setting matches here.
+    assert_eq!(enter("placement"), (false, true, "workspace".to_owned()));
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
+fn applications_use_equal_full_width_tiles_and_reset_favorites() {
+    gtk::init().unwrap();
+    let control = || {
+        ui::panel_button(
+            901,
+            "folder-symbolic",
+            "Fixture",
+            &GtkBox::new(Orientation::Vertical, 0),
+        )
+    };
+    let (panel, _) = applications_panel(901, &control(), &control(), &control());
+    let window = show(&panel);
+    let button = |name: &str| {
+        descendants(panel.upcast_ref())
+            .into_iter()
+            .find_map(|w| {
+                w.downcast::<Button>()
+                    .ok()
+                    .filter(|b| b.label().as_deref() == Some(name))
+            })
+            .unwrap()
+    };
+    assert!(button("Favorites").has_css_class("active"));
+    button("All").emit_clicked();
+    settle();
+    let flow = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::FlowBox>().ok())
+        .unwrap();
+    let mut children = Vec::new();
+    let mut child = flow.first_child();
+    while let Some(c) = child {
+        children.push(c.clone());
+        child = c.next_sibling();
+    }
+    assert!(button("Favorites").has_css_class("outpost-app-filter"));
+    assert!(button("Your apps").has_css_class("outpost-nav-button"));
+    let widgets = descendants(flow.upcast_ref());
+    assert!(!widgets.iter().any(|w| w.is::<gtk::MenuButton>()));
+    assert!(
+        widgets
+            .iter()
+            .any(|w| w
+                .clone()
+                .downcast::<Button>()
+                .is_ok_and(|b| b.tooltip_text().as_deref()
+                    == Some("Managed by the operating system")
+                    && !b.is_sensitive()))
+    );
+    assert!(widgets.iter().any(|w| {
+        w.clone()
+            .downcast::<Button>()
+            .is_ok_and(|b| b.tooltip_text().as_deref() == Some("Add to favorites"))
+    }));
+    assert!(children.len() >= 6);
+    let width = children[0].width();
+    assert!(children.iter().all(|c| (c.width() - width).abs() <= 1));
+    let row: Vec<_> = children
+        .iter()
+        .filter(|c| c.allocation().y() == children[0].allocation().y())
+        .collect();
+    let last = row.last().unwrap().allocation();
+    assert!(
+        flow.width() - last.x() - last.width() < 16,
+        "grid leaves unused width"
+    );
+    window.set_visible(false);
+    window.present();
+    settle();
+    assert!(button("Favorites").has_css_class("active"));
+    let search = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    search.set_text("terminal");
+    settle();
+    assert!(descendants(panel.upcast_ref()).iter().any(|w| {
+        w.clone()
+            .downcast::<Label>()
+            .is_ok_and(|l| l.text() == "Terminal")
+    }));
+    window.close();
+}
