@@ -237,7 +237,15 @@ pub fn parse_configuration(
                 };
             }
             ("Authentication", "Banner") if valid_banner(value) => {
-                configuration.authentication.banner = Some(value.to_owned());
+                // Each Banner entry is one line of the text.
+                let banner = match configuration.authentication.banner.take() {
+                    Some(lines) => format!("{lines}\n{value}"),
+                    None => value.to_owned(),
+                };
+                if banner.len() > MAX_BANNER_BYTES {
+                    return Err(ConfigurationError::Invalid);
+                }
+                configuration.authentication.banner = Some(banner);
             }
             ("Authentication", "MaximumFailedAttempts") => {
                 let attempts = value
@@ -389,6 +397,26 @@ mod tests {
         );
         assert!(configuration.authentication.require_screen_lock);
         assert_eq!(configuration.authentication.screen_lock_idle_seconds, 300);
+    }
+
+    #[test]
+    fn each_banner_entry_is_one_literal_line() {
+        let configuration = parse_configuration(
+            "[Authentication]\nBanner=Authorized use only.\nBanner=C:\\network and \\\\server\\share\n",
+        )
+        .unwrap();
+        assert_eq!(
+            configuration.authentication.banner.as_deref(),
+            Some("Authorized use only.\nC:\\network and \\\\server\\share")
+        );
+        let line = format!("Banner={}\n", "x".repeat(1023));
+        let two = format!("[Authentication]\n{line}Banner={}\n", "x".repeat(1024));
+        assert!(parse_configuration(&two).is_ok());
+        assert!(parse_configuration(&two.replacen('x', "xx", 1)).is_err());
+        assert_eq!(
+            parse_configuration(&format!("{two}Banner=x\n")),
+            Err(ConfigurationError::Invalid)
+        );
     }
 
     #[test]
