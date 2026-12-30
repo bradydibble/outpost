@@ -22,6 +22,7 @@ pub struct AuthenticationPolicy {
     pub maximum_failed_attempts: Option<u16>,
     pub require_screen_lock: bool,
     pub screen_lock_idle_seconds: u32,
+    pub power_actions: bool,
 }
 
 impl Default for AuthenticationPolicy {
@@ -32,6 +33,7 @@ impl Default for AuthenticationPolicy {
             maximum_failed_attempts: None,
             require_screen_lock: false,
             screen_lock_idle_seconds: 300,
+            power_actions: true,
         }
     }
 }
@@ -264,6 +266,9 @@ pub fn parse_configuration(
                 }
                 configuration.authentication.screen_lock_idle_seconds = seconds;
             }
+            ("Authentication", "PowerActions") => {
+                configuration.authentication.power_actions = parse_bool(value)?;
+            }
             ("SELinux", "Role") if valid_role(value) => {
                 configuration.selinux.role = Some(value.to_owned());
             }
@@ -392,6 +397,16 @@ mod tests {
     }
 
     #[test]
+    fn power_actions_are_allowed_unless_the_administrator_refuses_them() {
+        let missing = parse_configuration("[Authentication]\nMode=password\n").unwrap();
+        assert!(missing.authentication.power_actions);
+        let allowed = parse_configuration("[Authentication]\nPowerActions=true\n").unwrap();
+        assert!(allowed.authentication.power_actions);
+        let refused = parse_configuration("[Authentication]\nPowerActions=false\n").unwrap();
+        assert!(!refused.authentication.power_actions);
+    }
+
+    #[test]
     fn parses_root_controlled_login_background_policy() {
         let configuration = parse_configuration(
             "[Appearance]\nBackground=/var/lib/outpost/login-background.png\nBackgroundLocked=true\n",
@@ -449,6 +464,7 @@ mod tests {
             "[Authentication]\nMaximumFailedAttempts=101\n",
             "[Authentication]\nRequireScreenLock=yes\n",
             "[Authentication]\nScreenLockIdleSeconds=29\n",
+            "[Authentication]\nPowerActions=yes\n",
             "[Appearance]\nBackground=relative.png\n",
             "[Appearance]\nBackground=/var/lib/outpost/../shadow.png\n",
             "[Appearance]\nBackgroundLocked=yes\n",
