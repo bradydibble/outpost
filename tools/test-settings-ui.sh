@@ -48,6 +48,7 @@ checked_test panel_tests::rail_buttons_open_and_switch_popovers --ignored --noca
 checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture
 checked_test panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
 checked_test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
+checked_test panel_tests::setting_rows_share_one_height_and_reserve_no_empty_line
 checked_test applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
 checked_test rail_settings::tests::native_battery_icon_tracks_capacity_charging_and_removal
 checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_state

@@ -593,3 +593,35 @@ fn applications_use_equal_full_width_tiles_and_reset_favorites() {
     }));
     window.close();
 }
+
+#[test]
+#[ignore = "requires an isolated native GTK display"]
+fn setting_rows_share_one_height_and_reserve_no_empty_line() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    gtk::init().unwrap();
+    let page = GtkBox::new(Orientation::Vertical, 14);
+    let [one_line, two_lines] = ["One line.", "First line.\nSecond line."].map(|detail| {
+        let action = device_row("Button", detail);
+        action.append(&settings_action("Connect"));
+        let choices = [("Choice", String::new(), true)];
+        let rows = [
+            information_row("Text", detail),
+            action,
+            setting_dropdown_row("Menu", detail, choices),
+            accessibility_toggle_row("Switch", detail, false, PreferenceCommand::ReducedMotion),
+        ];
+        for row in &rows {
+            page.append(row);
+        }
+        rows
+    });
+    let window = show(&page);
+    let [one_line, two_lines] = [one_line, two_lines].map(|rows| rows.map(|row| row.height()));
+    assert_eq!(one_line, [one_line[0]; 4], "rows with one line differ");
+    assert_eq!(two_lines, [two_lines[0]; 4], "rows with two lines differ");
+    assert!(
+        one_line[0] < two_lines[0],
+        "a row with one line is as tall as one with two: {one_line:?}"
+    );
+    window.close();
+}
