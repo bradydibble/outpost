@@ -359,11 +359,16 @@ fn build_ui(application: &Application) {
         let submitting = Rc::clone(&submitting);
         move |_, key, _, _| {
             if key == gdk::Key::Escape && !submitting.get() {
-                username.set_text("");
                 password.set_text("");
                 status.set_text("");
                 progress.set_opacity(0.0);
-                username.grab_focus();
+                // The user name of a locked session cannot be typed again.
+                if lock_mode {
+                    password.grab_focus();
+                } else {
+                    username.set_text("");
+                    username.grab_focus();
+                }
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
