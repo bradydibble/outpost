@@ -17,6 +17,11 @@ pub struct HeldKeys {
     repeat: Option<(u32, Action, Instant)>,
 }
 impl HeldKeys {
+    /// The release belongs to this press, even if the press changes focus.
+    pub fn intercept(&mut self, code: u32) -> bool {
+        self.down.insert(code)
+    }
+
     pub fn release(&mut self, code: u32) -> bool {
         if self.repeat.is_some_and(|(key, _, _)| key == code) {
             self.repeat = None;
@@ -37,7 +42,7 @@ impl HeldKeys {
             }
             return None;
         }
-        if !self.down.insert(code) {
+        if !self.intercept(code) {
             return None;
         }
         if action.repeats() {

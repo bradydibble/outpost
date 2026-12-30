@@ -7,6 +7,7 @@ mod displays;
 mod gestures;
 mod hardware_cursor;
 mod hardware_keys;
+mod overview_keys;
 mod surface_input;
 #[cfg(test)]
 use smithay::desktop::WindowSurfaceType;
@@ -4766,6 +4767,9 @@ impl State {
     }
 
     fn overview_hover_frame(&mut self, now: Instant) -> Option<OverviewHoverFrame> {
+        if self.view_transition.is_some() {
+            return None;
+        }
         if self.preferences.reduced_motion {
             self.overview_hover_animation = None;
             return self.overview_hovered.map(|workspace| OverviewHoverFrame {
@@ -8305,7 +8309,12 @@ impl State {
                 ),
             );
             if self.view_mode == ViewMode::Overview {
-                self.set_overview_hovered(hovered);
+                if self.overview_hovered.is_some() {
+                    // The keyboard selection can be painted now, even with motion reduced.
+                    self.output_dirty = true;
+                } else {
+                    self.set_overview_hovered(hovered);
+                }
             }
         }
         if self
@@ -9354,7 +9363,12 @@ impl State {
         }
         match action {
             ShortcutAction::Overview => {
+                let previous = self.view_mode;
                 self.set_view_mode(ViewMode::Overview, Instant::now());
+                if let ViewMode::Workspace(index) = previous {
+                    // Keep keyboard focus on the originating card until the pointer moves.
+                    self.set_overview_hovered(Some(index));
+                }
                 return;
             }
             ShortcutAction::Settings => {
@@ -9582,9 +9596,7 @@ impl State {
                 if let Err(error) = self.refresh_notification_toasts(Instant::now()) {
                     tracing::warn!(?error, "could not update notification hover");
                 }
-                if self.view_transition.is_none() {
-                    self.update_overview_hover();
-                }
+                self.update_overview_hover();
                 self.damage_cursor_motion(previous);
                 if !self.touch.dragging() {
                     self.update_interactive_action();
@@ -9682,6 +9694,7 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         if let Some(keyboard) = self.seat.get_keyboard() {
             let mut requested_desktop = None;
+            let mut requested_view = None;
             keyboard.input::<(), _>(
                 self,
                 key_code,
@@ -9751,6 +9764,42 @@ impl State {
                         }
                         return smithay::input::keyboard::FilterResult::Intercept(());
                     }
+                    if key_state == smithay::backend::input::KeyState::Pressed
+                        && state.native_shell_visible()
+                        && state.native_shell.popups.is_empty()
+                        && state.workspace_creation.is_none()
+                        && state.dnd_icon.is_none()
+                        && state.touch.entries.is_empty()
+                        && state.view_transition.is_none()
+                        && !modifiers.ctrl
+                        && !modifiers.logo
+                        && !modifiers.alt
+                    {
+                        let symbol = key.modified_sym().raw();
+                        if matches!(symbol, keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab) {
+                            // Tab moves focus into GTK. Its buttons own Enter until a card
+                            // is highlighted again by an arrow or pointer movement.
+                            state.set_overview_hovered(None);
+                        } else if !modifiers.shift
+                            && let Some(action) = overview_keys::card_action(
+                                symbol,
+                                state.output.primary_size(),
+                                &state.workspace_active,
+                                state.overview_hovered,
+                            )
+                        {
+                            state.held_hardware_keys.intercept(key_code.raw());
+                            match action {
+                                overview_keys::CardAction::Highlight(index) => {
+                                    state.set_overview_hovered(Some(index))
+                                }
+                                overview_keys::CardAction::Open(index) => {
+                                    requested_view = Some(ViewMode::Workspace(index))
+                                }
+                            }
+                            return smithay::input::keyboard::FilterResult::Intercept(());
+                        }
+                    }
                     if modifiers.ctrl
                         && modifiers.logo
                         && !modifiers.alt
@@ -9779,7 +9828,7 @@ impl State {
                         )
                     }) {
                         if key_state == smithay::backend::input::KeyState::Pressed {
-                            state.set_view_mode(view, input_at);
+                            requested_view = Some(view);
                         }
                         smithay::input::keyboard::FilterResult::Intercept(())
                     } else if state.view_transition.is_some() {
@@ -9790,7 +9839,9 @@ impl State {
                 },
             );
             // Setting keyboard focus inside the input filter would re-enter Smithay.
-            if let Some((workspace, desktop)) = requested_desktop {
+            if let Some(view) = requested_view {
+                self.set_view_mode(view, input_at);
+            } else if let Some((workspace, desktop)) = requested_desktop {
                 self.switch_local_desktop(workspace, desktop, time);
             }
         }
@@ -9840,6 +9891,7 @@ impl State {
         {
             if state == ButtonState::Pressed {
                 self.native_shell.pointer_buttons.insert(button);
+                self.set_overview_hovered(None);
                 self.focus_native_shell();
             } else {
                 self.native_shell.pointer_buttons.remove(&button);
