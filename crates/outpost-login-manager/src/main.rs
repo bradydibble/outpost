@@ -221,6 +221,10 @@ mod linux {
             let request = match read_login_manager_request(&stream) {
                 Ok(LoginManagerRequest::Authenticate(request)) => request,
                 Ok(LoginManagerRequest::SystemAction(action)) => {
+                    if !configuration.authentication.power_actions {
+                        log_event("system-action-rejected", "reason=administrator-disabled");
+                        continue;
+                    }
                     log_event("system-action-requested", system_action_name(action));
                     perform_system_action(action)?;
                     continue;
@@ -910,6 +914,9 @@ mod linux {
         ];
         if let Some(banner) = &configuration.authentication.banner {
             command.push(format!("OUTPOST_LOGIN_BANNER={banner}").into());
+        }
+        if !configuration.authentication.power_actions {
+            command.push("OUTPOST_LOGIN_POWER_ACTIONS_DISABLED=1".into());
         }
         if configuration.authentication.mode == AuthenticationMode::SmartCardOnly {
             command.push("OUTPOST_LOGIN_SMART_CARD_ONLY=1".into());
