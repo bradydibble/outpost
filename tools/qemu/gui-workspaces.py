@@ -202,8 +202,12 @@ class Desktop:
         return (root, matches[0]) if len(matches) == 1 else None
 
     def press(self, frame, name, role="button"):
-        root, item = self.wait(lambda: self.control(frame, name, role),
-                               frame + ": " + name)
+        # GTK lists the controls of a new window before the window has a size.
+        # A position computed from that misses the control.
+        def placed():
+            found = self.control(frame, name, role)
+            return found if found and all(found[0]["bounds"][2:]) else None
+        root, item = self.wait(placed, frame + ": " + name)
         _, _, width, height = root["bounds"]
         if frame == "Outpost Overview":
             origin = ((self.width - width) / 2, self.height - height - 20)
