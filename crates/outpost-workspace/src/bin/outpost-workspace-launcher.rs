@@ -1,5 +1,12 @@
 use std::{
-    env, ffi::OsString, fs, io::Write, os::fd::AsRawFd, os::unix::process::CommandExt,
+    env,
+    ffi::OsString,
+    fs,
+    io::Write,
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::process::CommandExt,
+    },
     process::Command,
 };
 
@@ -16,7 +23,9 @@ use outpost_workspace::{
 };
 
 fn main() {
-    match run() {
+    // The compositor stops this process when readiness closes, so an error has to be written first.
+    let mut readiness = None;
+    match run(&mut readiness) {
         Ok(Some(code)) => std::process::exit(code),
         Ok(None) => {}
         Err(error) => {
@@ -27,16 +36,18 @@ fn main() {
     }
 }
 
-fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
+fn run(readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn std::error::Error>> {
     verify_session_parent()?;
     let control = env::var_os("OUTPOST_WORKSPACE_CONTROL_FD")
         .ok_or("missing Workspace control descriptor")?;
     let control = owned_fd_from_argument(&control)?;
     clear_close_on_exec(control.as_raw_fd())?;
-    let readiness = env::var_os("OUTPOST_WORKSPACE_READY_FD")
+    let ready_fd = env::var_os("OUTPOST_WORKSPACE_READY_FD")
         .ok_or("missing Workspace readiness descriptor")?;
-    let readiness = owned_fd_from_argument(&readiness)?;
-    clear_close_on_exec(readiness.as_raw_fd())?;
+    let ready_fd = readiness
+        .insert(owned_fd_from_argument(&ready_fd)?)
+        .as_raw_fd();
+    clear_close_on_exec(ready_fd)?;
     let policy = env::var("OUTPOST_WORKSPACE_POLICY").map_err(|_| "missing Workspace policy")?;
     let policy = WorkspacePolicy::parse(&policy)?;
     let plan = IsolationPlan::from_policy(&policy)?;
@@ -58,7 +69,7 @@ fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
         .map_err(|e| format!("start Workspace process namespace: {e}"))?
     {
         drop(control);
-        drop(readiness);
+        *readiness = None;
         #[cfg(target_os = "linux")]
         drop(network_lease);
         #[cfg(not(target_os = "linux"))]
@@ -80,10 +91,7 @@ fn run() -> Result<Option<i32>, Box<dyn std::error::Error>> {
             "OUTPOST_WORKSPACE_CONTROL_FD",
             control.as_raw_fd().to_string(),
         )
-        .env(
-            "OUTPOST_WORKSPACE_READY_FD",
-            readiness.as_raw_fd().to_string(),
-        )
+        .env("OUTPOST_WORKSPACE_READY_FD", ready_fd.to_string())
         .env("OUTPOST_WORKSPACE_POLICY", policy.canonical());
     if let Some(network_lease) = network_lease.as_ref() {
         command.env(
