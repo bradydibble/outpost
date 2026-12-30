@@ -900,6 +900,11 @@ fn send_record(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+const RECEIVE_MESSAGE_FLAGS: libc::c_int = libc::MSG_CMSG_CLOEXEC;
+#[cfg(not(target_os = "linux"))]
+const RECEIVE_MESSAGE_FLAGS: libc::c_int = 0;
+
 fn receive_record(socket: RawFd) -> Result<ReceivedRequest, ReceiveError> {
     let mut payload = [0_u8; MAX_MESSAGE_BYTES];
     let mut control = ControlBuffer([0_u8; 64]);
@@ -913,16 +918,16 @@ fn receive_record(socket: RawFd) -> Result<ReceivedRequest, ReceiveError> {
     message.msg_control = control.0.as_mut_ptr().cast();
     message.msg_controllen = control.0.len() as _;
     // SAFETY: msghdr references initialized writable buffers for the duration of recvmsg.
-    let received = unsafe { libc::recvmsg(socket, &mut message, 0) };
+    let received = unsafe { libc::recvmsg(socket, &mut message, RECEIVE_MESSAGE_FLAGS) };
     if received < 0 {
         return Err(io::Error::last_os_error().into());
     }
-    if message.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
-        return Err(ProtocolError::TruncatedMessage.into());
+    let request = if message.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
+        Err(ProtocolError::TruncatedMessage)
+    } else {
+        parse_request(&payload[..received as usize])
     }
-    let received = usize::try_from(received).map_err(|_| ProtocolError::TruncatedMessage)?;
-    let text = std::str::from_utf8(&payload[..received]).map_err(|_| ProtocolError::InvalidUtf8)?;
-    let request = SupervisorRequest::parse(text)?;
+    .inspect_err(|_| release_descriptors(&message))?;
     let descriptors = received_descriptors(&message)?;
     let (wayland_socket, response_socket) = match (&request, descriptors.as_slice()) {
         (
@@ -1019,6 +1024,17 @@ fn close_descriptors(descriptors: &[RawFd]) {
         unsafe {
             libc::close(*descriptor);
         }
+    }
+}
+
+fn parse_request(payload: &[u8]) -> Result<SupervisorRequest, ProtocolError> {
+    let text = std::str::from_utf8(payload).map_err(|_| ProtocolError::InvalidUtf8)?;
+    SupervisorRequest::parse(text)
+}
+
+fn release_descriptors(message: &libc::msghdr) {
+    if let Ok(descriptors) = received_descriptors(message) {
+        close_descriptors(&descriptors);
     }
 }
 
@@ -1340,5 +1356,58 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn send_payload_with_descriptor(socket: RawFd, payload: &[u8], descriptor: RawFd) {
+        let mut io_vector = libc::iovec {
+            iov_base: payload.as_ptr().cast_mut().cast(),
+            iov_len: payload.len(),
+        };
+        let mut control = ControlBuffer([0_u8; 64]);
+        let mut message: libc::msghdr = unsafe { mem::zeroed() };
+        message.msg_iov = &mut io_vector;
+        message.msg_iovlen = 1;
+        // SAFETY: CMSG_SPACE is a pure size calculation for one RawFd payload.
+        let control_length = unsafe { libc::CMSG_SPACE(mem::size_of::<RawFd>() as _) as usize };
+        message.msg_control = control.0.as_mut_ptr().cast();
+        message.msg_controllen = control_length as _;
+        // SAFETY: control buffer is sized for one descriptor and lives through sendmsg.
+        unsafe {
+            let header = libc::CMSG_FIRSTHDR(&message);
+            (*header).cmsg_level = libc::SOL_SOCKET;
+            (*header).cmsg_type = libc::SCM_RIGHTS;
+            (*header).cmsg_len = libc::CMSG_LEN(mem::size_of::<RawFd>() as _) as _;
+            libc::CMSG_DATA(header).cast::<RawFd>().write(descriptor);
+        }
+        // SAFETY: msghdr references live payload/control buffers for the duration of the call.
+        let sent = unsafe { libc::sendmsg(socket, &message, libc::MSG_NOSIGNAL) };
+        assert_eq!(sent, payload.len() as _);
+    }
+
+    #[test]
+    fn rejected_records_release_their_descriptor() {
+        let oversized = vec![b' '; MAX_MESSAGE_BYTES + 1];
+        for (payload, expected) in [
+            (b"\xff\xfe broken".as_slice(), ProtocolError::InvalidUtf8),
+            (
+                b"v2 launch shell 100 dark".as_slice(),
+                ProtocolError::UnknownApplication,
+            ),
+            (oversized.as_slice(), ProtocolError::TruncatedMessage),
+        ] {
+            let (sender, receiver) = SupervisorChannel::pair().unwrap();
+            let (record, mut probe) = UnixStream::pair().unwrap();
+            send_payload_with_descriptor(sender.as_raw_fd(), payload, record.as_raw_fd());
+            drop(record);
+            assert!(matches!(
+                receiver.receive(),
+                Err(ReceiveError::Protocol(rejected)) if rejected == expected
+            ));
+            probe
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut byte = [0_u8; 1];
+            assert_eq!(probe.read(&mut byte).unwrap(), 0);
+        }
     }
 }
