@@ -9831,7 +9831,7 @@ impl State {
                             requested_view = Some(view);
                         }
                         smithay::input::keyboard::FilterResult::Intercept(())
-                    } else if state.view_transition.is_some() {
+                    } else if transition_blocks_key(state.view_transition.is_some(), key_state) {
                         smithay::input::keyboard::FilterResult::Intercept(())
                     } else {
                         smithay::input::keyboard::FilterResult::Forward
@@ -10273,6 +10273,15 @@ fn portal_workspace_capability(capability: Capability) -> Option<WorkspaceCapabi
 
 const fn release_finishes_intercepted_transition(state: ButtonState) -> bool {
     matches!(state, ButtonState::Released)
+}
+
+/// A release always goes through. The window in front already knows that Ctrl
+/// is down from the shortcut that opened it, and would keep it down.
+fn transition_blocks_key(
+    transitioning: bool,
+    key_state: smithay::backend::input::KeyState,
+) -> bool {
+    transitioning && key_state == smithay::backend::input::KeyState::Pressed
 }
 
 fn transition_blocks_pointer_button(
@@ -17222,6 +17231,14 @@ mod tests {
     fn overview_never_routes_pointer_focus_into_live_workspace_windows() {
         assert!(!workspace_pointer_routing_enabled(ViewMode::Overview));
         assert!(workspace_pointer_routing_enabled(ViewMode::Workspace(0)));
+    }
+
+    #[test]
+    fn a_view_transition_blocks_a_key_press_but_never_a_release() {
+        use smithay::backend::input::KeyState;
+        assert!(transition_blocks_key(true, KeyState::Pressed));
+        assert!(!transition_blocks_key(true, KeyState::Released));
+        assert!(!transition_blocks_key(false, KeyState::Pressed));
     }
 
     #[test]
