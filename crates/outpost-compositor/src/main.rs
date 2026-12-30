@@ -2079,6 +2079,27 @@ fn configure_client_window(
     state.size = Some((geometry.width, geometry.height).into());
 }
 
+/// The size limits of a client are 0 where it sets none. A dialog that gets less
+/// than its minimum draws past its frame, where nobody can reach its buttons.
+fn parented_dialog_rect(work_area: CoreRect, min: (i32, i32), max: (i32, i32)) -> CoreRect {
+    let fit = |preferred: i32, min: i32, max: i32, available: i32| {
+        let limited = if max > 0 {
+            preferred.min(max)
+        } else {
+            preferred
+        };
+        limited.max(min).min(available).max(1)
+    };
+    let width = fit(work_area.width * 3 / 5, min.0, max.0, work_area.width);
+    let height = fit(work_area.height / 2, min.1, max.1, work_area.height);
+    CoreRect::new(
+        work_area.x + (work_area.width - width) / 2,
+        work_area.y + (work_area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
 fn exact_toplevel_size(surface: &WlSurface) -> Option<(i32, i32)> {
     with_states(surface, |states| {
         let cached = *states.cached_state.get::<SurfaceCachedState>().current();
@@ -6331,6 +6352,24 @@ impl State {
         })
     }
 
+    fn parented_dialog_geometry(
+        &self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+    ) -> Option<(usize, CoreRect)> {
+        let record = self.record_for_surface(parent)?;
+        let SurfaceRole::Client(owner) = record.role else {
+            return None;
+        };
+        let work_area = self.workspace_models[record.workspace].window_work(owner);
+        let (min, max) = with_states(surface, |states| {
+            let cached = *states.cached_state.get::<SurfaceCachedState>().current();
+            (cached.min_size, cached.max_size)
+        });
+        let geometry = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+        Some((record.workspace, geometry))
+    }
+
     fn classify_toplevel(&mut self, surface: &ToplevelSurface) {
         if self.classify_native_shell(surface) {
             return;
@@ -6452,25 +6491,10 @@ impl State {
             return;
         }
 
-        if let Some((workspace, owner)) = parent.as_ref().and_then(|parent| {
-            self.surfaces.iter().find_map(|record| {
-                (record.surface == *parent)
-                    .then_some(record)
-                    .and_then(|record| {
-                        let SurfaceRole::Client(owner) = record.role else {
-                            return None;
-                        };
-                        Some((record.workspace, owner))
-                    })
-            })
-        }) {
-            let work_area = self.workspace_models[workspace].window_work(owner);
-            let geometry = CoreRect::new(
-                work_area.x + work_area.width / 5,
-                work_area.y + work_area.height / 4,
-                (work_area.width * 3 / 5).max(1),
-                (work_area.height / 2).max(1),
-            );
+        if let Some((workspace, geometry)) = parent
+            .as_ref()
+            .and_then(|parent| self.parented_dialog_geometry(surface.wl_surface(), parent))
+        {
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[workspace].set_modal(Some((id, geometry)));
@@ -11490,6 +11514,26 @@ impl CompositorHandler for State {
                 self.configure_workspace(workspace);
                 self.damage_workspace(workspace, true);
             }
+        }
+        // A client can send its size limits after the dialog got its first size.
+        let dialog_resize = self.record_for_surface(surface).and_then(|record| {
+            let SurfaceRole::Modal(id) = record.role else {
+                return None;
+            };
+            let toplevel = record.toplevel.clone();
+            let (workspace, geometry) =
+                self.parented_dialog_geometry(surface, &toplevel.parent()?)?;
+            // The lock surface can stand in the place of this dialog.
+            let (shown, current) = self.workspace_models[workspace].modal()?;
+            (shown == id && current != geometry).then_some((toplevel, workspace, id, geometry))
+        });
+        if let Some((toplevel, workspace, id, geometry)) = dialog_resize {
+            self.workspace_models[workspace].set_modal(Some((id, geometry)));
+            toplevel.with_pending_state(|state| {
+                state.size = Some((geometry.width, geometry.height).into());
+            });
+            toplevel.send_configure();
+            self.damage_workspace(workspace, true);
         }
         self.mark_surface_dirty(surface);
     }
@@ -20317,6 +20361,22 @@ mod tests {
             surface_tree_origin(tile, client_window_geometry),
             (outpost_tokens::RAIL_WIDTH - 68, -76)
         );
+    }
+
+    #[test]
+    fn parented_dialogs_keep_the_size_limits_of_the_client() {
+        let work_area = CoreRect::new(0, 60, 1280, 740);
+        for (min, max, size) in [
+            ((0, 0), (0, 0), (768, 370)),
+            ((900, 600), (0, 0), (900, 600)),
+            ((344, 200), (344, 200), (344, 200)),
+            ((2000, 1500), (0, 0), (1280, 740)),
+        ] {
+            let dialog = parented_dialog_rect(work_area, min, max);
+            assert_eq!((dialog.width, dialog.height), size);
+            assert_eq!(dialog.x - work_area.x, work_area.right() - dialog.right());
+            assert_eq!(dialog.y - work_area.y, work_area.bottom() - dialog.bottom());
+        }
     }
 
     #[test]
