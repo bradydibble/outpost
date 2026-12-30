@@ -52,7 +52,7 @@ PY
 done
 dbus-run-session -- sh tools/test-settings-ui.sh "$(cat "$artifacts/outpost-shell-executable")" "$artifacts/settings" >"$artifacts/settings-ui.log" 2>&1 || { cat "$artifacts/settings-ui.log"; exit 1; }
 dbus-run-session -- sh tools/test-login-splash.sh "$(cat "$artifacts/outpost-greeter-executable")" >"$artifacts/greeter-ui.log" 2>&1 || { cat "$artifacts/greeter-ui.log"; exit 1; }
-for test in tests::login_feedback_keeps_the_button_and_form_geometry_stable tests::login_settings_use_native_menu_dropdowns_and_switches; do
+for test in banner::tests::native_markdown_banner_is_bounded tests::login_feedback_keeps_the_button_and_form_geometry_stable tests::login_settings_use_native_menu_dropdowns_and_switches; do
     dbus-run-session -- sh tools/test-login-splash.sh "$(cat "$artifacts/outpost-greeter-executable")" "$test" >>"$artifacts/greeter-ui.log" 2>&1 || { cat "$artifacts/greeter-ui.log"; exit 1; }
 done
 printf '%s\n' 'Native model and isolated GTK component suite passed.'

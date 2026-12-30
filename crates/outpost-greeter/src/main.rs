@@ -21,6 +21,7 @@ use outpost_login_manager::{
     write_system_action_request,
 };
 
+mod banner;
 mod power;
 mod startup;
 
@@ -29,8 +30,6 @@ const DEFAULT_SOCKET: &str = "/run/outpost/login-manager-v1.sock";
 const WALLPAPER_PATH: &str = "/usr/share/outpost/backgrounds/aurora-fold.png";
 const FORM_WIDTH: i32 = 394;
 const IDENTITY_WIDTH: i32 = 330;
-const BANNER_MARGIN: i32 = 24;
-const BANNER_GAP: i32 = 16;
 const CENTER_SPACING: i32 = 209;
 const MARK_TILE_SIZE: i32 = 91;
 const MARK_SPACING: i32 = 13;
@@ -427,7 +426,7 @@ fn build_ui(application: &Application) {
     content.add_overlay(&authentication);
 
     if let Ok(banner_text) = env::var("OUTPOST_LOGIN_BANNER") {
-        add_banner(&content, &banner_text, &center, &clock);
+        banner::install(&content, &banner_text, &center, &clock);
     }
 
     let footer = GtkBox::new(Orientation::Horizontal, 18);
@@ -602,77 +601,6 @@ impl HeldEnter {
     fn release(&self, code: u32) {
         self.0.borrow_mut().retain(|held| *held != code);
     }
-}
-
-/// Adds the administrator's text above the login form and beside the clock.
-/// A long text scrolls in the free space and never grows over the form.
-fn add_banner(content: &Overlay, text: &str, form: &GtkBox, clock: &GtkBox) -> gtk::ScrolledWindow {
-    let label = Label::new(Some(text));
-    label.set_max_width_chars(100);
-    label.set_wrap(true);
-    // A word longer than the free space breaks too.
-    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    let banner = gtk::ScrolledWindow::new();
-    banner.add_css_class("administrator-banner");
-    banner.set_hscrollbar_policy(gtk::PolicyType::Never);
-    banner.set_propagate_natural_width(true);
-    banner.set_propagate_natural_height(true);
-    // The scroll bar stays visible, so a person sees that the text goes on.
-    banner.set_overlay_scrolling(false);
-    banner.set_child(Some(&label));
-    // The arrow and Page keys scroll it after Tab. A short text needs no Tab stop.
-    banner.set_focusable(false);
-    let weak = banner.downgrade();
-    banner.vadjustment().connect_changed(move |text| {
-        if let Some(banner) = weak.upgrade() {
-            banner.set_focusable(text.upper() > text.page_size());
-        }
-    });
-    let keys = gtk::EventControllerKey::new();
-    let position = banner.vadjustment();
-    keys.connect_key_pressed(move |_, key, _, _| {
-        let step = match key {
-            gdk::Key::Up => -position.step_increment(),
-            gdk::Key::Down => position.step_increment(),
-            _ => return glib::Propagation::Proceed,
-        };
-        position.set_value(position.value() + step);
-        glib::Propagation::Stop
-    });
-    banner.add_controller(keys);
-    let (widget, form, clock) = (banner.clone(), form.clone(), clock.clone());
-    content.connect_get_child_position(move |content, child| {
-        if child != &widget {
-            return None;
-        }
-        let natural = |widget: &gtk::Widget, orientation| widget.measure(orientation, -1).1;
-        let beside_clock = content.width()
-            - 2 * (natural(clock.upcast_ref(), Orientation::Horizontal) + 2 * BANNER_MARGIN);
-        let above_form = (content.height() - natural(form.upcast_ref(), Orientation::Vertical)) / 2
-            - BANNER_MARGIN
-            - BANNER_GAP;
-        let (least, most, _, _) = child.measure(Orientation::Horizontal, -1);
-        let width = most.min(beside_clock).max(least);
-        // Only whole lines, at least one, because the notice has to be seen. On a
-        // screen below about 550 pixels that line covers part of the heading.
-        let layout = label.layout();
-        let (all_lines, text) = (layout.line_count().max(1), layout.pixel_size().1.max(1));
-        let frame = natural(child, Orientation::Vertical)
-            - natural(label.upcast_ref(), Orientation::Vertical);
-        let lines = ((above_form - frame) * all_lines / text).max(1);
-        let height = child
-            .measure(Orientation::Vertical, width)
-            .1
-            .min(lines * text / all_lines + frame);
-        Some(gdk::Rectangle::new(
-            (content.width() - width) / 2,
-            BANNER_MARGIN,
-            width,
-            height,
-        ))
-    });
-    content.add_overlay(&banner);
-    banner
 }
 
 fn login_setting_row<W: glib::prelude::IsA<gtk::Widget>>(name: &str, control: &W) -> GtkBox {
@@ -887,12 +815,9 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .clock-time {{ font-size: 22px; font-weight: 800; }}\n\
          .clock-date {{ font-size: 14px; font-weight: 400; }}\n\
          .authentication-label {{ color: {text}; font-size: 13px; }}\n\
-         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 650; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; }}\n\
-         .administrator-banner viewport {{ margin: 9px 0; }}\n\
-         .administrator-banner label {{ padding: 0 18px; }}\n\
-         .administrator-banner scrollbar {{ background: transparent; border: none; margin: 9px 4px 9px 0; }}\n\
-         .administrator-banner scrollbar slider {{ min-width: 6px; border-radius: 3px; background-color: {muted}; }}\n\
-         .administrator-banner:focus-visible {{ border-color: {focus}; box-shadow: 0 0 0 1px {focus}; }}\n\
+         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 400; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; }}\n\
+         .administrator-banner label {{ padding: 9px 18px; }}\n\
+         .administrator-banner:focus-visible {{ outline: 2px solid {focus}; }}\n\
          .greeter-footer {{ color: {text}; }}\n\
          .login-settings-popover contents {{ min-width: 310px; background: {surface}; color: {text}; border: 1px solid rgba(244,239,229,0.30); border-radius: 8px; }}\n\
          .login-settings-title {{ color: {text}; font-size: 18px; font-weight: 750; }}\n\
@@ -1025,7 +950,7 @@ mod tests {
             content.set_size_request(width, height);
             content.add_overlay(&form);
             content.add_overlay(&clock);
-            let long = add_banner(&content, text, &form, &clock);
+            let long = banner::install(&content, text, &form, &clock);
             let window = gtk::Window::new();
             window.set_child(Some(&content));
             window.present();
@@ -1051,29 +976,21 @@ mod tests {
             clear();
             let viewport = long.child().and_downcast::<gtk::Viewport>().unwrap();
             let label = viewport.child().and_downcast::<Label>().unwrap();
-            let layout = label.layout();
-            let mut lines = layout.iter();
-            let mut cut = true;
-            while cut {
-                let end = lines.line_yrange().1 / gtk::pango::SCALE;
-                cut = (end - viewport.height()).abs() > 1;
-                assert!(
-                    !cut || lines.next_line(),
-                    "a line is cut at {width}x{height}: {} of {:?}, {} lines",
-                    viewport.height(),
-                    layout.pixel_size(),
-                    layout.line_count()
-                );
-            }
+            assert!(label.uses_markup());
             assert!(long.grab_focus(), "a long banner takes the keyboard");
             // The form can change its height while the banner is there.
             form.set_size_request(FORM_WIDTH, 400);
             settle();
             clear();
             content.remove_overlay(&long);
-            let short = add_banner(&content, "Authorized use only.", &form, &clock);
+            let short = banner::install(&content, "Authorized use only.", &form, &clock);
             settle();
-            assert!(!short.is_focusable(), "a short banner is no Tab stop");
+            let adjustment = short.vadjustment();
+            assert_eq!(
+                short.is_focusable(),
+                adjustment.upper() > adjustment.page_size(),
+                "only clipped text needs a Tab stop at {width}x{height}"
+            );
             window.close();
         }
     }
