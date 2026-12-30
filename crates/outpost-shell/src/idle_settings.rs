@@ -47,7 +47,7 @@ pub fn display_sleep() -> GtkBox {
     )
 }
 pub fn power_settings() -> GtkBox {
-    let page = GtkBox::new(Orientation::Vertical, 8);
+    let page = GtkBox::new(Orientation::Vertical, 14);
     let settings = saved();
     let available = fs::read_to_string("/sys/power/mem_sleep").unwrap_or_default();
     let choices = SleepMode::ALL
@@ -90,7 +90,7 @@ pub fn power_settings() -> GtkBox {
     page
 }
 pub fn hot_corners() -> GtkBox {
-    let page = GtkBox::new(Orientation::Vertical, 8);
+    let page = GtkBox::new(Orientation::Vertical, 14);
     let settings = saved();
     page.append(&ui::section_title("Hot Corners"));
     page.append(&information_row("Corner actions", "Leave the pointer in a corner for the dwell time. Disable actions last only while it stays there. Lock and screen saver activate once per visit; moving away never unlocks the screen."));

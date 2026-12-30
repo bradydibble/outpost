@@ -24,6 +24,7 @@ active after it is published in GitHub; local validation is recorded separately.
 | Workspace volumes | Real Ephemeral/Sandboxed RO and RW shares; Terminal-launched probe reads, denies RO writes, persists RW writes and checks namespace ownership |
 | Workspace capabilities | Real enabled/root-blocked controls; account/configuration/package write denial, camera/audio/USB exposure, document FUSE mount and network connection denial |
 | Creation failure | Valid share with an impossible destination fails during setup; visible error, process/mount cleanup and corrected retry |
+| Startup error delivery | Native launcher regression checks readiness remains open while the error is written and closes afterward; catches EOF-before-diagnostic races without sleeps |
 | Crash recovery | Owned OLM worker killed deliberately; greeter returns; subsequent login/logout |
 | Window management | Compositor/core model tests: focus, tiling/floating, fullscreen, minimize, placement and modal/input routing; real app close |
 | Application launcher | Real search/nonmatch filtering and keyboard launch; native GTK grid sizing, favorites default, search, star/remove controls, managed-app restrictions |
