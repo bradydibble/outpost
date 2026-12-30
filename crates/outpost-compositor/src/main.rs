@@ -4319,11 +4319,16 @@ impl State {
     }
 
     fn lock_surface_ready(&self) -> bool {
+        // A mapped form without a buffer would leave the desktop in view.
         self.lock_client.as_ref().is_some_and(|client| {
             self.surfaces.iter().any(|record| {
                 record.workspace == 0
                     && matches!(record.role, SurfaceRole::Modal(_))
                     && &record.client == client
+                    && with_renderer_surface_state(&record.surface, |state| {
+                        state.buffer().is_some()
+                    })
+                    .unwrap_or(false)
             })
         })
     }
@@ -4348,6 +4353,9 @@ impl State {
         self.workspace_models[0].set_rail_width(0);
         self.view_mode = ViewMode::Workspace(0);
         self.view_transition = None;
+        // The unlock form lives in the first Workspace, which is not drawn while
+        // another one is in view.
+        self.sync_visibility();
         self.output_dirty = true;
         self.full_output_damage = true;
         tracing::info!("session lock started");
@@ -4377,6 +4385,7 @@ impl State {
                 self.preferences.workspace_rails[0].1,
             );
             self.view_mode = previous_view;
+            self.sync_visibility();
             self.screensaver.unlock(Instant::now());
             self.output_dirty = true;
             self.full_output_damage = true;
@@ -6148,7 +6157,7 @@ impl State {
             ViewMode::Workspace(index) => self
                 .workspace_models
                 .get(index)
-                .filter(|_| self.workspace_active.get(index).copied().unwrap_or(false))
+                // A closed first Workspace still shows the unlock form.
                 .map(Workspace::id)
                 .into_iter()
                 .collect(),
@@ -11030,7 +11039,6 @@ fn workspace_views(
         .collect(),
         ViewMode::Workspace(index) => workspaces
             .get(index)
-            .filter(|_| active.get(index).copied().unwrap_or(false))
             .map(|workspace| WorkspaceView {
                 index,
                 rect: Rectangle::from_size(size.to_logical(1)),
