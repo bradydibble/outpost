@@ -4211,7 +4211,7 @@ struct State {
     compositor_resize_intercepted: bool,
     notification_toasts: Vec<NotificationToast>,
     next_notification_id: u64,
-    notification_click_intercepted: bool,
+    notification_buttons: HashSet<u32>,
     permission_broker: PermissionBroker,
     disconnected_clients: Arc<Mutex<Vec<ClientId>>>,
     input_devices: Vec<LibinputDevice>,
@@ -5709,6 +5709,11 @@ impl State {
         .enumerate()
         .map(|(i, r)| (i, self.output.on_primary(r)))
         .find(|(_, frame)| frame.contains(CorePoint::new(location.x, location.y)))
+    }
+
+    fn notification_id_at(&self, location: Point<f64, Logical>) -> Option<u64> {
+        self.notification_at(location)
+            .map(|(index, _)| self.notification_toasts[index].id)
     }
 
     fn refresh_notification_toasts(
@@ -9915,11 +9920,25 @@ impl State {
             // otherwise the first real Workspace click is discarded.
             if release_finishes_intercepted_transition(state) {
                 self.overview_click_intercepted = false;
-                self.notification_click_intercepted = false;
+                self.notification_buttons.remove(&button);
                 self.compositor_resize_intercepted = false;
                 self.pressed_serial = None;
             }
             return;
+        }
+        let over_notification = self.notification_at_pointer().is_some();
+        match notification_button_action(
+            &mut self.notification_buttons,
+            button,
+            state,
+            over_notification,
+        ) {
+            NotificationButtonAction::Activate => {
+                self.activate_notification_at_pointer(button);
+                return;
+            }
+            NotificationButtonAction::Consume => return,
+            NotificationButtonAction::Pass => {}
         }
         if self.native_modal_visible()
             || self.native_pointer_target().is_some()
@@ -9987,11 +10006,6 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         match state {
             ButtonState::Pressed => {
-                if self.notification_at_pointer().is_some() {
-                    self.notification_click_intercepted = true;
-                    self.activate_notification_at_pointer(button);
-                    return;
-                }
                 let target = self.view_target().map(|target| target.surface);
                 let target_is_overlay_popup = target.as_ref().is_some_and(|target| {
                     self.popups
@@ -10149,10 +10163,6 @@ impl State {
                 }
             }
             ButtonState::Released => {
-                if self.notification_click_intercepted {
-                    self.notification_click_intercepted = false;
-                    return;
-                }
                 if self.overview_click_intercepted {
                     self.overview_click_intercepted = false;
                     return;
@@ -10304,6 +10314,39 @@ fn portal_workspace_capability(capability: Capability) -> Option<WorkspaceCapabi
         | Capability::OpenFile
         | Capability::OpenUri
         | Capability::Location => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NotificationButtonAction {
+    Activate,
+    Consume,
+    Pass,
+}
+
+/// Notifications are drawn above every window and shell panel, so they take a
+/// press first. Dismissing one uncovers whatever is behind it, so the release of
+/// the same button must not reach that. `held` has the buttons that went down on
+/// a notification. Each button counts by itself: one that went down in a panel
+/// also comes up there.
+fn notification_button_action(
+    held: &mut HashSet<u32>,
+    button: u32,
+    state: ButtonState,
+    over_notification: bool,
+) -> NotificationButtonAction {
+    match state {
+        ButtonState::Pressed if over_notification => {
+            held.insert(button);
+            NotificationButtonAction::Activate
+        }
+        ButtonState::Pressed => {
+            // A release can get lost, for example to a screen lock.
+            held.remove(&button);
+            NotificationButtonAction::Pass
+        }
+        ButtonState::Released if held.remove(&button) => NotificationButtonAction::Consume,
+        ButtonState::Released => NotificationButtonAction::Pass,
     }
 }
 
@@ -12332,7 +12375,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         compositor_resize_intercepted: false,
         notification_toasts: Vec::new(),
         next_notification_id: 1,
-        notification_click_intercepted: false,
+        notification_buttons: HashSet::new(),
         permission_broker: PermissionBroker::default(),
         disconnected_clients,
         input_devices: Vec::new(),
@@ -16882,6 +16925,33 @@ mod tests {
                 "application-x-executable-symbolic"
             );
         }
+    }
+
+    #[test]
+    fn dismissing_a_notification_never_clicks_what_is_behind_it() {
+        use super::{NotificationButtonAction::*, notification_button_action};
+        use smithay::backend::input::ButtonState::{Pressed, Released};
+        const LEFT: u32 = 0x110;
+        const RIGHT: u32 = 0x111;
+        let mut held = std::collections::HashSet::new();
+        let mut action =
+            |button, state, over| notification_button_action(&mut held, button, state, over);
+        // The notification is gone, or the pointer has left it, at the release.
+        assert_eq!(action(LEFT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Released, false), Consume);
+        // The next click there belongs to what is behind it.
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(LEFT, Released, false), Pass);
+        // A slider drag that ends over a notification still ends in the shell,
+        // also when another button goes down on the notification meanwhile.
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(RIGHT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Released, true), Pass);
+        assert_eq!(action(RIGHT, Released, true), Consume);
+        // A lost release does not swallow the release of a later click.
+        assert_eq!(action(LEFT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(LEFT, Released, false), Pass);
     }
 
     #[test]
