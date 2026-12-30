@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     env,
     io::{BufRead, Read},
     os::unix::net::UnixStream,
@@ -289,9 +289,12 @@ fn build_ui(application: &Application) {
                 };
                 spinner_clone.stop();
                 spinner_clone.set_opacity(0.0);
-                sign_in_clone.set_sensitive(true);
                 mark_clone.remove_css_class("authenticating");
-                submitting_clone.set(false);
+                // After the right password the form only leaves. Enter may still
+                // be down and must not sign in again.
+                let again = response != AuthenticationResponse::Accepted;
+                sign_in_clone.set_sensitive(again);
+                submitting_clone.set(!again);
                 match response {
                     AuthenticationResponse::Accepted => {
                         status_clone.set_text("Opening your workspace…");
@@ -301,8 +304,6 @@ fn build_ui(application: &Application) {
                             mark_clone.add_css_class("accepted-motion");
                         }
                         if !lock_mode {
-                            sign_in_clone.set_sensitive(false);
-                            submitting_clone.set(true);
                             startup::depart(
                                 &departure_overlay,
                                 &departure_login,
@@ -376,6 +377,7 @@ fn build_ui(application: &Application) {
         }
     });
     window.add_controller(key_controller);
+    ignore_repeated_enter(&window);
 
     center.append(&identity);
     center.append(&card);
@@ -545,6 +547,63 @@ fn build_ui(application: &Application) {
     window.set_child(Some(&transition_overlay));
     window.present();
     username.grab_focus();
+}
+
+/// One press of Enter is one sign-in. Held down, it would send the next one as
+/// soon as the first is denied, and could lock the account. The window watches
+/// the keys, so that it sees the release wherever the focus is by then. The
+/// other buttons are pressed once as well.
+fn ignore_repeated_enter(window: &ApplicationWindow) {
+    let enter = Rc::new(HeldEnter::default());
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed({
+        let enter = Rc::clone(&enter);
+        move |_, key, code, _| {
+            if enter.repeats(key, code) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+    });
+    keys.connect_key_released({
+        let enter = Rc::clone(&enter);
+        move |_, _, code, _| enter.release(code)
+    });
+    window.add_controller(keys);
+    // Without the keyboard the window gets no release. It gets no repeats of
+    // that press either, also when the keyboard comes back.
+    window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            enter.0.borrow_mut().clear();
+        }
+    });
+}
+
+/// The key codes of the Enter keys that are down. A keyboard can have two.
+#[derive(Default)]
+struct HeldEnter(RefCell<Vec<u32>>);
+
+impl HeldEnter {
+    fn repeats(&self, key: gdk::Key, code: u32) -> bool {
+        if !matches!(
+            key,
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+        ) {
+            return false;
+        }
+        let mut held = self.0.borrow_mut();
+        let repeats = held.contains(&code);
+        if !repeats {
+            held.push(code);
+        }
+        repeats
+    }
+
+    fn release(&self, code: u32) {
+        self.0.borrow_mut().retain(|held| *held != code);
+    }
 }
 
 fn login_setting_row<W: glib::prelude::IsA<gtk::Widget>>(name: &str, control: &W) -> GtkBox {
@@ -788,6 +847,28 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_enter_signs_in_once() {
+        use gtk::gdk::Key;
+        let (enter, keypad, letter) = (36, 104, 38);
+        let held = HeldEnter::default();
+        assert!(!held.repeats(Key::Return, enter));
+        assert!(held.repeats(Key::Return, enter));
+        assert!(!held.repeats(Key::a, letter));
+        held.release(letter);
+        assert!(held.repeats(Key::Return, enter));
+        held.release(enter);
+        assert!(!held.repeats(Key::Return, enter));
+
+        // Each of two Enter keys counts alone, whichever goes up first.
+        assert!(!held.repeats(Key::KP_Enter, keypad));
+        held.release(keypad);
+        assert!(held.repeats(Key::Return, enter));
+        assert!(!held.repeats(Key::KP_Enter, keypad));
+        held.release(enter);
+        assert!(held.repeats(Key::KP_Enter, keypad));
+    }
 
     #[test]
     #[ignore = "requires an isolated GTK display"]
