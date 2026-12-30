@@ -26,7 +26,9 @@ use outpost_workspace::{
 };
 
 fn main() {
-    if let Err(error) = run() {
+    // The compositor stops this process when readiness closes, so an error has to be written first.
+    let mut readiness = None;
+    if let Err(error) = run(&mut readiness) {
         eprintln!("outpost-workspace-supervisor: {error}");
         std::process::exit(1);
     }
@@ -134,17 +136,16 @@ fn host_portal_has_one_owner_and_bounded_restarts() {
     assert_eq!(portal.retry_at, None);
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run(readiness: &mut Option<UnixStream>) -> Result<(), Box<dyn std::error::Error>> {
     set_child_subreaper(true)?;
     let control = env::var_os("OUTPOST_WORKSPACE_CONTROL_FD")
         .ok_or("missing Workspace control descriptor")?;
     let control = owned_fd_from_argument(&control)?;
     set_close_on_exec(control.as_raw_fd())?;
     let channel = SupervisorChannel::from_owned_fd(control);
-    let readiness = env::var_os("OUTPOST_WORKSPACE_READY_FD")
+    let ready_fd = env::var_os("OUTPOST_WORKSPACE_READY_FD")
         .ok_or("missing Workspace readiness descriptor")?;
-    let readiness = owned_fd_from_argument(&readiness)?;
-    let mut readiness = UnixStream::from(readiness);
+    let ready = readiness.insert(UnixStream::from(owned_fd_from_argument(&ready_fd)?));
     let policy = env::var("OUTPOST_WORKSPACE_POLICY").map_err(|_| "missing Workspace policy")?;
     let policy = WorkspacePolicy::parse(&policy)?;
     let wayland_display = env::var_os("OUTPOST_WAYLAND_DISPLAY");
@@ -164,8 +165,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut host_portal = HostPortal::default();
     let mut launch_sequence = 0_u64;
     let mut host_browser_instance = None;
-    readiness.write_all(b"ready\n")?;
-    drop(readiness);
+    ready.write_all(b"ready\n")?;
+    *readiness = None;
 
     loop {
         let reaped = reap_finished(&mut children)?;
