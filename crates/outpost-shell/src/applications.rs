@@ -163,17 +163,9 @@ fn worker(args: Vec<String>) -> (mpsc::Sender<String>, mpsc::Receiver<Event>) {
                     .take()
                     .ok_or_else(|| std::io::Error::other("Worker output unavailable"))?,
             );
-            let mut done = false;
-            while let Some(line) = read_line(&mut reader)? {
-                let e = Event::decode(&line)
-                    .ok_or_else(|| std::io::Error::other("Invalid worker response"))?;
-                done |= matches!(e, Event::Done);
-                if et.send(e).is_err() {
-                    return Ok(());
-                }
-            }
+            let answered = forward(&mut reader, &et)?;
             let status = child.0.wait()?;
-            if !done {
+            if !answered {
                 return Err(std::io::Error::other(format!(
                     "Software operation stopped ({status}). Retry to check its state."
                 )));
@@ -185,6 +177,22 @@ fn worker(args: Vec<String>) -> (mpsc::Sender<String>, mpsc::Receiver<Event>) {
         }
     });
     (tx, er)
+}
+/// Passes the events on. False when the helper ended without a result or an error of its own.
+fn forward(
+    reader: &mut impl std::io::BufRead,
+    events: &mpsc::SyncSender<Event>,
+) -> std::io::Result<bool> {
+    let mut answered = false;
+    while let Some(line) = read_line(reader)? {
+        let e =
+            Event::decode(&line).ok_or_else(|| std::io::Error::other("Invalid worker response"))?;
+        answered |= matches!(e, Event::Done | Event::Error(_));
+        events
+            .send(e)
+            .map_err(|_| std::io::Error::other("Software operation abandoned"))?;
+    }
+    Ok(answered)
 }
 
 #[derive(Clone)]
@@ -1231,6 +1239,35 @@ fn screenshot_gallery(urls: Vec<String>) -> Box_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_error_of_the_helper_is_its_answer() {
+        let run = |events: &[Event]| {
+            let wire: String = events.iter().map(Event::encode).collect();
+            let (tx, rx) = mpsc::sync_channel(8);
+            let answered = forward(&mut wire.as_bytes(), &tx).unwrap();
+            drop(tx);
+            (answered, rx.iter().collect::<Vec<_>>())
+        };
+        let progress = Event::Progress {
+            percent: 5,
+            message: "Preparing".into(),
+        };
+        let error = Event::Error("Remote not found".into());
+        for (events, answered) in [
+            (vec![progress.clone(), error], true),
+            (vec![progress.clone(), Event::Done], true),
+            (vec![progress], false),
+            (vec![], false),
+        ] {
+            assert_eq!(run(&events), (answered, events));
+        }
+    }
+    #[test]
+    fn an_abandoned_operation_does_not_wait_for_the_helper() {
+        let (tx, rx) = mpsc::sync_channel(8);
+        drop(rx);
+        assert!(forward(&mut Event::Done.encode().as_bytes(), &tx).is_err());
+    }
     #[test]
     #[ignore = "requires isolated native GTK display"]
     fn native_storefront_navigation_and_full_catalog_search() {
