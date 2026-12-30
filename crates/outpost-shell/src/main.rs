@@ -648,17 +648,17 @@ fn build_ui(application: &Application, workspace: usize) {
         ui::status_panel_button(workspace, "outpost-wifi-symbolic", "Wi-Fi", &wifi_content);
     wifi_button.popover().connect_map(move |_| refresh_wifi());
     status_tray.append(wifi_button.widget());
-    let (battery_content, refresh_battery) = battery_panel();
+    let (battery_content, show_battery) = battery_panel();
     let battery_button = ui::status_panel_button(
         workspace,
         "outpost-battery-symbolic",
         "Battery",
         &battery_content,
     );
+    let refresh_battery = watch_battery(battery_button.widget(), show_battery);
     battery_button
         .popover()
         .connect_map(move |_| refresh_battery());
-    watch_battery_icon(battery_button.widget());
     status_tray.append(battery_button.widget());
     status_cluster.append(&status_tray);
     let clock_separator = Separator::new(Orientation::Horizontal);
@@ -1755,11 +1755,17 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
     let (sender, receiver) = std::sync::mpsc::channel::<BrowserResult>();
     let suggestion_generation = Rc::new(Cell::new(0_u64));
     let (suggestion_sender, suggestion_receiver) = std::sync::mpsc::channel::<SuggestionResult>();
+    // The poll object is built after start_query; this slot connects the two.
+    let answer_poll: Rc<std::cell::OnceCell<Rc<AnswerPoll>>> = Rc::new(std::cell::OnceCell::new());
     let start_query: Rc<dyn Fn(FileBrowserRequest)> = {
         let generation = Rc::clone(&generation);
+        let answer_poll = Rc::clone(&answer_poll);
         Rc::new(move |request| {
             let query_generation = generation.get().wrapping_add(1);
             generation.set(query_generation);
+            if let Some(poll) = answer_poll.get() {
+                poll.request();
+            }
             let sender = sender.clone();
             std::thread::spawn(move || {
                 let response = match &request {
@@ -1800,12 +1806,16 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
     let request_suggestions: Rc<dyn Fn(String)> = {
         let current = Rc::clone(&current);
         let suggestion_generation = Rc::clone(&suggestion_generation);
+        let answer_poll = Rc::clone(&answer_poll);
         Rc::new(move |typed| {
             let query_generation = suggestion_generation.get().wrapping_add(1);
             suggestion_generation.set(query_generation);
             let Some(directory) = completion_directory(&typed, current.borrow().as_deref()) else {
                 return;
             };
+            if let Some(poll) = answer_poll.get() {
+                poll.request();
+            }
             let suggestion_sender = suggestion_sender.clone();
             std::thread::spawn(move || {
                 let response = file_client::list(workspace, directory.as_os_str());
@@ -1817,7 +1827,9 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
             });
         })
     };
-    glib::timeout_add_local(Duration::from_millis(25), {
+    let files_poll = AnswerPoll::new({
+        // The AnswerPoll owns this closure; it holds start_query only weakly.
+        let start_query = Rc::downgrade(&start_query);
         let generation = Rc::clone(&generation);
         let current = Rc::clone(&current);
         let history = Rc::clone(&history);
@@ -1830,7 +1842,6 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
         let sorted = file_sort_model.clone();
         let scroll = results_scroll.vadjustment();
         let file_clipboard = Rc::clone(&file_clipboard);
-        let start_query = Rc::clone(&start_query);
         let location_rows = location_rows.clone();
         let bookmark_rows = bookmark_rows.clone();
         let location = location.clone();
@@ -1842,7 +1853,13 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
         let opening_file = Rc::clone(&opening_file);
         let status = status.clone();
         move || {
+            let Some(start_query) = start_query.upgrade() else {
+                return 0;
+            };
+            let mut answers = 0;
+            // Stale generations still answer exactly once, so every result counts.
             while let Ok(result) = receiver.try_recv() {
+                answers += 1;
                 if result.generation != generation.get() {
                     continue;
                 }
@@ -2150,6 +2167,7 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
                 }
             }
             while let Ok(result) = suggestion_receiver.try_recv() {
+                answers += 1;
                 if result.generation != suggestion_generation.get()
                     || result.typed != location.text().trim()
                 {
@@ -2169,9 +2187,10 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
                     );
                 }
             }
-            glib::ControlFlow::Continue
+            answers
         }
     });
+    answer_poll.set(files_poll).ok();
     let bookmark_drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
     add_file_drop_feedback(
         &bookmark_drop,
@@ -3219,13 +3238,15 @@ fn search_panel(
     let generation = Rc::new(Cell::new(0_u64));
     let (sender, receiver) =
         std::sync::mpsc::channel::<(u64, Result<file_client::Response, String>)>();
-    glib::timeout_add_local(Duration::from_millis(25), {
+    let answer_poll = AnswerPoll::new({
         let generation = Rc::clone(&generation);
         let files_group = files_group.clone();
         let file_rows = file_rows.clone();
         let status = status.clone();
         move || {
+            let mut answers = 0;
             while let Ok((result_generation, response)) = receiver.try_recv() {
+                answers += 1;
                 if result_generation != generation.get() {
                     continue;
                 }
@@ -3262,13 +3283,14 @@ fn search_panel(
                     Err(message) => show_workflow_error(&status, &message),
                 }
             }
-            glib::ControlFlow::Continue
+            answers
         }
     });
     let application_rows = Rc::new(application_rows);
     let setting_rows = Rc::new(setting_rows);
     search.connect_search_changed({
         let generation = Rc::clone(&generation);
+        let answer_poll = Rc::clone(&answer_poll);
         let application_rows = Rc::clone(&application_rows);
         let setting_rows = Rc::clone(&setting_rows);
         let applications_group = applications_group.clone();
@@ -3305,10 +3327,12 @@ fn search_panel(
             let sender = sender.clone();
             glib::timeout_add_local_once(Duration::from_millis(220), {
                 let generation = Rc::clone(&generation);
+                let answer_poll = Rc::clone(&answer_poll);
                 move || {
                     if generation.get() != query_generation {
                         return;
                     }
+                    answer_poll.request();
                     std::thread::spawn(move || {
                         let response = file_client::search(workspace, &query);
                         let _ = sender.send((query_generation, response));
@@ -3675,7 +3699,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::new(|| {}) as Rc<dyn Fn()>,
         )
     } else {
-        battery_panel()
+        let (page, show_battery) = battery_panel();
+        let refresh = move || show_battery(&read_battery_state(Path::new(POWER_SUPPLIES)));
+        (page, Rc::new(refresh) as Rc<dyn Fn()>)
     };
     if system {
         for page in [&audio_page, &network_page, &power_page] {
@@ -3867,6 +3893,20 @@ fn device_row(title: &str, detail: &str) -> GtkBox {
     let info = information_content(title, detail);
     info.set_hexpand(true);
     row.append(&info);
+    // On its first display a list can keep the height of one line of text for a
+    // row that needs two. The cause in GTK is unknown. Measure again once the
+    // row has been laid out.
+    row.connect_map(|row| {
+        let frames = Cell::new(0);
+        row.add_tick_callback(move |row, _| {
+            frames.set(frames.get() + 1);
+            if frames.get() < 3 {
+                return glib::ControlFlow::Continue;
+            }
+            row.queue_resize();
+            glib::ControlFlow::Break
+        });
+    });
     row
 }
 
@@ -3877,14 +3917,16 @@ fn information_row(title: &str, detail: &str) -> GtkBox {
 }
 
 fn information_content(title: &str, detail: &str) -> GtkBox {
-    let row = GtkBox::new(Orientation::Vertical, 4);
+    let row = GtkBox::new(Orientation::Vertical, 2);
     let title = Label::new(Some(title));
     title.add_css_class("outpost-setting-title");
     title.set_halign(Align::Start);
     row.append(&title);
     let detail = Label::new(Some(detail));
     detail.add_css_class("outpost-setting-detail");
-    detail.set_halign(Align::Start);
+    // The whole width of the row, so a long text wraps late.
+    detail.set_hexpand(true);
+    detail.set_xalign(0.0);
     detail.set_wrap(true);
     detail.set_selectable(true);
     row.append(&detail);
@@ -3985,6 +4027,49 @@ fn settings_command(
         move || send_command(&command),
         move |result| done(result.is_ok()),
     );
+}
+
+/// Polls for the answers of worker threads. The timer runs only while a request waits.
+struct AnswerPoll {
+    waiting: Cell<usize>,
+    /// Handles every answer that arrived and returns their number.
+    poll: Box<dyn Fn() -> usize>,
+}
+
+impl AnswerPoll {
+    fn new(poll: impl Fn() -> usize + 'static) -> Rc<Self> {
+        Rc::new(Self {
+            waiting: Cell::new(0),
+            poll: Box::new(poll),
+        })
+    }
+
+    /// Call this once for every worker thread that will answer.
+    fn request(self: &Rc<Self>) {
+        if self.first_waiting() {
+            let poll = Rc::downgrade(self);
+            glib::timeout_add_local(Duration::from_millis(25), move || {
+                poll.upgrade()
+                    .map_or(glib::ControlFlow::Break, |poll| poll.tick())
+            });
+        }
+    }
+
+    /// Counts one more request and tells whether it needs a new timer.
+    fn first_waiting(&self) -> bool {
+        self.waiting.replace(self.waiting.get() + 1) == 0
+    }
+
+    fn tick(&self) -> glib::ControlFlow {
+        // An answer may make the next request, so the count is read after the poll.
+        let answers = (self.poll)();
+        self.waiting.set(self.waiting.get().saturating_sub(answers));
+        if self.waiting.get() == 0 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    }
 }
 
 fn settings_work<T: Send + 'static>(
@@ -5378,8 +5463,10 @@ fn wifi_panel() -> (GtkBox, Rc<dyn Fn()>) {
     wifi::panel()
 }
 
-fn refresh_battery_icon(button: &Button, root: &Path) {
-    let (icon, tooltip) = match read_battery_state(root) {
+const POWER_SUPPLIES: &str = "/sys/class/power_supply";
+
+fn refresh_battery_icon(button: &Button, state: &Result<BatteryState, String>) {
+    let (icon, tooltip) = match state {
         Ok(state) => (state.icon_name(), state.tooltip()),
         Err(_) => (
             "outpost-battery-missing-symbolic".into(),
@@ -5392,29 +5479,41 @@ fn refresh_battery_icon(button: &Button, root: &Path) {
     button.set_tooltip_text(Some(&tooltip));
 }
 
-fn watch_battery_icon(button: &Button) {
-    button.connect_map(|button| refresh_battery_icon(button, Path::new("/sys/class/power_supply")));
-    let hover = gtk::EventControllerMotion::new();
+/// Keeps the icon and the panel up to date. Both show the same reading.
+fn watch_battery(button: &Button, show_panel: ShowBattery) -> Rc<dyn Fn()> {
     let weak = button.downgrade();
-    hover.connect_enter(move |_, _, _| {
+    let refresh: Rc<dyn Fn()> = Rc::new(move || {
         if let Some(button) = weak.upgrade() {
-            refresh_battery_icon(&button, Path::new("/sys/class/power_supply"));
+            let state = read_battery_state(Path::new(POWER_SUPPLIES));
+            refresh_battery_icon(&button, &state);
+            show_panel(&state);
         }
     });
+    let again = Rc::clone(&refresh);
+    button.connect_map(move |_| again());
+    let hover = gtk::EventControllerMotion::new();
+    let again = Rc::clone(&refresh);
+    hover.connect_enter(move |_, _, _| again());
     button.add_controller(hover);
+    let again = Rc::downgrade(&refresh);
     let weak = button.downgrade();
     glib::timeout_add_seconds_local(10, move || {
         let Some(button) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        if button.is_mapped() {
-            refresh_battery_icon(&button, Path::new("/sys/class/power_supply"));
+        if button.is_mapped()
+            && let Some(refresh) = again.upgrade()
+        {
+            refresh();
         }
         glib::ControlFlow::Continue
     });
+    refresh
 }
 
-fn battery_panel() -> (GtkBox, Rc<dyn Fn()>) {
+type ShowBattery = Rc<dyn Fn(&Result<BatteryState, String>)>;
+
+fn battery_panel() -> (GtkBox, ShowBattery) {
     let panel = ui::small_panel("Battery", "Current power source");
     let value = Label::new(Some("Checking…"));
     value.add_css_class("outpost-status-value");
@@ -5425,25 +5524,21 @@ fn battery_panel() -> (GtkBox, Rc<dyn Fn()>) {
     detail.set_halign(Align::Start);
     detail.set_wrap(true);
     panel.append(&detail);
-    let refresh: Rc<dyn Fn()> =
-        Rc::new(
-            move || match read_battery_state(Path::new("/sys/class/power_supply")) {
-                Ok(BatteryState::Present { percent, status }) => {
-                    value.set_text(&format!("{percent}%"));
-                    detail.set_text(&status);
-                }
-                Ok(BatteryState::NotPresent) => {
-                    value.set_text("No battery");
-                    detail.set_text("This computer is using external power");
-                }
-                Err(_) => {
-                    value.set_text("Power state unavailable");
-                    detail.set_text("Linux power-supply information is unavailable");
-                }
-            },
-        );
-    refresh();
-    (panel, refresh)
+    let show: ShowBattery = Rc::new(move |state| match state {
+        Ok(state) => {
+            value.set_text(&match state {
+                BatteryState::Present { percent, .. } => format!("{percent}%"),
+                BatteryState::NotPresent => "No battery".into(),
+            });
+            detail.set_text(&state.detail());
+        }
+        Err(_) => {
+            value.set_text("Power state unavailable");
+            detail.set_text("Linux power-supply information is unavailable");
+        }
+    });
+    show(&read_battery_state(Path::new(POWER_SUPPLIES)));
+    (panel, show)
 }
 
 fn date_panel() -> GtkBox {
@@ -6310,6 +6405,42 @@ mod tests {
             file_drag_uri_list(std::path::Path::new("/home/outpost/My Notes.txt")),
             b"file:///home/outpost/My%20Notes.txt\r\n"
         );
+    }
+
+    #[test]
+    fn answer_poll_ends_with_the_last_answer_and_starts_again() {
+        let ready = std::rc::Rc::new(std::cell::Cell::new(0));
+        let arrived = std::rc::Rc::clone(&ready);
+        let poll = super::AnswerPoll::new(move || arrived.take());
+        for _ in 0..2 {
+            assert!(poll.first_waiting());
+            assert!(!poll.first_waiting(), "one timer serves both requests");
+            assert!(poll.tick().is_continue());
+            ready.set(1);
+            assert!(poll.tick().is_continue());
+            ready.set(1);
+            assert!(poll.tick().is_break());
+        }
+    }
+
+    #[test]
+    fn answer_poll_keeps_a_request_made_by_an_answer() {
+        let poll = std::rc::Rc::new_cyclic(|poll: &std::rc::Weak<super::AnswerPoll>| {
+            let poll = poll.clone();
+            let follow_up = std::cell::Cell::new(true);
+            super::AnswerPoll {
+                waiting: std::cell::Cell::new(0),
+                poll: Box::new(move || {
+                    if follow_up.take() {
+                        assert!(!poll.upgrade().unwrap().first_waiting());
+                    }
+                    1
+                }),
+            }
+        });
+        assert!(poll.first_waiting());
+        assert!(poll.tick().is_continue());
+        assert!(poll.tick().is_break());
     }
 }
 

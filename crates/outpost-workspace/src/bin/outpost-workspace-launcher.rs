@@ -3,10 +3,8 @@ use std::{
     ffi::OsString,
     fs,
     io::Write,
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::process::CommandExt,
-    },
+    os::fd::{AsRawFd, OwnedFd},
+    os::unix::process::CommandExt,
     process::Command,
 };
 
@@ -23,31 +21,37 @@ use outpost_workspace::{
 };
 
 fn main() {
-    // The compositor stops this process when readiness closes, so an error has to be written first.
+    std::process::exit(run_and_report(&mut std::io::stderr()));
+}
+
+fn run_and_report(stderr: &mut impl Write) -> i32 {
+    // The parent treats readiness EOF as failed startup and kills the launcher.
+    // Keep this descriptor alive across run() returning Err so the diagnostic
+    // reaches stderr before EOF can trigger that cleanup.
     let mut readiness = None;
     match run(&mut readiness) {
-        Ok(Some(code)) => std::process::exit(code),
-        Ok(None) => {}
+        Ok(Some(code)) => code,
+        Ok(None) => 0,
         Err(error) => {
-            let _ = std::io::stderr()
-                .write_all(format!("outpost-workspace-launcher: {error}\n").as_bytes());
-            std::process::exit(1);
+            let _ = stderr.write_all(format!("outpost-workspace-launcher: {error}\n").as_bytes());
+            1
         }
     }
 }
 
-fn run(readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn std::error::Error>> {
+fn run(startup_readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn std::error::Error>> {
     verify_session_parent()?;
     let control = env::var_os("OUTPOST_WORKSPACE_CONTROL_FD")
         .ok_or("missing Workspace control descriptor")?;
     let control = owned_fd_from_argument(&control)?;
     clear_close_on_exec(control.as_raw_fd())?;
-    let ready_fd = env::var_os("OUTPOST_WORKSPACE_READY_FD")
+    let readiness = env::var_os("OUTPOST_WORKSPACE_READY_FD")
         .ok_or("missing Workspace readiness descriptor")?;
-    let ready_fd = readiness
-        .insert(owned_fd_from_argument(&ready_fd)?)
-        .as_raw_fd();
-    clear_close_on_exec(ready_fd)?;
+    *startup_readiness = Some(owned_fd_from_argument(&readiness)?);
+    let readiness = startup_readiness
+        .as_ref()
+        .expect("readiness descriptor set");
+    clear_close_on_exec(readiness.as_raw_fd())?;
     let policy = env::var("OUTPOST_WORKSPACE_POLICY").map_err(|_| "missing Workspace policy")?;
     let policy = WorkspacePolicy::parse(&policy)?;
     let plan = IsolationPlan::from_policy(&policy)?;
@@ -69,7 +73,7 @@ fn run(readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn std::erro
         .map_err(|e| format!("start Workspace process namespace: {e}"))?
     {
         drop(control);
-        *readiness = None;
+        drop(startup_readiness.take());
         #[cfg(target_os = "linux")]
         drop(network_lease);
         #[cfg(not(target_os = "linux"))]
@@ -91,7 +95,10 @@ fn run(readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn std::erro
             "OUTPOST_WORKSPACE_CONTROL_FD",
             control.as_raw_fd().to_string(),
         )
-        .env("OUTPOST_WORKSPACE_READY_FD", ready_fd.to_string())
+        .env(
+            "OUTPOST_WORKSPACE_READY_FD",
+            readiness.as_raw_fd().to_string(),
+        )
         .env("OUTPOST_WORKSPACE_POLICY", policy.canonical());
     if let Some(network_lease) = network_lease.as_ref() {
         command.env(
@@ -176,5 +183,109 @@ fn wait_status_code(status: i32) -> i32 {
         128 + libc::WTERMSIG(status)
     } else {
         1
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use std::{
+        io::{self, Read},
+        os::unix::net::UnixStream,
+    };
+
+    struct ErrorSink {
+        readiness_peer: UnixStream,
+        diagnostic: Vec<u8>,
+    }
+
+    impl Write for ErrorSink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            // Pause exactly where stderr would be written. EOF here lets the
+            // parent kill us before this diagnostic is delivered. No sleeps or
+            // scheduler-dependent racing are needed to expose that ordering.
+            let mut byte = [0];
+            let result = self.readiness_peer.read(&mut byte);
+            assert!(
+                matches!(result, Err(ref error) if error.kind() == io::ErrorKind::WouldBlock),
+                "readiness closed before diagnostic delivery: {result:?}"
+            );
+            self.diagnostic.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn startup_error_is_reported_before_readiness_eof() {
+        const CHILD_PEER: &str = "OUTPOST_TEST_ERROR_READINESS_PEER";
+        if let Some(peer) = env::var_os(CHILD_PEER) {
+            // Parent releases its duplicate descriptors before this assertion.
+            io::stdin().read_exact(&mut [0]).unwrap();
+            let peer = UnixStream::from(owned_fd_from_argument(&peer).unwrap());
+            peer.set_nonblocking(true).unwrap();
+            let mut sink = ErrorSink {
+                readiness_peer: peer,
+                diagnostic: Vec::new(),
+            };
+            assert_eq!(run_and_report(&mut sink), 1);
+            assert!(
+                String::from_utf8(sink.diagnostic)
+                    .unwrap()
+                    .starts_with("outpost-workspace-launcher: ")
+            );
+            // Reporting completion releases readiness, allowing normal parent
+            // failure cleanup to proceed rather than waiting for its timeout.
+            assert_eq!(sink.readiness_peer.read(&mut [0]).unwrap(), 0);
+            return;
+        }
+
+        // Isolate descriptor/environment setup from parallel Cargo tests. The
+        // child exercises the real run() error path, failing policy parsing
+        // before any privileged namespace or filesystem operation.
+        let (peer, readiness) = UnixStream::pair().unwrap();
+        let (_control_peer, control) = UnixStream::pair().unwrap();
+        for fd in [peer.as_raw_fd(), readiness.as_raw_fd(), control.as_raw_fd()] {
+            clear_close_on_exec(fd).unwrap();
+        }
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::startup_error_is_reported_before_readiness_eof",
+                "--nocapture",
+            ])
+            .env(CHILD_PEER, peer.as_raw_fd().to_string())
+            .env(
+                "OUTPOST_WORKSPACE_READY_FD",
+                readiness.as_raw_fd().to_string(),
+            )
+            .env(
+                "OUTPOST_WORKSPACE_CONTROL_FD",
+                control.as_raw_fd().to_string(),
+            )
+            .env("OUTPOST_WORKSPACE_POLICY", "invalid-policy")
+            .env(
+                "OUTPOST_TEST_WORKSPACE_SUPERVISOR",
+                "/unused-test-supervisor",
+            )
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(readiness);
+        drop(control);
+        drop(peer);
+        child.stdin.take().unwrap().write_all(b"g").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

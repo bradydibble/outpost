@@ -278,12 +278,14 @@ Sandboxed Workspace behave the same while that Workspace exists, but Outpost
 purges them when the Workspace is removed. Clipboard content never enters the
 audit stream. History captures only explicit clipboard copies; selecting text
 for the Linux primary selection and middle-click paste are neither captured nor
-persisted. Each context retains at most 100 entries, one entry may contain at
-most 10 MiB across its advertised representations, and the complete cache is
-limited to 250 MiB with oldest entries pruned first. Cache directories are
-private to the user, files use mode `0600`, updates are atomic, and disposable
-contexts are purged immediately when their Workspace is removed. Encryption at
-rest is not required.
+persisted. A copy that a password manager marks with the
+`x-kde-passwordManagerHint` type can be pasted, but history never keeps it.
+Each context retains at most 100 entries, one entry may contain at most 10 MiB
+across its advertised representations, and the complete cache is limited to 250
+MiB with oldest entries pruned first. Cache directories are private to the
+user, files use mode `0600`, updates are atomic, and disposable contexts are
+purged immediately when their Workspace is removed. Encryption at rest is not
+required.
 Cross-Workspace movement of application windows by drag-and-drop is not
 supported. Host D-Bus services and unrelated Unix sockets are not exposed to
 disposable Workspaces. The Wayland connection does not confer access to

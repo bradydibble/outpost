@@ -350,6 +350,18 @@ mod linux {
                 {
                     return Err(io::Error::last_os_error());
                 }
+                // A Sandboxed Workspace has a read-only runtime directory. Only
+                // the proxy's own view becomes writable, to bind its socket.
+                if libc::mount(
+                    std::ptr::null(),
+                    c"/run/outpost".as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_REMOUNT | libc::MS_BIND | libc::MS_NOSUID | libc::MS_NODEV,
+                    std::ptr::null(),
+                ) < 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
                 if libc::setgroups(0, std::ptr::null()) < 0 {
                     return Err(io::Error::last_os_error());
                 }
