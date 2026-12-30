@@ -297,16 +297,21 @@ pub fn overview_status_button(
     popover.set_autohide(true);
     let surface = GtkBox::new(Orientation::Vertical, 0);
     surface.add_css_class("outpost-status-surface");
-    let scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .min_content_width(300)
-        .max_content_height(360)
-        .propagate_natural_height(true)
-        .child(content)
-        .build();
+    let scroll = status_scroll(content);
+    scroll.set_min_content_width(300);
     surface.append(&scroll);
     popover.set_child(Some(&surface));
     panel_control(button, popover, Rc::new(|| {}))
+}
+
+/// As high as the content, which scrolls when it is too long.
+fn status_scroll(content: &impl IsA<Widget>) -> ScrolledWindow {
+    ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .max_content_height(outpost_tokens::STATUS_POPUP_MAX_HEIGHT)
+        .propagate_natural_height(true)
+        .child(content)
+        .build()
 }
 
 fn attach_status_popover(
@@ -322,11 +327,16 @@ fn attach_status_popover(
     transition.set_transition_duration(PANEL_CONTRACT.transition_ms);
     transition.set_reveal_child(false);
     transition.set_child(Some(content));
-    let viewport = ScrolledWindow::new();
-    viewport.set_policy(PolicyType::Never, PolicyType::Automatic);
-    viewport.set_child(Some(&transition));
+    let viewport = status_scroll(&transition);
     surface.append(&viewport);
-    let refresh = resizable_surface(&surface, &viewport, workspace, key, true, (380, 360));
+    let refresh = resizable_surface(
+        &surface,
+        &viewport,
+        workspace,
+        key,
+        true,
+        (380, outpost_tokens::STATUS_POPUP_MAX_HEIGHT),
+    );
     popover.set_has_arrow(false);
     popover.set_child(Some(&surface));
     popover.connect_map({
@@ -653,11 +663,21 @@ pub fn resizable_surface(
     let bounds = Rc::new(Cell::new(initial_bounds));
     let apply: Rc<dyn Fn((i32, i32))> = Rc::new({
         let target = surface.downgrade();
+        let viewport = viewport.downgrade();
         let bounds = bounds.clone();
         move |requested| {
             let (w, h) = size_for_area(bounds.get(), requested);
-            if let Some(target) = target.upgrade() {
+            let Some(target) = target.upgrade() else {
+                return;
+            };
+            if !compact {
                 target.set_size_request(w, h);
+                return;
+            }
+            // A compact panel takes the height of its content, up to this one.
+            target.set_size_request(w, -1);
+            if let Some(scroll) = viewport.upgrade().and_downcast::<ScrolledWindow>() {
+                scroll.set_max_content_height(h);
             }
         }
     });
@@ -679,8 +699,8 @@ pub fn resizable_surface(
         }
     });
     surface.connect_realize({
+        let apply = apply.clone();
         let preferred = preferred.clone();
-        let viewport = surface.downgrade();
         let bounds = bounds.clone();
         move |surface| {
             if let Some(monitor) = surface
@@ -688,16 +708,13 @@ pub fn resizable_surface(
                 .and_then(|n| n.surface())
                 .and_then(|s| surface.display().monitor_at_surface(&s))
             {
+                let apply = apply.clone();
                 let preferred = preferred.clone();
-                let viewport = viewport.clone();
                 let bounds = bounds.clone();
                 monitor.connect_geometry_notify(move |monitor| {
-                    if let Some(viewport) = viewport.upgrade() {
-                        let geometry = monitor.geometry();
-                        bounds.set((geometry.width(), geometry.height()));
-                        let (w, h) = size_for_area(bounds.get(), preferred.get());
-                        viewport.set_size_request(w, h);
-                    }
+                    let geometry = monitor.geometry();
+                    bounds.set((geometry.width(), geometry.height()));
+                    apply(preferred.get());
                 });
             }
         }

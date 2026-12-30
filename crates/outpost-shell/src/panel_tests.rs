@@ -357,6 +357,12 @@ fn rail_buttons_open_and_switch_popovers() {
         "Audio",
         &Label::new(Some("Audio controls")),
     );
+    let long_status = ui::status_panel_button(
+        905,
+        "edit-paste-symbolic",
+        "Clipboard",
+        &Label::new(Some(&"entry\n".repeat(200))),
+    );
     let status_surface = status.popover().child().unwrap();
     let controllers = status_surface.observe_controllers();
     assert!(
@@ -365,9 +371,10 @@ fn rail_buttons_open_and_switch_popovers() {
             .is_some_and(|c| c.is::<gtk::GestureDrag>())),
         "status popups must not resize"
     );
-    ui::coordinate_panel_buttons(&[files.clone(), status.clone()]);
+    ui::coordinate_panel_buttons(&[files.clone(), status.clone(), long_status.clone()]);
     rail.append(files.widget());
     rail.append(status.widget());
+    rail.append(long_status.widget());
     let window = gtk::Window::builder()
         .default_width(72)
         .default_height(800)
@@ -395,6 +402,16 @@ fn rail_buttons_open_and_switch_popovers() {
             "panel chrome exceeded output budget"
         );
     }
+    status.emit_clicked();
+    settle();
+    let height = status.popover().height();
+    long_status.emit_clicked();
+    settle();
+    let long_height = long_status.popover().height();
+    assert!(
+        height < 100 && long_height > 300 && long_height < 420,
+        "one line gave a panel of {height}, 200 lines gave {long_height}"
+    );
     window.close();
 }
 

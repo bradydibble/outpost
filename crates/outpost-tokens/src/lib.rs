@@ -732,6 +732,7 @@ pub const STATUS_CONTROL_TARGET: i32 = 28;
 pub const STATUS_ICON_SIZE: i32 = 20;
 pub const STATUS_CLUSTER_SPACING: i32 = 2;
 pub const STATUS_POPUP_MIN_WIDTH: i32 = 264;
+pub const STATUS_POPUP_MAX_HEIGHT: i32 = 360;
 pub const PANEL_WIDTH: i32 = 1120;
 pub const PANEL_HEIGHT: i32 = 780;
 pub const PANEL_OUTPUT_PERCENT: i32 = 90;
