@@ -47,6 +47,8 @@ units with `NoNewPrivileges`, private temporary storage, a read-only system,
 and a read-only home. A failed extension remains contained; retry resets its
 failed unit and starts a fresh process. There is no in-process privileged plugin
 path.
+Without `shell-extensions` in the administrator policy, enable, start and retry
+are refused.
 
 The example manifest is installed at
 `/usr/share/outpost/extensions/org.resf.outpost.Example.toml`. User state is a

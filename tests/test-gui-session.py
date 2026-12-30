@@ -82,6 +82,23 @@ class SessionTests(unittest.TestCase):
             with patch.object(desktop, 'accessible', return_value=rows):
                 self.assertIsNone(desktop.control('Fixture', 'Open', 'button'))
 
+    def test_press_waits_until_the_control_stays_in_place(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
+            desktop.width, desktop.height = 1280, 800
+            def rows(window, label):
+                return [{'role': 'frame', 'name': 'New Workspace', 'path': [0],
+                         'showing': True, 'bounds': [0, 0, *window]},
+                        {'role': 'label', 'name': 'Sandboxed', 'path': [0, 1],
+                         'showing': True, 'enabled': True, 'bounds': [*label, 202, 18]}]
+            opening = [rows((0, 0), (534, 191)), rows((0, 0), (534, 191)),
+                       rows((800, 560), (534, 230)), rows((800, 560), (534, 191)),
+                       rows((800, 560), (534, 191))]
+            with patch.object(desktop, 'accessible', side_effect=opening), \
+                 patch.object(desktop, 'click') as click:
+                desktop.press('New Workspace', 'Sandboxed', 'label')
+                click.assert_called_once_with(875, 320)
+
     def test_switch_roles_are_portable_and_ambiguity_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             desktop = session.SessionDesktop('unused', 'unused', 2226, directory)

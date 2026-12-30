@@ -17,6 +17,11 @@ pub struct HeldKeys {
     repeat: Option<(u32, Action, Instant)>,
 }
 impl HeldKeys {
+    /// The release belongs to this press, even if the press changes focus.
+    pub fn intercept(&mut self, code: u32) -> bool {
+        self.down.insert(code)
+    }
+
     pub fn release(&mut self, code: u32) -> bool {
         if self.repeat.is_some_and(|(key, _, _)| key == code) {
             self.repeat = None;
@@ -37,7 +42,7 @@ impl HeldKeys {
             }
             return None;
         }
-        if !self.down.insert(code) {
+        if !self.intercept(code) {
             return None;
         }
         if action.repeats() {
@@ -136,9 +141,8 @@ pub(super) fn run(program: &str, args: &[&str]) -> io::Result<String> {
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                return Err(io::Error::other(format!(
-                    "{program}: control unavailable or denied"
-                )));
+                // This sentence is shown on screen; it must not name the command.
+                return Err(io::Error::other("This control is unavailable right now"));
             }
             let mut text = String::new();
             if let Some(stdout) = child.stdout.take() {
@@ -268,8 +272,22 @@ fn brightness(action: Action, root: &Path) -> io::Result<String> {
         if keyboard { "Keyboard" } else { "Display" }
     ))
 }
+fn wpctl(args: &[&str], subject: &str) -> io::Result<String> {
+    run("wpctl", args).map_err(|error| audio_error(subject, error))
+}
+
+// wpctl does not tell why it failed. A toggle may even have worked before its status
+// could not be read, so the text says nothing about the state of the device.
+fn audio_error(subject: &str, error: io::Error) -> io::Error {
+    match (error.kind(), subject) {
+        (io::ErrorKind::TimedOut, _) => error,
+        (_, "Microphone") => io::Error::other("The microphone did not respond"),
+        _ => io::Error::other("The sound output did not respond"),
+    }
+}
+
 fn audio_status(target: &str, subject: &str) -> io::Result<String> {
-    let status = run("wpctl", &["get-volume", target])?;
+    let status = wpctl(&["get-volume", target], subject)?;
     if subject == "Volume" {
         // Shell rails watch this file; key changes update icons without polling latency.
         let _ = fs::write(outpost_tokens::runtime_path("outpost-audio-state"), &status);
@@ -320,24 +338,19 @@ pub fn play_volume_tick() {
 fn execute(action: Action) -> io::Result<String> {
     match action {
         Action::VolumeUp | Action::VolumeDown | Action::Mute | Action::MicMute => {
-            let target = if action == Action::MicMute {
-                "@DEFAULT_AUDIO_SOURCE@"
+            let (target, subject) = if action == Action::MicMute {
+                ("@DEFAULT_AUDIO_SOURCE@", "Microphone")
             } else {
-                "@DEFAULT_AUDIO_SINK@"
+                ("@DEFAULT_AUDIO_SINK@", "Volume")
             };
             match action {
-                Action::VolumeUp => run("wpctl", &["set-volume", "--limit", "1.0", target, "5%+"])?,
-                Action::VolumeDown => run("wpctl", &["set-volume", target, "5%-"])?,
-                _ => run("wpctl", &["set-mute", target, "toggle"])?,
+                Action::VolumeUp => {
+                    wpctl(&["set-volume", "--limit", "1.0", target, "5%+"], subject)?
+                }
+                Action::VolumeDown => wpctl(&["set-volume", target, "5%-"], subject)?,
+                _ => wpctl(&["set-mute", target, "toggle"], subject)?,
             };
-            audio_status(
-                target,
-                if action == Action::MicMute {
-                    "Microphone"
-                } else {
-                    "Volume"
-                },
-            )
+            audio_status(target, subject)
         }
 
         Action::Screenshot | Action::Overview | Action::Settings | Action::Lock => {
@@ -368,12 +381,31 @@ mod tests {
     #[test]
     fn unavailable_and_stalled_commands_return_errors() {
         assert!(run("/nonexistent-outpost-command", &[]).is_err());
+        assert_eq!(
+            run("/bin/false", &[]).unwrap_err().to_string(),
+            "This control is unavailable right now"
+        );
         let started = Instant::now();
         assert_eq!(
             run("/bin/sleep", &["5"]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn audio_errors_name_the_device_and_keep_timeouts() {
+        let failed = || io::Error::other("exit 1");
+        assert_eq!(
+            audio_error("Volume", failed()).to_string(),
+            "The sound output did not respond"
+        );
+        assert_eq!(
+            audio_error("Microphone", failed()).to_string(),
+            "The microphone did not respond"
+        );
+        let late = io::Error::from(io::ErrorKind::TimedOut);
+        assert_eq!(audio_error("Volume", late).kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]
