@@ -202,11 +202,16 @@ class Desktop:
         return (root, matches[0]) if len(matches) == 1 else None
 
     def press(self, frame, name, role="button"):
-        # GTK lists the controls of a new window before the window has a size.
-        # A position computed from that misses the control.
+        # GTK lists the controls of a new window before the window has a size, and
+        # a page moves its controls while it opens. Both make a click miss.
+        last = None
         def placed():
+            nonlocal last
             found = self.control(frame, name, role)
-            return found if found and all(found[0]["bounds"][2:]) else None
+            bounds = found and [row["bounds"] for row in found]
+            settled = bounds and bounds == last and all(size > 0 for box in bounds for size in box[2:])
+            last = bounds
+            return found if settled else None
         root, item = self.wait(placed, frame + ": " + name)
         _, _, width, height = root["bounds"]
         if frame == "Outpost Overview":
