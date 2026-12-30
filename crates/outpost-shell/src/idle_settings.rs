@@ -71,7 +71,10 @@ pub fn power_settings() -> GtkBox {
         choices,
     ));
     if !settings.sleep_mode.supported(&available) {
-        page.append(&information_row("Sleep mode unavailable", "The selected mode is unsupported on this computer. Choose another mode before sleeping."));
+        page.append(&information_row(
+            &format!("{} unavailable", settings.sleep_mode.label()),
+            "This computer does not support it and sleeps in its default mode.",
+        ));
     }
     page.append(&ui::section_title("Automatic Sleep"));
     page.append(&timeout_row(

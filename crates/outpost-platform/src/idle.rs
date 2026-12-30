@@ -31,20 +31,19 @@ impl SleepMode {
                 .split_whitespace()
                 .any(|word| word.trim_matches(['[', ']']) == self.id())
     }
+    /// A computer without the chosen mode sleeps in its own mode. Staying awake
+    /// with a closed lid would be worse.
     pub fn resolve(self, available: &str, original: &str) -> Result<String, &'static str> {
-        let requested = if self == Self::System {
-            original
-        } else {
-            self.id()
-        };
-        if !matches!(requested, "deep" | "s2idle" | "shallow")
-            || !available
-                .split_whitespace()
-                .any(|word| word.trim_matches(['[', ']']) == requested)
-        {
-            return Err("Selected sleep mode is not supported by this system.");
-        }
-        Ok(requested.to_owned())
+        [self.id(), original]
+            .into_iter()
+            .filter(|mode| matches!(*mode, "deep" | "s2idle" | "shallow"))
+            .find(|mode| {
+                available
+                    .split_whitespace()
+                    .any(|word| word.trim_matches(['[', ']']) == *mode)
+            })
+            .map(str::to_owned)
+            .ok_or("This system supports no known sleep mode.")
     }
 }
 
@@ -269,12 +268,29 @@ mod tests {
         assert_eq!(*writes.borrow(), ["deep", "deep"]);
     }
     #[test]
+    fn a_computer_without_the_chosen_mode_sleeps_in_its_own() {
+        for (mode, own) in [(SleepMode::Deep, "s2idle"), (SleepMode::Light, "deep")] {
+            let mut written = Vec::new();
+            let used = apply_sleep_mode(
+                mode,
+                own,
+                || Ok(format!("[{own}]")),
+                |value| {
+                    written.push(value.to_owned());
+                    Ok(())
+                },
+            );
+            assert_eq!(used.unwrap(), own);
+            assert_eq!(written, [own]);
+        }
+    }
+    #[test]
     fn unavailable_denied_and_unverified_modes_fail() {
         assert!(
             apply_sleep_mode(
                 SleepMode::Deep,
                 "s2idle",
-                || Ok("[s2idle]".into()),
+                || Ok(String::new()),
                 |_| panic!("unsupported mode must not be written")
             )
             .is_err()
