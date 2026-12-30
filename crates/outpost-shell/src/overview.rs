@@ -80,11 +80,11 @@ fn present_status(app: &Application) {
         .build();
     window.add_css_class("outpost-overview-window");
     let row = GtkBox::new(Orientation::Horizontal, 6);
-    let (battery, refresh) = battery_panel();
+    let (battery, show_battery) = battery_panel();
     let power =
         ui::overview_status_button("outpost-battery-symbolic", "Battery and power", &battery);
+    let refresh = watch_battery(power.widget(), show_battery);
     power.popover().connect_map(move |_| refresh());
-    watch_battery_icon(power.widget());
     let (wifi, refresh) = wifi_panel();
     let network = ui::overview_status_button("outpost-wifi-symbolic", "Network", &wifi);
     network.popover().connect_map(move |_| refresh());

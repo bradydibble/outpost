@@ -32,7 +32,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -445,7 +445,9 @@ impl SessionAction {
         }
     }
 
-    fn loginctl_arguments(self, session_id: Option<&OsStr>) -> io::Result<Vec<OsString>> {
+    /// The program and arguments. `loginctl` ends a session, but only
+    /// `systemctl` has the restart and power off commands.
+    fn command(self, session_id: Option<&OsStr>) -> io::Result<(&'static str, Vec<OsString>)> {
         match self {
             Self::Lock => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -460,13 +462,22 @@ impl SessionAction {
                             "the graphical logind session ID is unavailable",
                         )
                     })?;
-                Ok(vec![
-                    OsString::from("terminate-session"),
-                    session_id.to_os_string(),
-                ])
+                Ok((
+                    "loginctl",
+                    vec![
+                        OsString::from("terminate-session"),
+                        session_id.to_os_string(),
+                    ],
+                ))
             }
-            Self::Restart => Ok(vec![OsString::from("reboot")]),
-            Self::PowerOff => Ok(vec![OsString::from("poweroff")]),
+            Self::Restart => Ok((
+                "systemctl",
+                vec!["reboot".into(), "--no-ask-password".into()],
+            )),
+            Self::PowerOff => Ok((
+                "systemctl",
+                vec!["poweroff".into(), "--no-ask-password".into()],
+            )),
         }
     }
 }
@@ -507,16 +518,33 @@ const fn workspace_capability_backend_available(capability: WorkspaceCapability)
         || matches!(capability, WorkspaceCapability::SoftwareUpdate)
 }
 
-fn start_session_action(action: SessionAction) -> io::Result<()> {
+fn spawn_session_action(action: SessionAction) -> io::Result<Child> {
     let session_id = env::var_os("XDG_SESSION_ID");
-    let arguments = action.loginctl_arguments(session_id.as_deref())?;
-    Command::new("loginctl")
+    let (program, arguments) = action.command(session_id.as_deref())?;
+    Command::new(program)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+}
+
+/// The session goes on when the system refuses an action, so finished commands
+/// have to be collected.
+fn collect_session_commands(commands: &mut Vec<(SessionAction, Child)>) {
+    commands.retain_mut(|(action, command)| match command.try_wait() {
+        Ok(None) => true,
+        Ok(Some(status)) => {
+            if !status.success() {
+                tracing::warn!(?action, %status, "the power action failed");
+            }
+            false
+        }
+        Err(error) => {
+            tracing::warn!(?action, ?error, "could not inspect the power action");
+            false
+        }
+    });
 }
 
 /// Tells logind the lock state.
@@ -2088,6 +2116,27 @@ fn configure_client_window(
         FloatingPlacement::Normal => {}
     }
     state.size = Some((geometry.width, geometry.height).into());
+}
+
+/// The size limits of a client are 0 where it sets none. A dialog that gets less
+/// than its minimum draws past its frame, where nobody can reach its buttons.
+fn parented_dialog_rect(work_area: CoreRect, min: (i32, i32), max: (i32, i32)) -> CoreRect {
+    let fit = |preferred: i32, min: i32, max: i32, available: i32| {
+        let limited = if max > 0 {
+            preferred.min(max)
+        } else {
+            preferred
+        };
+        limited.max(min).min(available).max(1)
+    };
+    let width = fit(work_area.width * 3 / 5, min.0, max.0, work_area.width);
+    let height = fit(work_area.height / 2, min.1, max.1, work_area.height);
+    CoreRect::new(
+        work_area.x + (work_area.width - width) / 2,
+        work_area.y + (work_area.height - height) / 2,
+        width,
+        height,
+    )
 }
 
 fn exact_toplevel_size(surface: &WlSurface) -> Option<(i32, i32)> {
@@ -4191,6 +4240,7 @@ struct State {
     workspace_supervisors: Vec<Option<WorkspaceSupervisor>>,
     workspace_runtime_policies: Vec<Option<SealedWorkspacePolicy>>,
     workspace_shells: Vec<Option<std::process::Child>>,
+    session_commands: Vec<(SessionAction, Child)>,
     next_shell_check: Instant,
     shell_retry_after: HashMap<usize, Instant>,
     preferences: Preferences,
@@ -4221,7 +4271,7 @@ struct State {
     compositor_resize_intercepted: bool,
     notification_toasts: Vec<NotificationToast>,
     next_notification_id: u64,
-    notification_click_intercepted: bool,
+    notification_buttons: HashSet<u32>,
     permission_broker: PermissionBroker,
     disconnected_clients: Arc<Mutex<Vec<ClientId>>>,
     input_devices: Vec<LibinputDevice>,
@@ -4329,11 +4379,16 @@ impl State {
     }
 
     fn lock_surface_ready(&self) -> bool {
+        // A mapped form without a buffer would leave the desktop in view.
         self.lock_client.as_ref().is_some_and(|client| {
             self.surfaces.iter().any(|record| {
                 record.workspace == 0
                     && matches!(record.role, SurfaceRole::Modal(_))
                     && &record.client == client
+                    && with_renderer_surface_state(&record.surface, |state| {
+                        state.buffer().is_some()
+                    })
+                    .unwrap_or(false)
             })
         })
     }
@@ -4358,6 +4413,9 @@ impl State {
         self.workspace_models[0].set_rail_width(0);
         self.view_mode = ViewMode::Workspace(0);
         self.view_transition = None;
+        // The unlock form lives in the first Workspace, which is not drawn while
+        // another one is in view.
+        self.sync_visibility();
         self.output_dirty = true;
         self.full_output_damage = true;
         report_locked_hint(true);
@@ -4388,6 +4446,7 @@ impl State {
                 self.preferences.workspace_rails[0].1,
             );
             self.view_mode = previous_view;
+            self.sync_visibility();
             self.screensaver.unlock(Instant::now());
             self.output_dirty = true;
             self.full_output_damage = true;
@@ -4983,7 +5042,7 @@ impl State {
     }
 
     fn recover_workspace_shells(&mut self, now: Instant) {
-        if self.greeter_mode || self.session_lock.is_some() || now < self.next_shell_check {
+        if self.session_lock.is_some() || now < self.next_shell_check {
             return;
         }
         self.next_shell_check = now + Duration::from_secs(1);
@@ -5013,14 +5072,19 @@ impl State {
             }
             self.shell_retry_after
                 .insert(workspace, now + Duration::from_secs(3));
-            match spawn_workspace_shell(
-                workspace + 1,
-                &self.wayland_display,
-                &self.preferences,
-                self.effective_screensaver_settings(),
-                &self.machine_policy,
-                self.legacy_lock_idle_seconds,
-            ) {
+            let restored = if self.greeter_mode {
+                spawn_greeter(&self.wayland_display)
+            } else {
+                spawn_workspace_shell(
+                    workspace + 1,
+                    &self.wayland_display,
+                    &self.preferences,
+                    self.effective_screensaver_settings(),
+                    &self.machine_policy,
+                    self.legacy_lock_idle_seconds,
+                )
+            };
+            match restored {
                 Ok(child) => {
                     tracing::info!(
                         workspace = workspace + 1,
@@ -5723,6 +5787,11 @@ impl State {
         .find(|(_, frame)| frame.contains(CorePoint::new(location.x, location.y)))
     }
 
+    fn notification_id_at(&self, location: Point<f64, Logical>) -> Option<u64> {
+        self.notification_at(location)
+            .map(|(index, _)| self.notification_toasts[index].id)
+    }
+
     fn refresh_notification_toasts(
         &mut self,
         now: Instant,
@@ -5830,8 +5899,9 @@ impl State {
         ) {
             return wait;
         }
-        let timeout = self.render_timeout_base().min(Duration::from_millis(200));
-        if screensaver_worker::pending() {
+        let asleep = self.idle_runtime.display_asleep;
+        let timeout = loop_wait(asleep, || self.render_timeout_base());
+        if screensaver_worker::pending() && !asleep {
             timeout.min(Duration::from_millis(2))
         } else if self.hardware_keys.pending() || self.held_hardware_keys.repeating() {
             timeout.min(Duration::from_millis(16))
@@ -6149,7 +6219,7 @@ impl State {
             ViewMode::Workspace(index) => self
                 .workspace_models
                 .get(index)
-                .filter(|_| self.workspace_active.get(index).copied().unwrap_or(false))
+                // A closed first Workspace still shows the unlock form.
                 .map(Workspace::id)
                 .into_iter()
                 .collect(),
@@ -6323,6 +6393,24 @@ impl State {
         })
     }
 
+    fn parented_dialog_geometry(
+        &self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+    ) -> Option<(usize, CoreRect)> {
+        let record = self.record_for_surface(parent)?;
+        let SurfaceRole::Client(owner) = record.role else {
+            return None;
+        };
+        let work_area = self.workspace_models[record.workspace].window_work(owner);
+        let (min, max) = with_states(surface, |states| {
+            let cached = *states.cached_state.get::<SurfaceCachedState>().current();
+            (cached.min_size, cached.max_size)
+        });
+        let geometry = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+        Some((record.workspace, geometry))
+    }
+
     fn classify_toplevel(&mut self, surface: &ToplevelSurface) {
         if self.classify_native_shell(surface) {
             return;
@@ -6444,25 +6532,10 @@ impl State {
             return;
         }
 
-        if let Some((workspace, owner)) = parent.as_ref().and_then(|parent| {
-            self.surfaces.iter().find_map(|record| {
-                (record.surface == *parent)
-                    .then_some(record)
-                    .and_then(|record| {
-                        let SurfaceRole::Client(owner) = record.role else {
-                            return None;
-                        };
-                        Some((record.workspace, owner))
-                    })
-            })
-        }) {
-            let work_area = self.workspace_models[workspace].window_work(owner);
-            let geometry = CoreRect::new(
-                work_area.x + work_area.width / 5,
-                work_area.y + work_area.height / 4,
-                (work_area.width * 3 / 5).max(1),
-                (work_area.height / 2).max(1),
-            );
+        if let Some((workspace, geometry)) = parent
+            .as_ref()
+            .and_then(|parent| self.parented_dialog_geometry(surface.wl_surface(), parent))
+        {
             let id = SurfaceId(self.next_surface_id);
             self.next_surface_id += 1;
             self.workspace_models[workspace].set_modal(Some((id, geometry)));
@@ -7585,7 +7658,7 @@ impl State {
                 if action == SessionAction::Lock {
                     self.lock_session()
                 } else {
-                    start_session_action(action)
+                    self.start_session_action(action)
                         .map_err(|error| format!("The power action could not be started: {error}"))
                 }
             }
@@ -8913,12 +8986,19 @@ impl State {
         Ok(index)
     }
 
+    fn start_session_action(&mut self, action: SessionAction) -> io::Result<()> {
+        self.session_commands
+            .push((action, spawn_session_action(action)?));
+        Ok(())
+    }
+
     fn apply_overview_power_action(&mut self, action: OverviewPowerAction) -> Result<(), String> {
         self.output_dirty = true;
         self.full_output_damage = true;
         match action {
             OverviewPowerAction::Lock => self.lock_session(),
-            OverviewPowerAction::Logout => start_session_action(SessionAction::Logout)
+            OverviewPowerAction::Logout => self
+                .start_session_action(SessionAction::Logout)
                 .map_err(|error| format!("Log out could not be started: {error}")),
             OverviewPowerAction::Restart | OverviewPowerAction::PowerOff => {
                 if !self
@@ -8932,7 +9012,7 @@ impl State {
                 } else {
                     SessionAction::PowerOff
                 };
-                start_session_action(action)
+                self.start_session_action(action)
                     .map_err(|error| format!("The power action could not be started: {error}"))
             }
         }
@@ -9872,7 +9952,7 @@ impl State {
                             requested_view = Some(view);
                         }
                         smithay::input::keyboard::FilterResult::Intercept(())
-                    } else if state.view_transition.is_some() {
+                    } else if transition_blocks_key(state.view_transition.is_some(), key_state) {
                         smithay::input::keyboard::FilterResult::Intercept(())
                     } else {
                         smithay::input::keyboard::FilterResult::Forward
@@ -9920,11 +10000,25 @@ impl State {
             // otherwise the first real Workspace click is discarded.
             if release_finishes_intercepted_transition(state) {
                 self.overview_click_intercepted = false;
-                self.notification_click_intercepted = false;
+                self.notification_buttons.remove(&button);
                 self.compositor_resize_intercepted = false;
                 self.pressed_serial = None;
             }
             return;
+        }
+        let over_notification = self.notification_at_pointer().is_some();
+        match notification_button_action(
+            &mut self.notification_buttons,
+            button,
+            state,
+            over_notification,
+        ) {
+            NotificationButtonAction::Activate => {
+                self.activate_notification_at_pointer(button);
+                return;
+            }
+            NotificationButtonAction::Consume => return,
+            NotificationButtonAction::Pass => {}
         }
         if self.native_modal_visible()
             || self.native_pointer_target().is_some()
@@ -9992,11 +10086,6 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         match state {
             ButtonState::Pressed => {
-                if self.notification_at_pointer().is_some() {
-                    self.notification_click_intercepted = true;
-                    self.activate_notification_at_pointer(button);
-                    return;
-                }
                 let target = self.view_target().map(|target| target.surface);
                 let target_is_overlay_popup = target.as_ref().is_some_and(|target| {
                     self.popups
@@ -10154,10 +10243,6 @@ impl State {
                 }
             }
             ButtonState::Released => {
-                if self.notification_click_intercepted {
-                    self.notification_click_intercepted = false;
-                    return;
-                }
                 if self.overview_click_intercepted {
                     self.overview_click_intercepted = false;
                     return;
@@ -10312,8 +10397,50 @@ fn portal_workspace_capability(capability: Capability) -> Option<WorkspaceCapabi
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NotificationButtonAction {
+    Activate,
+    Consume,
+    Pass,
+}
+
+/// Notifications are drawn above every window and shell panel, so they take a
+/// press first. Dismissing one uncovers whatever is behind it, so the release of
+/// the same button must not reach that. `held` has the buttons that went down on
+/// a notification. Each button counts by itself: one that went down in a panel
+/// also comes up there.
+fn notification_button_action(
+    held: &mut HashSet<u32>,
+    button: u32,
+    state: ButtonState,
+    over_notification: bool,
+) -> NotificationButtonAction {
+    match state {
+        ButtonState::Pressed if over_notification => {
+            held.insert(button);
+            NotificationButtonAction::Activate
+        }
+        ButtonState::Pressed => {
+            // A release can get lost, for example to a screen lock.
+            held.remove(&button);
+            NotificationButtonAction::Pass
+        }
+        ButtonState::Released if held.remove(&button) => NotificationButtonAction::Consume,
+        ButtonState::Released => NotificationButtonAction::Pass,
+    }
+}
+
 const fn release_finishes_intercepted_transition(state: ButtonState) -> bool {
     matches!(state, ButtonState::Released)
+}
+
+/// A release always goes through. The window in front already knows that Ctrl
+/// is down from the shortcut that opened it, and would keep it down.
+fn transition_blocks_key(
+    transitioning: bool,
+    key_state: smithay::backend::input::KeyState,
+) -> bool {
+    transitioning && key_state == smithay::backend::input::KeyState::Pressed
 }
 
 fn transition_blocks_pointer_button(
@@ -10986,7 +11113,6 @@ fn workspace_views(
         .collect(),
         ViewMode::Workspace(index) => workspaces
             .get(index)
-            .filter(|_| active.get(index).copied().unwrap_or(false))
             .map(|workspace| WorkspaceView {
                 index,
                 rect: Rectangle::from_size(size.to_logical(1)),
@@ -11430,6 +11556,26 @@ impl CompositorHandler for State {
                 self.damage_workspace(workspace, true);
             }
         }
+        // A client can send its size limits after the dialog got its first size.
+        let dialog_resize = self.record_for_surface(surface).and_then(|record| {
+            let SurfaceRole::Modal(id) = record.role else {
+                return None;
+            };
+            let toplevel = record.toplevel.clone();
+            let (workspace, geometry) =
+                self.parented_dialog_geometry(surface, &toplevel.parent()?)?;
+            // The lock surface can stand in the place of this dialog.
+            let (shown, current) = self.workspace_models[workspace].modal()?;
+            (shown == id && current != geometry).then_some((toplevel, workspace, id, geometry))
+        });
+        if let Some((toplevel, workspace, id, geometry)) = dialog_resize {
+            self.workspace_models[workspace].set_modal(Some((id, geometry)));
+            toplevel.with_pending_state(|state| {
+                state.size = Some((geometry.width, geometry.height).into());
+            });
+            toplevel.send_configure();
+            self.damage_workspace(workspace, true);
+        }
         self.mark_surface_dirty(surface);
     }
 }
@@ -11690,11 +11836,16 @@ impl SelectionHandler for State {
         else {
             return;
         };
-        self.pending_clipboard_capture = source.map(|source| PendingClipboardCapture {
-            context,
-            workspace,
-            mime_types: source.mime_types(),
-        });
+        // The new copy is the current one, also when history does not keep it.
+        self.clipboard_active_entries.remove(&context);
+        self.pending_clipboard_capture = source
+            .map(|source| source.mime_types())
+            .filter(|mime_types| !selection_is_a_password(mime_types))
+            .map(|mime_types| PendingClipboardCapture {
+                context,
+                workspace,
+                mime_types,
+            });
     }
 
     fn send_selection(
@@ -11725,6 +11876,13 @@ impl SelectionHandler for State {
 
 const fn selection_belongs_in_clipboard_history(target: SelectionTarget) -> bool {
     matches!(target, SelectionTarget::Clipboard)
+}
+
+/// Password managers offer this extra type so that no history keeps the copy.
+fn selection_is_a_password(mime_types: &[String]) -> bool {
+    mime_types
+        .iter()
+        .any(|mime_type| mime_type == "x-kde-passwordManagerHint")
 }
 
 impl DataDeviceHandler for State {
@@ -12306,6 +12464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         workspace_supervisors: (0..workspace_count).map(|_| None).collect(),
         workspace_runtime_policies: (0..workspace_count).map(|_| None).collect(),
         workspace_shells: (0..workspace_count).map(|_| None).collect(),
+        session_commands: Vec::new(),
         next_shell_check: Instant::now(),
         shell_retry_after: HashMap::new(),
         preferences,
@@ -12336,7 +12495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         compositor_resize_intercepted: false,
         notification_toasts: Vec::new(),
         next_notification_id: 1,
-        notification_click_intercepted: false,
+        notification_buttons: HashSet::new(),
         permission_broker: PermissionBroker::default(),
         disconnected_clients,
         input_devices: Vec::new(),
@@ -12423,6 +12582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.begin_pending_clipboard_capture();
         state.finish_clipboard_captures();
         state.reap_exited_workspace_supervisors();
+        collect_session_commands(&mut state.session_commands);
         state.check_connectors();
         state.sync_membership();
         state.render_if_dirty()?;
@@ -12483,6 +12643,17 @@ fn recover_pending_flip<E>(
         *deadline = None;
     }
     Some(result)
+}
+
+/// How long the event loop may wait. Input and clients end it earlier. A frame or a
+/// deadline that is due behind a sleeping display stays due, so it must not count there.
+fn loop_wait(display_asleep: bool, next: impl FnOnce() -> Duration) -> Duration {
+    let longest = Duration::from_millis(200);
+    if display_asleep {
+        longest
+    } else {
+        next().min(longest)
+    }
 }
 
 // Blocked outputs cannot consume frame/animation deadlines until DRM can render.
@@ -12665,6 +12836,18 @@ mod resume_scheduling_tests {
             blocked_output_wait(true, true, None, now),
             Some(Duration::from_secs(1))
         );
+    }
+    #[test]
+    fn a_due_frame_does_not_shorten_the_wait_behind_a_sleeping_display() {
+        let longest = Duration::from_millis(200);
+        for (due, awake) in [
+            (Duration::ZERO, Duration::ZERO),
+            (Duration::from_millis(16), Duration::from_millis(16)),
+            (Duration::from_secs(1), longest),
+        ] {
+            assert_eq!(loop_wait(false, || due), awake);
+            assert_eq!(loop_wait(true, || due), longest);
+        }
     }
     #[test]
     fn completed_flip_restores_normal_frame_scheduling() {
@@ -16741,24 +16924,71 @@ mod tests {
     }
 
     #[test]
-    fn session_actions_map_only_to_bounded_logind_commands() {
+    fn finished_session_commands_are_collected_and_running_ones_stay() {
+        let command = |program: &str| {
+            Command::new(program)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        // "cat" runs until its input is closed.
+        let mut commands = vec![
+            (SessionAction::Restart, command("cat")),
+            (SessionAction::PowerOff, command("false")),
+            (SessionAction::Restart, command("cat")),
+            (SessionAction::Logout, command("true")),
+        ];
+        let collected = |commands: &mut Vec<_>, left: usize| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while commands.len() > left && Instant::now() < end {
+                collect_session_commands(commands);
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        collected(&mut commands, 2);
+        assert!(
+            commands
+                .iter()
+                .all(|(action, _)| *action == SessionAction::Restart)
+        );
+        assert_eq!(commands.len(), 2);
+        drop(commands[0].1.stdin.take());
+        collected(&mut commands, 1);
+        assert_eq!(commands.len(), 1);
+        drop(commands[0].1.stdin.take());
+        collected(&mut commands, 0);
+        assert!(commands.is_empty());
+    }
+
+    #[test]
+    fn session_actions_map_only_to_bounded_commands() {
         assert_eq!(SessionAction::parse("lock"), Some(SessionAction::Lock));
-        assert!(SessionAction::Lock.loginctl_arguments(None).is_err());
+        assert!(SessionAction::Lock.command(None).is_err());
         assert_eq!(
             SessionAction::Logout
-                .loginctl_arguments(Some(OsStr::new("962")))
+                .command(Some(OsStr::new("962")))
                 .unwrap(),
-            [OsString::from("terminate-session"), OsString::from("962")]
+            (
+                "loginctl",
+                vec![OsString::from("terminate-session"), OsString::from("962")]
+            )
         );
         assert_eq!(
-            SessionAction::Restart.loginctl_arguments(None).unwrap(),
-            [OsString::from("reboot")]
+            SessionAction::Restart.command(None).unwrap(),
+            (
+                "systemctl",
+                vec!["reboot".into(), "--no-ask-password".into()]
+            )
         );
         assert_eq!(
-            SessionAction::PowerOff.loginctl_arguments(None).unwrap(),
-            [OsString::from("poweroff")]
+            SessionAction::PowerOff.command(None).unwrap(),
+            (
+                "systemctl",
+                vec!["poweroff".into(), "--no-ask-password".into()]
+            )
         );
-        assert!(SessionAction::Logout.loginctl_arguments(None).is_err());
+        assert!(SessionAction::Logout.command(None).is_err());
         assert_eq!(SessionAction::parse("suspend"), None);
     }
 
@@ -16788,6 +17018,16 @@ mod tests {
         assert!(!selection_belongs_in_clipboard_history(
             SelectionTarget::Primary
         ));
+    }
+
+    #[test]
+    fn a_copy_from_a_password_manager_never_enters_clipboard_history() {
+        let text = "text/plain;charset=utf-8".to_owned();
+        assert!(!selection_is_a_password(std::slice::from_ref(&text)));
+        assert!(selection_is_a_password(&[
+            text,
+            "x-kde-passwordManagerHint".to_owned()
+        ]));
     }
 
     #[test]
@@ -16853,6 +17093,33 @@ mod tests {
                 "application-x-executable-symbolic"
             );
         }
+    }
+
+    #[test]
+    fn dismissing_a_notification_never_clicks_what_is_behind_it() {
+        use super::{NotificationButtonAction::*, notification_button_action};
+        use smithay::backend::input::ButtonState::{Pressed, Released};
+        const LEFT: u32 = 0x110;
+        const RIGHT: u32 = 0x111;
+        let mut held = std::collections::HashSet::new();
+        let mut action =
+            |button, state, over| notification_button_action(&mut held, button, state, over);
+        // The notification is gone, or the pointer has left it, at the release.
+        assert_eq!(action(LEFT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Released, false), Consume);
+        // The next click there belongs to what is behind it.
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(LEFT, Released, false), Pass);
+        // A slider drag that ends over a notification still ends in the shell,
+        // also when another button goes down on the notification meanwhile.
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(RIGHT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Released, true), Pass);
+        assert_eq!(action(RIGHT, Released, true), Consume);
+        // A lost release does not swallow the release of a later click.
+        assert_eq!(action(LEFT, Pressed, true), Activate);
+        assert_eq!(action(LEFT, Pressed, false), Pass);
+        assert_eq!(action(LEFT, Released, false), Pass);
     }
 
     #[test]
@@ -17278,6 +17545,14 @@ mod tests {
     fn overview_never_routes_pointer_focus_into_live_workspace_windows() {
         assert!(!workspace_pointer_routing_enabled(ViewMode::Overview));
         assert!(workspace_pointer_routing_enabled(ViewMode::Workspace(0)));
+    }
+
+    #[test]
+    fn a_view_transition_blocks_a_key_press_but_never_a_release() {
+        use smithay::backend::input::KeyState;
+        assert!(transition_blocks_key(true, KeyState::Pressed));
+        assert!(!transition_blocks_key(true, KeyState::Released));
+        assert!(!transition_blocks_key(false, KeyState::Pressed));
     }
 
     #[test]
@@ -20142,6 +20417,22 @@ mod tests {
             surface_tree_origin(tile, client_window_geometry),
             (outpost_tokens::RAIL_WIDTH - 68, -76)
         );
+    }
+
+    #[test]
+    fn parented_dialogs_keep_the_size_limits_of_the_client() {
+        let work_area = CoreRect::new(0, 60, 1280, 740);
+        for (min, max, size) in [
+            ((0, 0), (0, 0), (768, 370)),
+            ((900, 600), (0, 0), (900, 600)),
+            ((344, 200), (344, 200), (344, 200)),
+            ((2000, 1500), (0, 0), (1280, 740)),
+        ] {
+            let dialog = parented_dialog_rect(work_area, min, max);
+            assert_eq!((dialog.width, dialog.height), size);
+            assert_eq!(dialog.x - work_area.x, work_area.right() - dialog.right());
+            assert_eq!(dialog.y - work_area.y, work_area.bottom() - dialog.bottom());
+        }
     }
 
     #[test]

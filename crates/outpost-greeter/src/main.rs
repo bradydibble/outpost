@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     env,
     io::{BufRead, Read},
     os::unix::net::UnixStream,
@@ -21,6 +21,7 @@ use outpost_login_manager::{
     write_system_action_request,
 };
 
+mod power;
 mod startup;
 
 const APPLICATION_ID: &str = "org.resf.Outpost.Greeter";
@@ -113,7 +114,7 @@ fn build_ui(application: &Application) {
     wallpaper.set_can_shrink(true);
     wallpaper.set_hexpand(true);
     wallpaper.set_vexpand(true);
-    wallpaper.set_keep_aspect_ratio(false);
+    wallpaper.set_content_fit(gtk::ContentFit::Fill);
     root.set_child(Some(&wallpaper));
     let content = Overlay::new();
     content.set_hexpand(true);
@@ -288,9 +289,12 @@ fn build_ui(application: &Application) {
                 };
                 spinner_clone.stop();
                 spinner_clone.set_opacity(0.0);
-                sign_in_clone.set_sensitive(true);
                 mark_clone.remove_css_class("authenticating");
-                submitting_clone.set(false);
+                // After the right password the form only leaves. Enter may still
+                // be down and must not sign in again.
+                let again = response != AuthenticationResponse::Accepted;
+                sign_in_clone.set_sensitive(again);
+                submitting_clone.set(!again);
                 match response {
                     AuthenticationResponse::Accepted => {
                         status_clone.set_text("Opening your workspace…");
@@ -300,8 +304,6 @@ fn build_ui(application: &Application) {
                             mark_clone.add_css_class("accepted-motion");
                         }
                         if !lock_mode {
-                            sign_in_clone.set_sensitive(false);
-                            submitting_clone.set(true);
                             startup::depart(
                                 &departure_overlay,
                                 &departure_login,
@@ -359,17 +361,23 @@ fn build_ui(application: &Application) {
         let submitting = Rc::clone(&submitting);
         move |_, key, _, _| {
             if key == gdk::Key::Escape && !submitting.get() {
-                username.set_text("");
                 password.set_text("");
                 status.set_text("");
                 progress.set_opacity(0.0);
-                username.grab_focus();
+                // The user name of a locked session cannot be typed again.
+                if lock_mode {
+                    password.grab_focus();
+                } else {
+                    username.set_text("");
+                    username.grab_focus();
+                }
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         }
     });
     window.add_controller(key_controller);
+    ignore_repeated_enter(&window);
 
     center.append(&identity);
     center.append(&card);
@@ -530,31 +538,72 @@ fn build_ui(application: &Application) {
 
         footer.append(&settings);
     }
-    let restart = Button::new();
-    let restart_icon = Image::from_icon_name("view-refresh-symbolic");
-    restart_icon.set_pixel_size(20);
-    restart.set_child(Some(&restart_icon));
-    restart.set_tooltip_text(Some("Restart"));
-    restart.add_css_class("footer-icon");
-    restart.connect_clicked(|_| system_action(SystemAction::Restart));
-    footer.append(&restart);
-    let power = Button::new();
-    let power_content = GtkBox::new(Orientation::Horizontal, 8);
-    let power_icon = Image::from_icon_name("system-shutdown-symbolic");
-    power_icon.set_pixel_size(20);
-    power_content.append(&power_icon);
-    power_content.append(&Label::new(Some("Power")));
-    power.set_child(Some(&power_content));
-    power.add_css_class("power-action");
-    power.connect_clicked(|_| system_action(SystemAction::PowerOff));
-    footer.append(&power);
     content.add_overlay(&footer);
     if !lock_mode {
+        // The login manager refuses both for the unlock form.
+        power::install(&window, &content, &[&center, &footer], &footer);
         startup::install(&transition_overlay, &root, &username, reduced_motion.get());
     }
     window.set_child(Some(&transition_overlay));
     window.present();
     username.grab_focus();
+}
+
+/// One press of Enter is one sign-in. Held down, it would send the next one as
+/// soon as the first is denied, and could lock the account. The window watches
+/// the keys, so that it sees the release wherever the focus is by then. The
+/// other buttons are pressed once as well.
+fn ignore_repeated_enter(window: &ApplicationWindow) {
+    let enter = Rc::new(HeldEnter::default());
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed({
+        let enter = Rc::clone(&enter);
+        move |_, key, code, _| {
+            if enter.repeats(key, code) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+    });
+    keys.connect_key_released({
+        let enter = Rc::clone(&enter);
+        move |_, _, code, _| enter.release(code)
+    });
+    window.add_controller(keys);
+    // Without the keyboard the window gets no release. It gets no repeats of
+    // that press either, also when the keyboard comes back.
+    window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            enter.0.borrow_mut().clear();
+        }
+    });
+}
+
+/// The key codes of the Enter keys that are down. A keyboard can have two.
+#[derive(Default)]
+struct HeldEnter(RefCell<Vec<u32>>);
+
+impl HeldEnter {
+    fn repeats(&self, key: gdk::Key, code: u32) -> bool {
+        if !matches!(
+            key,
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+        ) {
+            return false;
+        }
+        let mut held = self.0.borrow_mut();
+        let repeats = held.contains(&code);
+        if !repeats {
+            held.push(code);
+        }
+        repeats
+    }
+
+    fn release(&self, code: u32) {
+        self.0.borrow_mut().retain(|held| *held != code);
+    }
 }
 
 fn login_setting_row<W: glib::prelude::IsA<gtk::Widget>>(name: &str, control: &W) -> GtkBox {
@@ -777,7 +826,14 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .footer-icon, .power-action {{ min-width: 34px; min-height: 34px; padding: 0; color: {text}; background: transparent; border: none; border-radius: 999px; box-shadow: none; }}\n\
          .footer-icon:hover, .power-action:hover {{ background: rgba(255,255,255,0.10); }}\n\
          .footer-icon:checked {{ background: {accent_soft}; color: {focus}; }}\n\
-         .power-action {{ padding: 0 4px; font-size: 14px; }}",
+         .power-action {{ padding: 0 4px; font-size: 14px; }}\n\
+         .power-scrim {{ background: rgba(0,0,0,0.55); }}\n\
+         .power-question {{ padding: 24px; background: {surface}; color: {text}; border: 1px solid rgba(244,239,229,0.30); border-radius: 8px; }}\n\
+         .power-question-title {{ font-size: 20px; font-weight: 700; }}\n\
+         .power-question button {{ min-height: 38px; border-radius: 6px; }}\n\
+         .power-question button:focus {{ border-color: {text}; outline: 2px solid {text}; outline-offset: -3px; }}\n\
+         .greeter-horizon.high-contrast .power-question {{ background: #000; border: 2px solid {text}; }}\n\
+         .greeter-horizon.high-contrast .power-question button {{ border-color: {text}; }}",
         text = palette.text.css(),
         muted = palette.text_muted.css(),
         accent = palette.accent.css(),
@@ -791,6 +847,28 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_enter_signs_in_once() {
+        use gtk::gdk::Key;
+        let (enter, keypad, letter) = (36, 104, 38);
+        let held = HeldEnter::default();
+        assert!(!held.repeats(Key::Return, enter));
+        assert!(held.repeats(Key::Return, enter));
+        assert!(!held.repeats(Key::a, letter));
+        held.release(letter);
+        assert!(held.repeats(Key::Return, enter));
+        held.release(enter);
+        assert!(!held.repeats(Key::Return, enter));
+
+        // Each of two Enter keys counts alone, whichever goes up first.
+        assert!(!held.repeats(Key::KP_Enter, keypad));
+        held.release(keypad);
+        assert!(held.repeats(Key::Return, enter));
+        assert!(!held.repeats(Key::KP_Enter, keypad));
+        held.release(enter);
+        assert!(held.repeats(Key::KP_Enter, keypad));
+    }
 
     #[test]
     #[ignore = "requires an isolated GTK display"]

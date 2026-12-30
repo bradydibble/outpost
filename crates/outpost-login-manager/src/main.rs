@@ -624,39 +624,32 @@ mod linux {
             };
             stream.set_read_timeout(Some(Duration::from_secs(5)))?;
             if peer_uid(&stream)? != authenticated_uid {
-                let _ = write_authentication_response(&mut stream, AuthenticationResponse::Denied);
+                answer(&mut stream, AuthenticationResponse::Denied);
                 log_event("session-request-rejected", "reason=peer-identity");
                 continue;
             }
             let request = match read_login_manager_request(&stream) {
                 Ok(request) => request,
                 Err(_) => {
-                    let _ =
-                        write_authentication_response(&mut stream, AuthenticationResponse::Failed);
+                    answer(&mut stream, AuthenticationResponse::Failed);
                     continue;
                 }
             };
             if let LoginManagerRequest::SetLoginBackground(png) = request {
                 if configuration.background_locked {
-                    write_authentication_response(&mut stream, AuthenticationResponse::Denied)?;
+                    answer(&mut stream, AuthenticationResponse::Denied);
                     log_event("login-background-rejected", "reason=administrator-lock");
                 } else {
                     match install_user_login_background(&png) {
                         Ok((width, height)) => {
-                            write_authentication_response(
-                                &mut stream,
-                                AuthenticationResponse::Accepted,
-                            )?;
+                            answer(&mut stream, AuthenticationResponse::Accepted);
                             log_event(
                                 "login-background-updated",
                                 &format!("uid={authenticated_uid} width={width} height={height}"),
                             );
                         }
                         Err(error) => {
-                            write_authentication_response(
-                                &mut stream,
-                                AuthenticationResponse::Failed,
-                            )?;
+                            answer(&mut stream, AuthenticationResponse::Failed);
                             log_event(
                                 "login-background-rejected",
                                 &format!("reason=validation error={error}"),
@@ -667,12 +660,12 @@ mod linux {
                 continue;
             }
             let LoginManagerRequest::Authenticate(request) = request else {
-                write_authentication_response(&mut stream, AuthenticationResponse::Failed)?;
+                answer(&mut stream, AuthenticationResponse::Failed);
                 continue;
             };
             if request.username != username || request.session != session_id {
                 drop(request.password);
-                write_authentication_response(&mut stream, AuthenticationResponse::Denied)?;
+                answer(&mut stream, AuthenticationResponse::Denied);
                 log_event("unlock-rejected", "reason=identity-mismatch");
                 continue;
             }
@@ -688,14 +681,25 @@ mod linux {
             match result {
                 Ok(login) => {
                     drop(login);
-                    write_authentication_response(&mut stream, AuthenticationResponse::Accepted)?;
+                    answer(&mut stream, AuthenticationResponse::Accepted);
                     log_event("unlock-accepted", &format!("session={session_id}"));
                 }
                 Err(error) => {
                     log_authentication_denial(error);
-                    write_authentication_response(&mut stream, AuthenticationResponse::Denied)?;
+                    answer(&mut stream, AuthenticationResponse::Denied);
                 }
             }
+        }
+    }
+
+    /// The program that asked may be gone before its answer, whatever it asked
+    /// for. The unlock form is, after a click on Restart or Power. The session goes on.
+    fn answer(stream: &mut UnixStream, response: AuthenticationResponse) {
+        if let Err(error) = write_authentication_response(stream, response.clone()) {
+            log_event(
+                "answer-not-delivered",
+                &format!("answer={response:?} error={error}"),
+            );
         }
     }
 
@@ -1312,6 +1316,62 @@ mod linux {
         }
 
         use super::*;
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        #[test]
+        fn a_program_that_left_early_does_not_end_the_session() {
+            let mut template = std::env::temp_dir()
+                .join("outpost-unlock-XXXXXX")
+                .into_os_string()
+                .into_vec();
+            template.push(0);
+            // A new directory with an unused name that only this user can enter.
+            // SAFETY: template is a writable string that ends with a zero byte.
+            assert!(!unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null());
+            template.pop();
+            let directory = PathBuf::from(OsString::from_vec(template));
+            let path = directory.join("socket");
+            let socket = UnixListener::bind(&path).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            let send = |request: &[u8]| {
+                let mut form = UnixStream::connect(&path).unwrap();
+                std::io::Write::write_all(&mut form, request).unwrap();
+                form
+            };
+            // One request of each kind from a program that is gone before the
+            // answer. The last three wait for their answers.
+            for request in [
+                b"v1 authenticate 7 5 7\nsomeonewrongoutpost".as_slice(),
+                b"v1 system-action restart\n",
+                b"v1 system-action power-off\n",
+                b"v1 set-login-background 3\npng",
+                b"v1 something else\n",
+            ] {
+                drop(send(request));
+            }
+            let waiting = [
+                (b"v1 system-action restart\n".as_slice(), "v1 failed\n"),
+                (b"v1 system-action power-off\n", "v1 failed\n"),
+                (b"v1 authenticate 4 5 7\nelsewrongoutpost", "v1 denied\n"),
+            ]
+            .map(|(request, expected)| (send(request), expected));
+            let uid = peer_uid(&waiting[0].0).unwrap();
+            let configuration = LoginManagerConfiguration {
+                background_locked: true,
+                ..LoginManagerConfiguration::default()
+            };
+            let served = service_unlock_requests(&socket, "owner", "outpost", &configuration, uid);
+            fs::remove_dir_all(&directory).unwrap();
+            assert!(served.is_ok(), "{served:?}");
+            for (mut program, expected) in waiting {
+                let mut answer = String::new();
+                program
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                std::io::Read::read_to_string(&mut program, &mut answer).unwrap();
+                assert_eq!(answer, expected);
+            }
+        }
 
         #[test]
         fn selected_login_artwork_seeds_new_overview_unless_locked() {
