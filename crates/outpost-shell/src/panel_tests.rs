@@ -357,6 +357,12 @@ fn rail_buttons_open_and_switch_popovers() {
         "Audio",
         &Label::new(Some("Audio controls")),
     );
+    let long_status = ui::status_panel_button(
+        905,
+        "edit-paste-symbolic",
+        "Clipboard",
+        &Label::new(Some(&"entry\n".repeat(200))),
+    );
     let status_surface = status.popover().child().unwrap();
     let controllers = status_surface.observe_controllers();
     assert!(
@@ -365,9 +371,10 @@ fn rail_buttons_open_and_switch_popovers() {
             .is_some_and(|c| c.is::<gtk::GestureDrag>())),
         "status popups must not resize"
     );
-    ui::coordinate_panel_buttons(&[files.clone(), status.clone()]);
+    ui::coordinate_panel_buttons(&[files.clone(), status.clone(), long_status.clone()]);
     rail.append(files.widget());
     rail.append(status.widget());
+    rail.append(long_status.widget());
     let window = gtk::Window::builder()
         .default_width(72)
         .default_height(800)
@@ -395,6 +402,16 @@ fn rail_buttons_open_and_switch_popovers() {
             "panel chrome exceeded output budget"
         );
     }
+    status.emit_clicked();
+    settle();
+    let height = status.popover().height();
+    long_status.emit_clicked();
+    settle();
+    let long_height = long_status.popover().height();
+    assert!(
+        height < 100 && long_height > 300 && long_height < 420,
+        "one line gave a panel of {height}, 200 lines gave {long_height}"
+    );
     window.close();
 }
 
@@ -510,6 +527,35 @@ fn global_panel_refits_when_logical_output_changes() {
 
 #[test]
 #[ignore = "requires isolated native GTK display"]
+fn escape_in_a_search_field_closes_its_panel() {
+    gtk::init().unwrap();
+    let panel = ui::large_panel("Applications", "");
+    let search = ui::search_field("Search installed apps");
+    panel.append(&search);
+    let button = ui::panel_button(901, "folder-symbolic", "Applications", &panel);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    rail.append(button.widget());
+    let outside = ui::search_field("Outside a panel");
+    rail.append(&outside);
+    let window = show(&rail);
+    for text in ["", "calc"] {
+        button.popup();
+        settle();
+        search.grab_focus();
+        search.set_text(text);
+        // GTK turns Escape in a search entry into this signal.
+        outside.emit_stop_search();
+        settle();
+        assert!(button.popover().is_mapped(), "closed by a field outside");
+        search.emit_stop_search();
+        settle();
+        assert!(!button.popover().is_mapped(), "still open with {text:?}");
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
 fn applications_use_equal_full_width_tiles_and_reset_favorites() {
     gtk::init().unwrap();
     let control = || {
@@ -591,6 +637,38 @@ fn applications_use_equal_full_width_tiles_and_reset_favorites() {
             .downcast::<Label>()
             .is_ok_and(|l| l.text() == "Terminal")
     }));
+    window.close();
+}
+
+#[test]
+#[ignore = "requires an isolated native GTK display"]
+fn setting_rows_share_one_height_and_reserve_no_empty_line() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    gtk::init().unwrap();
+    let page = GtkBox::new(Orientation::Vertical, 14);
+    let [one_line, two_lines] = ["One line.", "First line.\nSecond line."].map(|detail| {
+        let action = device_row("Button", detail);
+        action.append(&settings_action("Connect"));
+        let choices = [("Choice", String::new(), true)];
+        let rows = [
+            information_row("Text", detail),
+            action,
+            setting_dropdown_row("Menu", detail, choices),
+            accessibility_toggle_row("Switch", detail, false, PreferenceCommand::ReducedMotion),
+        ];
+        for row in &rows {
+            page.append(row);
+        }
+        rows
+    });
+    let window = show(&page);
+    let [one_line, two_lines] = [one_line, two_lines].map(|rows| rows.map(|row| row.height()));
+    assert_eq!(one_line, [one_line[0]; 4], "rows with one line differ");
+    assert_eq!(two_lines, [two_lines[0]; 4], "rows with two lines differ");
+    assert!(
+        one_line[0] < two_lines[0],
+        "a row with one line is as tall as one with two: {one_line:?}"
+    );
     window.close();
 }
 

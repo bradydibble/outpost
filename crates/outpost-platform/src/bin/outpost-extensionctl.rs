@@ -5,7 +5,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-use outpost_platform::ExtensionManifest;
+use outpost_platform::{ExtensionManifest, WorkspaceCapability, load_machine_policy};
 
 fn main() -> ExitCode {
     match run(env::args().skip(1).collect()) {
@@ -45,6 +45,7 @@ fn run(arguments: Vec<String>) -> Result<String, Box<dyn std::error::Error>> {
             .join("\n")),
         [command, id] if command == "enable" => {
             require_manifest(&manifests, id)?;
+            require_shell_extensions()?;
             enabled.insert(id.clone());
             save_enabled(&config_path, &enabled)?;
             Ok(format!("enabled {id}"))
@@ -58,6 +59,7 @@ fn run(arguments: Vec<String>) -> Result<String, Box<dyn std::error::Error>> {
         }
         [command, id] if command == "start" => {
             let manifest = require_enabled_manifest(&manifests, &enabled, id)?;
+            require_shell_extensions()?;
             start_extension(manifest)?;
             Ok(format!("started {id}"))
         }
@@ -68,6 +70,7 @@ fn run(arguments: Vec<String>) -> Result<String, Box<dyn std::error::Error>> {
         }
         [command, id] if command == "retry" => {
             let manifest = require_enabled_manifest(&manifests, &enabled, id)?;
+            require_shell_extensions()?;
             stop_extension(id)?;
             start_extension(manifest)?;
             Ok(format!("restarted {id}"))
@@ -182,6 +185,25 @@ fn require_enabled_manifest<'a>(
     Ok(manifest)
 }
 
+fn require_shell_extensions() -> Result<(), Box<dyn std::error::Error>> {
+    require_shell_extensions_from(Path::new("/etc/outpost/policy.conf"), 0)
+}
+
+fn require_shell_extensions_from(
+    policy_path: &Path,
+    trusted_uid: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let allowed = match load_machine_policy(policy_path, trusted_uid) {
+        Ok(policy) => policy.capability_allowed(WorkspaceCapability::ShellExtensions),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error.into()),
+    };
+    if !allowed {
+        return Err("shell extensions are not allowed by the machine policy".into());
+    }
+    Ok(())
+}
+
 fn unit_name(id: &str) -> String {
     format!("outpost-extension-{}", id.replace(['.', '_'], "-"))
 }
@@ -255,6 +277,7 @@ fn extension_status(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt as _;
 
     #[test]
     fn discovery_is_disabled_by_default_and_config_is_atomic() {
@@ -282,5 +305,25 @@ mod tests {
             unit_name("org.resf_outpost.Example"),
             "outpost-extension-org-resf-outpost-Example"
         );
+    }
+
+    #[test]
+    fn extensions_need_the_machine_policy_right() {
+        let path = env::temp_dir().join(format!("outpost-extension-policy-{}", std::process::id()));
+        let allowed = |contents: String| {
+            fs::write(&path, contents).unwrap();
+            let owner = fs::metadata(&path).unwrap().uid();
+            require_shell_extensions_from(&path, owner).is_ok()
+        };
+        let policy = |capabilities| {
+            format!(
+                "version=2\nallowed-profiles=host-access\nallowed-capabilities={capabilities}\nallow-root=no\nallow-network=no\nallow-read-write-shares=no\nrequire-selinux-enforcing=no\nrequired-selinux-policy=any\n"
+            )
+        };
+        assert!(allowed(policy("shell-extensions,theming")));
+        assert!(!allowed(policy("theming")));
+        assert!(!allowed("version=2\n".to_owned()));
+        fs::remove_file(&path).unwrap();
+        assert!(require_shell_extensions_from(&path, 0).is_ok());
     }
 }

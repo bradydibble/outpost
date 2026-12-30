@@ -250,7 +250,7 @@ mod tests {
         ] {
             fs::write(battery.join("capacity"), percent.to_string()).unwrap();
             fs::write(battery.join("status"), status).unwrap();
-            refresh_battery_icon(&button, &root);
+            refresh_battery_icon(&button, &read_battery_state(&root));
             assert_eq!(image.icon_name().as_deref(), Some(icon));
             assert!(
                 button
@@ -260,13 +260,13 @@ mod tests {
             );
         }
         fs::remove_dir_all(&battery).unwrap();
-        refresh_battery_icon(&button, &root);
+        refresh_battery_icon(&button, &read_battery_state(&root));
         assert_eq!(
             image.icon_name().as_deref(),
             Some("outpost-ac-adapter-symbolic")
         );
         fs::remove_dir_all(&root).unwrap();
-        refresh_battery_icon(&button, &root);
+        refresh_battery_icon(&button, &read_battery_state(&root));
         assert_eq!(
             image.icon_name().as_deref(),
             Some("outpost-battery-missing-symbolic")

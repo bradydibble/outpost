@@ -210,7 +210,7 @@ pub fn screen_lock_page() -> GtkBox {
     random.set_active(random_enabled);
     page.append(&random);
     let description = Label::new(Some("Choose one checked screensaver each time it starts."));
-    description.add_css_class("dim-label");
+    description.add_css_class("outpost-setting-detail");
     description.set_halign(Align::Start);
     description.set_wrap(true);
     page.append(&description);

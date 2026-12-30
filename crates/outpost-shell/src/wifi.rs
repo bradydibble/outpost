@@ -447,7 +447,6 @@ pub(super) fn panel() -> (GtkBox, Rc<dyn Fn()>) {
     let list = GtkBox::new(Orientation::Vertical, 10);
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_height(180)
         .max_content_height(440)
         .propagate_natural_height(true)
         .child(&list)
