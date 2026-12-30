@@ -648,17 +648,17 @@ fn build_ui(application: &Application, workspace: usize) {
         ui::status_panel_button(workspace, "outpost-wifi-symbolic", "Wi-Fi", &wifi_content);
     wifi_button.popover().connect_map(move |_| refresh_wifi());
     status_tray.append(wifi_button.widget());
-    let (battery_content, refresh_battery) = battery_panel();
+    let (battery_content, show_battery) = battery_panel();
     let battery_button = ui::status_panel_button(
         workspace,
         "outpost-battery-symbolic",
         "Battery",
         &battery_content,
     );
+    let refresh_battery = watch_battery(battery_button.widget(), show_battery);
     battery_button
         .popover()
         .connect_map(move |_| refresh_battery());
-    watch_battery_icon(battery_button.widget());
     status_tray.append(battery_button.widget());
     status_cluster.append(&status_tray);
     let clock_separator = Separator::new(Orientation::Horizontal);
@@ -3675,7 +3675,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::new(|| {}) as Rc<dyn Fn()>,
         )
     } else {
-        battery_panel()
+        let (page, show_battery) = battery_panel();
+        let refresh = move || show_battery(&read_battery_state(Path::new(POWER_SUPPLIES)));
+        (page, Rc::new(refresh) as Rc<dyn Fn()>)
     };
     if system {
         for page in [&audio_page, &network_page, &power_page] {
@@ -5394,8 +5396,10 @@ fn wifi_panel() -> (GtkBox, Rc<dyn Fn()>) {
     wifi::panel()
 }
 
-fn refresh_battery_icon(button: &Button, root: &Path) {
-    let (icon, tooltip) = match read_battery_state(root) {
+const POWER_SUPPLIES: &str = "/sys/class/power_supply";
+
+fn refresh_battery_icon(button: &Button, state: &Result<BatteryState, String>) {
+    let (icon, tooltip) = match state {
         Ok(state) => (state.icon_name(), state.tooltip()),
         Err(_) => (
             "outpost-battery-missing-symbolic".into(),
@@ -5408,29 +5412,41 @@ fn refresh_battery_icon(button: &Button, root: &Path) {
     button.set_tooltip_text(Some(&tooltip));
 }
 
-fn watch_battery_icon(button: &Button) {
-    button.connect_map(|button| refresh_battery_icon(button, Path::new("/sys/class/power_supply")));
-    let hover = gtk::EventControllerMotion::new();
+/// Keeps the icon and the panel up to date. Both show the same reading.
+fn watch_battery(button: &Button, show_panel: ShowBattery) -> Rc<dyn Fn()> {
     let weak = button.downgrade();
-    hover.connect_enter(move |_, _, _| {
+    let refresh: Rc<dyn Fn()> = Rc::new(move || {
         if let Some(button) = weak.upgrade() {
-            refresh_battery_icon(&button, Path::new("/sys/class/power_supply"));
+            let state = read_battery_state(Path::new(POWER_SUPPLIES));
+            refresh_battery_icon(&button, &state);
+            show_panel(&state);
         }
     });
+    let again = Rc::clone(&refresh);
+    button.connect_map(move |_| again());
+    let hover = gtk::EventControllerMotion::new();
+    let again = Rc::clone(&refresh);
+    hover.connect_enter(move |_, _, _| again());
     button.add_controller(hover);
+    let again = Rc::downgrade(&refresh);
     let weak = button.downgrade();
     glib::timeout_add_seconds_local(10, move || {
         let Some(button) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        if button.is_mapped() {
-            refresh_battery_icon(&button, Path::new("/sys/class/power_supply"));
+        if button.is_mapped()
+            && let Some(refresh) = again.upgrade()
+        {
+            refresh();
         }
         glib::ControlFlow::Continue
     });
+    refresh
 }
 
-fn battery_panel() -> (GtkBox, Rc<dyn Fn()>) {
+type ShowBattery = Rc<dyn Fn(&Result<BatteryState, String>)>;
+
+fn battery_panel() -> (GtkBox, ShowBattery) {
     let panel = ui::small_panel("Battery", "Current power source");
     let value = Label::new(Some("Checking…"));
     value.add_css_class("outpost-status-value");
@@ -5441,25 +5457,21 @@ fn battery_panel() -> (GtkBox, Rc<dyn Fn()>) {
     detail.set_halign(Align::Start);
     detail.set_wrap(true);
     panel.append(&detail);
-    let refresh: Rc<dyn Fn()> =
-        Rc::new(
-            move || match read_battery_state(Path::new("/sys/class/power_supply")) {
-                Ok(BatteryState::Present { percent, status }) => {
-                    value.set_text(&format!("{percent}%"));
-                    detail.set_text(&status);
-                }
-                Ok(BatteryState::NotPresent) => {
-                    value.set_text("No battery");
-                    detail.set_text("This computer is using external power");
-                }
-                Err(_) => {
-                    value.set_text("Power state unavailable");
-                    detail.set_text("Linux power-supply information is unavailable");
-                }
-            },
-        );
-    refresh();
-    (panel, refresh)
+    let show: ShowBattery = Rc::new(move |state| match state {
+        Ok(state) => {
+            value.set_text(&match state {
+                BatteryState::Present { percent, .. } => format!("{percent}%"),
+                BatteryState::NotPresent => "No battery".into(),
+            });
+            detail.set_text(&state.detail());
+        }
+        Err(_) => {
+            value.set_text("Power state unavailable");
+            detail.set_text("Linux power-supply information is unavailable");
+        }
+    });
+    show(&read_battery_state(Path::new(POWER_SUPPLIES)));
+    (panel, show)
 }
 
 fn date_panel() -> GtkBox {
