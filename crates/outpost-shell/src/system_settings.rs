@@ -91,6 +91,11 @@ pub fn present(app: &Application) {
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&panel));
     let close = ui::icon_button("window-close-symbolic", "Close settings");
+    close.add_css_class("outpost-system-settings-close");
+    close.set_size_request(32, 32);
+    if let Some(image) = close.child().and_downcast::<gtk::Image>() {
+        image.set_pixel_size(16);
+    }
     close.set_halign(Align::End);
     close.set_valign(Align::Start);
     close.set_margin_top(12);

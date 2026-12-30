@@ -852,6 +852,8 @@ pub fn shell_stylesheet() -> String {
          .outpost-status-title {{ color: {}; font-size: 14px; font-weight: 700; }}\n\
          .outpost-status-surface .outpost-panel-subtitle {{ font-size: 10px; }}\n\
          .outpost-status-value {{ color: {}; font-size: 20px; font-weight: 650; }}\n\
+         button.outpost-system-settings-close {{ min-width: 32px; min-height: 32px; padding: 0; border: none; background: transparent; box-shadow: none; border-radius: 8px; opacity: 0.72; }}\n\
+         button.outpost-system-settings-close:hover, button.outpost-system-settings-close:focus-visible {{ background: rgba(127, 127, 127, 0.14); opacity: 1; }}\n\
          .outpost-status-action, button.outpost-setting-action {{ min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.17); box-shadow: none; }}\n\
          .outpost-status-secondary {{ min-height: 28px; padding: 0 9px; font-size: 11px; }}\n\
          .outpost-status-action:hover, button.outpost-setting-action:hover {{ background: rgba(247, 175, 71, 0.14); border-color: rgba(247, 175, 71, 0.58); }}\n\
