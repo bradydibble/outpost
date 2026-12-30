@@ -144,7 +144,8 @@ use smithay::{
                 set_data_device_focus, set_data_device_selection,
             },
             primary_selection::{
-                PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
+                PrimarySelectionHandler, PrimarySelectionState, clear_primary_selection,
+                set_primary_focus,
             },
         },
         shell::xdg::{
@@ -4564,6 +4565,9 @@ impl State {
         }
         self.pending_clipboard_capture = None;
         self.clipboard_context = context;
+        // Neither the old client nor the new one may read the other context.
+        set_data_device_focus(&self.display_handle, &self.seat, None);
+        clear_primary_selection(&self.display_handle, &self.seat);
         let Some(context) = context else {
             clear_data_device_selection(&self.display_handle, &self.seat);
             return;
@@ -6999,8 +7003,7 @@ impl State {
                     .clipboard_cache
                     .select(context, id)
                     .map_err(|_| "That clipboard entry is not available.".to_owned())?;
-                self.clipboard_context = Some(context);
-                self.clipboard_workspace = Some(index);
+                self.switch_clipboard_context(Some(index));
                 self.install_clipboard_entry(entry);
                 Ok(())
             }
