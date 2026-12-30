@@ -37,6 +37,7 @@ mod panel_state;
 mod printers;
 mod rail_settings;
 mod running_icons;
+mod session_lock;
 mod shortcuts;
 mod system_settings;
 mod system_status;
@@ -529,6 +530,9 @@ fn build_ui(application: &Application, workspace: usize) {
     watch_workspace_tint(workspace, &settings, &provider, workspace_tint);
     if workspace == 0 {
         if env::args().nth(1).as_deref() == Some("--overview") {
+            session_lock::start(|| {
+                issue_command("v1 session-action lock");
+            });
             overview::present(application);
         } else {
             system_settings::present(application);
@@ -3288,6 +3292,41 @@ fn search_panel(
     });
     let application_rows = Rc::new(application_rows);
     let setting_rows = Rc::new(setting_rows);
+    // The text that the listed files belong to. GTK reports a changed text with a delay.
+    let searched = Rc::new(std::cell::RefCell::new(String::new()));
+    search.connect_activate({
+        let application_rows = Rc::clone(&application_rows);
+        let setting_rows = Rc::clone(&setting_rows);
+        let file_rows = file_rows.clone();
+        let searched = Rc::clone(&searched);
+        move |search| {
+            let query = search.text().trim().to_owned();
+            if query.is_empty() {
+                return;
+            }
+            let application = application_rows
+                .iter()
+                .find(|(application, _)| {
+                    workflows::matches_application(*application, "All", &query)
+                })
+                .map(|(_, row)| row.clone());
+            let setting = || {
+                setting_rows
+                    .iter()
+                    .find(|(setting, _)| workflows::matches_search_result(*setting, &query))
+                    .map(|(_, row)| row.clone())
+            };
+            let file = || {
+                file_rows
+                    .first_child()
+                    .filter(|_| *searched.borrow() == query)
+                    .and_downcast::<Button>()
+            };
+            if let Some(row) = application.or_else(setting).or_else(file) {
+                row.emit_clicked();
+            }
+        }
+    });
     search.connect_search_changed({
         let generation = Rc::clone(&generation);
         let answer_poll = Rc::clone(&answer_poll);
@@ -3314,6 +3353,7 @@ fn search_panel(
                 settings_visible |= visible;
             }
             settings_group.set_visible(settings_visible);
+            searched.replace(query.clone());
             let query_generation = generation.get().wrapping_add(1);
             generation.set(query_generation);
             remove_box_children(&file_rows);
@@ -5524,18 +5564,28 @@ fn battery_panel() -> (GtkBox, ShowBattery) {
     detail.set_halign(Align::Start);
     detail.set_wrap(true);
     panel.append(&detail);
-    let show: ShowBattery = Rc::new(move |state| match state {
-        Ok(state) => {
-            value.set_text(&match state {
-                BatteryState::Present { percent, .. } => format!("{percent}%"),
-                BatteryState::NotPresent => "No battery".into(),
-            });
-            detail.set_text(&state.detail());
+    let health = Label::new(None);
+    health.add_css_class("outpost-card-detail");
+    health.set_halign(Align::Start);
+    health.set_wrap(true);
+    panel.append(&health);
+    let show: ShowBattery = Rc::new(move |state| {
+        match state {
+            Ok(state) => {
+                value.set_text(&match state {
+                    BatteryState::Present { percent, .. } => format!("{percent}%"),
+                    BatteryState::NotPresent => "No battery".into(),
+                });
+                detail.set_text(&state.detail());
+            }
+            Err(_) => {
+                value.set_text("Power state unavailable");
+                detail.set_text("Linux power-supply information is unavailable");
+            }
         }
-        Err(_) => {
-            value.set_text("Power state unavailable");
-            detail.set_text("Linux power-supply information is unavailable");
-        }
+        let text = state.as_ref().ok().and_then(BatteryState::health_text);
+        health.set_visible(text.is_some());
+        health.set_text(&text.unwrap_or_default());
     });
     show(&read_battery_state(Path::new(POWER_SUPPLIES)));
     (panel, show)

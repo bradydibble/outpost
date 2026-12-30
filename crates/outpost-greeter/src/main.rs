@@ -75,6 +75,7 @@ fn main() -> glib::ExitCode {
 
 fn build_ui(application: &Application) {
     let lock_mode = env::var_os("OUTPOST_LOGIN_LOCK").is_some();
+    let power_actions = env::var_os("OUTPOST_LOGIN_POWER_ACTIONS_DISABLED").is_none();
     let wallpaper_path = env::var_os("OUTPOST_LOGIN_BACKGROUND")
         .filter(|path| std::path::Path::new(path).is_absolute())
         .unwrap_or_else(|| WALLPAPER_PATH.into());
@@ -536,7 +537,9 @@ fn build_ui(application: &Application) {
     content.add_overlay(&footer);
     if !lock_mode {
         // The login manager refuses both for the unlock form.
-        power::install(&window, &content, &[&center, &footer], &footer);
+        if power_actions {
+            power::install(&window, &content, &[&center, &footer], &footer);
+        }
         startup::install(&transition_overlay, &root, &username, reduced_motion.get());
     }
     window.set_child(Some(&transition_overlay));

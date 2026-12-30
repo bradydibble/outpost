@@ -671,3 +671,163 @@ fn setting_rows_share_one_height_and_reserve_no_empty_line() {
     );
     window.close();
 }
+
+#[test]
+#[ignore = "requires isolated native GTK display and config"]
+fn panel_search_fields_take_focus_and_select_the_previous_query() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    gtk::init().unwrap();
+    let stand_in = || {
+        ui::panel_button(
+            906,
+            "folder-symbolic",
+            "Fixture",
+            &GtkBox::new(Orientation::Vertical, 0),
+        )
+    };
+    let files_target = stand_in();
+    let settings_target = stand_in();
+    let date_target = stand_in();
+    let (files_content, _, _, _) = files_panel(906);
+    let files_button = ui::panel_button(906, "outpost-files-symbolic", "Files", &files_content);
+    let select_setting: SettingsSelector = Rc::new(|_: &str| {});
+    let search_content = search_panel(906, &files_target, &settings_target, select_setting);
+    let search_button = ui::panel_button(906, "outpost-search-symbolic", "Search", &search_content);
+    let (applications_content, _) =
+        applications_panel(906, &files_target, &settings_target, &date_target);
+    let applications_button = ui::panel_button(
+        906,
+        "outpost-applications-symbolic",
+        "Applications",
+        &applications_content,
+    );
+    ui::coordinate_panel_buttons(&[
+        files_button.clone(),
+        search_button.clone(),
+        applications_button.clone(),
+    ]);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    rail.append(files_button.widget());
+    rail.append(search_button.widget());
+    rail.append(applications_button.widget());
+    let window = gtk::Window::builder()
+        .default_width(72)
+        .default_height(800)
+        .decorated(false)
+        .child(&rail)
+        .build();
+    window.present();
+    settle();
+    let search_entry = |content: &GtkBox| {
+        descendants(content.upcast_ref())
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk::SearchEntry>().ok())
+            .unwrap()
+    };
+    // Applications empties its field at each opening, the others keep the query.
+    for (name, button, entry, kept) in [
+        (
+            "Files",
+            &files_button,
+            search_entry(&files_content),
+            "old query",
+        ),
+        (
+            "Search",
+            &search_button,
+            search_entry(&search_content),
+            "old query",
+        ),
+        (
+            "Applications",
+            &applications_button,
+            search_entry(&applications_content),
+            "",
+        ),
+    ] {
+        entry.set_text("old query");
+        for opening in ["first", "second"] {
+            button.emit_clicked();
+            settle();
+            let focus = gtk::prelude::GtkWindowExt::focus(&window);
+            assert!(
+                focus.is_some_and(|widget| widget.is_ancestor(&entry)),
+                "{name}, {opening} opening"
+            );
+            assert_eq!(entry.text(), kept, "{name}, {opening} opening");
+            assert_eq!(
+                entry.selection_bounds(),
+                (!kept.is_empty()).then_some((0, 9)),
+                "{name}, {opening} opening"
+            );
+            button.popover().popdown();
+            settle();
+        }
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
+fn enter_in_search_opens_the_first_result() {
+    gtk::init().unwrap();
+    let files = ui::panel_button(
+        906,
+        "folder-symbolic",
+        "Files",
+        &ui::large_panel("Files", ""),
+    );
+    let settings = ui::panel_button(
+        906,
+        "preferences-system-symbolic",
+        "Settings",
+        &ui::large_panel("Settings", ""),
+    );
+    let page = Rc::new(std::cell::RefCell::new(String::new()));
+    let select: SettingsSelector = Rc::new({
+        let page = Rc::clone(&page);
+        move |name| {
+            page.replace(name.to_owned());
+        }
+    });
+    let panel = search_panel(906, &files, &settings, select);
+    let field = descendants(panel.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    let button = ui::panel_button(906, "system-search-symbolic", "Search", &panel);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    for item in [&files, &settings, &button] {
+        rail.append(item.widget());
+    }
+    let window = show(&rail);
+    // Enter arrives before GTK reports the changed text, so nothing settles in between.
+    let enter = |text: &str| {
+        for item in [&files, &settings] {
+            item.popover().popdown();
+        }
+        page.replace(String::new());
+        button.popup();
+        settle();
+        field.set_text(text);
+        field.emit_activate();
+        settle();
+        (
+            files.popover().is_mapped(),
+            settings.popover().is_mapped(),
+            page.borrow().clone(),
+        )
+    };
+    for text in ["", "  ", "no such result"] {
+        assert_eq!(enter(text), (false, false, String::new()), "{text:?}");
+        assert!(button.popover().is_mapped(), "closed with {text:?}");
+    }
+    assert_eq!(enter("folder"), (true, false, String::new()));
+    assert!(!button.popover().is_mapped());
+    // "workspace" matches the Settings application, which opens on Appearance, and the
+    // Workspace page. The application comes first on the screen.
+    assert_eq!(enter("workspace"), (false, true, "appearance".to_owned()));
+    // Only a setting matches here.
+    assert_eq!(enter("placement"), (false, true, "workspace".to_owned()));
+    window.close();
+}

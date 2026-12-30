@@ -22,6 +22,7 @@ pub struct AuthenticationPolicy {
     pub maximum_failed_attempts: Option<u16>,
     pub require_screen_lock: bool,
     pub screen_lock_idle_seconds: u32,
+    pub power_actions: bool,
 }
 
 impl Default for AuthenticationPolicy {
@@ -32,6 +33,7 @@ impl Default for AuthenticationPolicy {
             maximum_failed_attempts: None,
             require_screen_lock: false,
             screen_lock_idle_seconds: 300,
+            power_actions: true,
         }
     }
 }
@@ -174,6 +176,7 @@ pub fn parse_configuration(
 ) -> Result<LoginManagerConfiguration, ConfigurationError> {
     let mut configuration = LoginManagerConfiguration::default();
     let mut section = "";
+    let mut banner_lines = Vec::new();
     for raw_line in contents.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -237,16 +240,9 @@ pub fn parse_configuration(
                 };
             }
             ("Authentication", "Banner") if valid_banner(value) => {
-                // Each Banner entry is one line of the text.
-                let banner = match configuration.authentication.banner.take() {
-                    Some(lines) => format!("{lines}\n{value}"),
-                    None => value.to_owned(),
-                };
-                if banner.len() > MAX_BANNER_BYTES {
-                    return Err(ConfigurationError::Invalid);
-                }
-                configuration.authentication.banner = Some(banner);
+                configuration.authentication.banner = Some(value.to_owned());
             }
+            ("Authentication", "BannerLine") if valid_banner(value) => banner_lines.push(value),
             ("Authentication", "MaximumFailedAttempts") => {
                 let attempts = value
                     .parse::<u16>()
@@ -272,6 +268,9 @@ pub fn parse_configuration(
                 }
                 configuration.authentication.screen_lock_idle_seconds = seconds;
             }
+            ("Authentication", "PowerActions") => {
+                configuration.authentication.power_actions = parse_bool(value)?;
+            }
             ("SELinux", "Role") if valid_role(value) => {
                 configuration.selinux.role = Some(value.to_owned());
             }
@@ -290,6 +289,15 @@ pub fn parse_configuration(
     }
     if configuration.selinux.level.is_some() && configuration.selinux.use_current_range {
         return Err(ConfigurationError::Invalid);
+    }
+    if !banner_lines.is_empty() {
+        let first = configuration.authentication.banner.as_deref();
+        let banner = first.into_iter().chain(banner_lines).collect::<Vec<_>>();
+        let banner = banner.join("\n");
+        if banner.len() > MAX_BANNER_BYTES {
+            return Err(ConfigurationError::Invalid);
+        }
+        configuration.authentication.banner = Some(banner);
     }
     Ok(configuration)
 }
@@ -400,23 +408,38 @@ mod tests {
     }
 
     #[test]
-    fn each_banner_entry_is_one_literal_line() {
-        let configuration = parse_configuration(
-            "[Authentication]\nBanner=Authorized use only.\nBanner=C:\\network and \\\\server\\share\n",
-        )
-        .unwrap();
+    fn banner_lines_follow_the_banner_and_a_repeated_banner_replaces_it() {
+        let banner = |entries: &str| {
+            parse_configuration(&format!("[Authentication]\n{entries}"))
+                .map(|configuration| configuration.authentication.banner)
+        };
+        let text = |text: &str| Ok(Some(text.to_owned()));
+        assert_eq!(banner("Banner=First\nBanner=Second\n"), text("Second"));
         assert_eq!(
-            configuration.authentication.banner.as_deref(),
-            Some("Authorized use only.\nC:\\network and \\\\server\\share")
+            banner("BannerLine=C:\\network\nBanner=Authorized use only.\nBannerLine=Last\n"),
+            text("Authorized use only.\nC:\\network\nLast")
         );
-        let line = format!("Banner={}\n", "x".repeat(1023));
-        let two = format!("[Authentication]\n{line}Banner={}\n", "x".repeat(1024));
-        assert!(parse_configuration(&two).is_ok());
-        assert!(parse_configuration(&two.replacen('x', "xx", 1)).is_err());
+        assert_eq!(banner("BannerLine=Only\n"), text("Only"));
+        let half = "x".repeat(1024);
         assert_eq!(
-            parse_configuration(&format!("{two}Banner=x\n")),
+            banner(&format!("Banner={half}\nBanner={half}\n")),
+            text(&half)
+        );
+        assert!(banner(&format!("Banner={}\nBannerLine={half}\n", &half[1..])).is_ok());
+        assert_eq!(
+            banner(&format!("Banner={half}\nBannerLine={half}\n")),
             Err(ConfigurationError::Invalid)
         );
+    }
+
+    #[test]
+    fn power_actions_are_allowed_unless_the_administrator_refuses_them() {
+        let missing = parse_configuration("[Authentication]\nMode=password\n").unwrap();
+        assert!(missing.authentication.power_actions);
+        let allowed = parse_configuration("[Authentication]\nPowerActions=true\n").unwrap();
+        assert!(allowed.authentication.power_actions);
+        let refused = parse_configuration("[Authentication]\nPowerActions=false\n").unwrap();
+        assert!(!refused.authentication.power_actions);
     }
 
     #[test]
@@ -477,6 +500,7 @@ mod tests {
             "[Authentication]\nMaximumFailedAttempts=101\n",
             "[Authentication]\nRequireScreenLock=yes\n",
             "[Authentication]\nScreenLockIdleSeconds=29\n",
+            "[Authentication]\nPowerActions=yes\n",
             "[Appearance]\nBackground=relative.png\n",
             "[Appearance]\nBackground=/var/lib/outpost/../shadow.png\n",
             "[Appearance]\nBackgroundLocked=yes\n",

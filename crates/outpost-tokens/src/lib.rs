@@ -1171,7 +1171,7 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
          .outpost-files-bookmark-separator {{ background: alpha({muted}, 0.18); }}
          .outpost-files-panel entry.outpost-path, .outpost-files-panel entry.outpost-files-search {{ background: {canvas}; color: {text}; caret-color: {text}; border-color: alpha({muted}, 0.25); box-shadow: none; }}
          .outpost-files-panel entry:focus-within {{ border-color: {focus}; }}
-         .outpost-files-panel entry selection {{ background: {selected}; color: {text}; }}
+         .outpost-files-panel entry selection, entry.outpost-search selection {{ background: {selected}; color: {text}; }}
          .outpost-files-panel button.outpost-place-row {{ color: {text}; background: transparent; box-shadow: none; }}
          .outpost-files-panel button.outpost-place-row:hover,
          .outpost-files-toolbar button.outpost-files-navigation:hover {{ background: alpha({accent}, 0.08); }}
@@ -2064,6 +2064,11 @@ mod tests {
                     assert!(css.contains(&format!(
                         ".outpost-files-panel button.outpost-place-row.active {{ background: {}; color: {}; }}",
                         colors.accent_soft.css(), colors.accent.css(),
+                    )));
+                    assert!(css.contains(&format!(
+                        "entry.outpost-search selection {{ background: {}; color: {}; }}",
+                        colors.accent_soft.css(),
+                        colors.text.css(),
                     )));
                 }
             }
