@@ -45,6 +45,7 @@ checked_test panel_tests::settings_restore_page_and_scroll_after_reconstruction 
 checked_test panel_tests::files_restore_folder_sort_selection_and_scroll --ignored --nocapture
 checked_test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture
 checked_test panel_tests::rail_buttons_open_and_switch_popovers --ignored --nocapture
+checked_test panel_tests::panel_search_fields_take_focus_and_select_the_previous_query --ignored --nocapture
 checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture
 checked_test panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
 checked_test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture

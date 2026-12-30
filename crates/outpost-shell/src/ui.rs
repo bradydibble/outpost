@@ -459,6 +459,14 @@ pub fn search_field(placeholder: &str) -> SearchEntry {
     search.add_css_class("outpost-search");
     search.set_placeholder_text(Some(placeholder));
     search.set_hexpand(true);
+    search.connect_map(|entry| {
+        let entry = entry.clone();
+        // An opening popover first gives the keyboard to its first control.
+        gtk::glib::idle_add_local_once(move || {
+            entry.grab_focus();
+            entry.select_region(0, -1);
+        });
+    });
     search
 }
 
