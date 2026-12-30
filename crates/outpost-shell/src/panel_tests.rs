@@ -736,4 +736,3 @@ fn enter_in_search_opens_the_first_result() {
     assert_eq!(enter("placement"), (false, true, "workspace".to_owned()));
     window.close();
 }
-
