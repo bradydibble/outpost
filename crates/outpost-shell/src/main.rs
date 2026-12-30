@@ -37,6 +37,7 @@ mod panel_state;
 mod printers;
 mod rail_settings;
 mod running_icons;
+mod session_lock;
 mod shortcuts;
 mod system_settings;
 mod system_status;
@@ -529,6 +530,9 @@ fn build_ui(application: &Application, workspace: usize) {
     watch_workspace_tint(workspace, &settings, &provider, workspace_tint);
     if workspace == 0 {
         if env::args().nth(1).as_deref() == Some("--overview") {
+            session_lock::start(|| {
+                issue_command("v1 session-action lock");
+            });
             overview::present(application);
         } else {
             system_settings::present(application);

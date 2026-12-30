@@ -33,7 +33,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -514,6 +517,42 @@ fn start_session_action(action: SessionAction) -> io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
+}
+
+/// Tells logind the lock state.
+fn report_locked_hint(locked: bool) {
+    static LOCKED: AtomicBool = AtomicBool::new(false);
+    static ORDER: Mutex<()> = Mutex::new(());
+    LOCKED.store(locked, Ordering::SeqCst);
+    let report = || {
+        send_latest(&LOCKED, &ORDER, |locked| {
+            if let Err(error) = hardware_keys::run(
+                "busctl",
+                &[
+                    "--system",
+                    "--timeout=2",
+                    "call",
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1/session/self",
+                    "org.freedesktop.login1.Session",
+                    "SetLockedHint",
+                    "b",
+                    &locked.to_string(),
+                ],
+            ) {
+                tracing::warn!(%error, locked, "could not report the lock state to logind");
+            }
+        });
+    };
+    if let Err(error) = spawn_background("outpost-locked-hint", report) {
+        tracing::warn!(%error, "could not start the lock state report");
+    }
+}
+
+/// Sends the state of this moment, one call after the other, so that a delayed report cannot undo a newer one.
+fn send_latest(state: &AtomicBool, order: &Mutex<()>, send: impl FnOnce(bool)) {
+    let _order = order.lock().unwrap_or_else(PoisonError::into_inner);
+    send(state.load(Ordering::SeqCst));
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1489,16 +1528,16 @@ fn refresh_portal_services(environment: Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-fn spawn_portal_refresh(task: impl FnOnce() + Send + 'static) -> io::Result<()> {
+fn spawn_background(name: &str, task: impl FnOnce() + Send + 'static) -> io::Result<()> {
     std::thread::Builder::new()
-        .name("outpost-portal-refresh".to_owned())
+        .name(name.to_owned())
         .spawn(task)
         .map(|_| ())
 }
 
 fn publish_activation_environment(socket_name: &OsStr) -> io::Result<()> {
     let environment = activation_environment(socket_name);
-    spawn_portal_refresh(move || {
+    spawn_background("outpost-portal-refresh", move || {
         if let Err(error) = refresh_portal_services(environment) {
             tracing::warn!(?error, "could not publish the Outpost portal environment");
         }
@@ -4321,6 +4360,7 @@ impl State {
         self.view_transition = None;
         self.output_dirty = true;
         self.full_output_damage = true;
+        report_locked_hint(true);
         tracing::info!("session lock started");
         Ok(())
     }
@@ -4351,6 +4391,7 @@ impl State {
             self.screensaver.unlock(Instant::now());
             self.output_dirty = true;
             self.full_output_damage = true;
+            report_locked_hint(false);
             tracing::info!("session lock released after PAM reauthentication");
             return;
         }
@@ -16685,6 +16726,21 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_lock_report_sends_the_newest_state() {
+        let state = AtomicBool::new(false);
+        let order = Mutex::new(());
+        // The unlock report starts only after the next lock.
+        state.store(true, Ordering::SeqCst);
+        let mut sent = Vec::new();
+        send_latest(&state, &order, |locked| sent.push(locked));
+        send_latest(&state, &order, |locked| {
+            assert!(order.try_lock().is_err(), "another report runs meanwhile");
+            sent.push(locked);
+        });
+        assert_eq!(sent, [true, true]);
+    }
+
+    #[test]
     fn session_actions_map_only_to_bounded_logind_commands() {
         assert_eq!(SessionAction::parse("lock"), Some(SessionAction::Lock));
         assert!(SessionAction::Lock.loginctl_arguments(None).is_err());
@@ -17793,7 +17849,7 @@ mod tests {
         let (started_sender, started_receiver) = std::sync::mpsc::channel();
         let (release_sender, release_receiver) = std::sync::mpsc::channel();
 
-        spawn_portal_refresh(move || {
+        spawn_background("outpost-portal-refresh", move || {
             started_sender.send(()).unwrap();
             release_receiver.recv().unwrap();
         })
