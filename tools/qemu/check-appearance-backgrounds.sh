@@ -45,7 +45,12 @@ frame = f"v1 authenticate {len(username)} {len(password)} {len(session)}\n".enco
 client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 client.connect(sys.argv[1])
 client.sendall(frame + username + password + session)
-response = client.recv(64)
+# PAM can send messages first, for example about a password that expires soon.
+stream = client.makefile("rb")
+response = stream.readline()
+while response.startswith((b"v1 info ", b"v1 error ")):
+    stream.read(int(response.split()[2]))
+    response = stream.readline()
 assert response == b"v1 accepted\n", response
 PY
 }
