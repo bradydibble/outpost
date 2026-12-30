@@ -155,12 +155,12 @@ fn backdrop_widget(window: &ApplicationWindow) -> gtk::Widget {
 }
 
 const SAVERS: &[(&str, &str)] = &[
+    ("orbit-garden", "Solar Journey"),
     ("outpost-drift", "Outpost Grid"),
     ("outpost-tide", "Outpost Tide"),
     ("outpost-aurora", "Outpost Aurora"),
     ("outpost-relay", "Outpost Relay"),
     ("ember-field", "Gravity Field"),
-    ("orbit-garden", "Solar Journey"),
 ];
 
 pub fn ensure_page(stack: &gtk::Stack, page: &str) {
@@ -193,17 +193,11 @@ pub fn screen_lock_page() -> GtkBox {
     );
     let saved = fs::read_to_string(preferences_path()).unwrap_or_default();
     let current = scoped_preference(&saved, 0, "screensaver").unwrap_or_else(|| {
-        env::var("OUTPOST_SCREENSAVER").unwrap_or_else(|_| "outpost-drift".into())
+        env::var("OUTPOST_SCREENSAVER").unwrap_or_else(|_| "orbit-garden".into())
     });
     let random_enabled =
         scoped_preference(&saved, 0, "screensaver-random").as_deref() == Some("enabled");
-    let pool = scoped_preference(&saved, 0, "screensaver-pool").unwrap_or_else(|| {
-        SAVERS
-            .iter()
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>()
-            .join(",")
-    });
+    let pool = scoped_preference(&saved, 0, "screensaver-pool").unwrap_or_else(|| current.clone());
     let random = ToggleButton::with_label("Random");
     random.add_css_class("outpost-setting-action");
     random.set_halign(Align::Start);
@@ -224,6 +218,7 @@ pub fn screen_lock_page() -> GtkBox {
     grid.set_row_spacing(8);
     let selected = Rc::new(std::cell::RefCell::new(Vec::<(String, ToggleButton)>::new()));
     let checks = Rc::new(std::cell::RefCell::new(Vec::<gtk::CheckButton>::new()));
+    let syncing_checks = Rc::new(std::cell::Cell::new(false));
     for &(id, name) in SAVERS {
         let button = ToggleButton::new();
         button.add_css_class("outpost-background-tile");
@@ -274,9 +269,15 @@ pub fn screen_lock_page() -> GtkBox {
             });
         });
         selected.borrow_mut().push((id.to_owned(), button.clone()));
-        let tile = GtkBox::new(Orientation::Vertical, 4);
-        tile.append(&button);
-        let check = gtk::CheckButton::with_label("Include in Random");
+        let tile = gtk::Overlay::new();
+        tile.set_child(Some(&button));
+        let check = gtk::CheckButton::new();
+        check.set_tooltip_text(Some(&format!("Include {name} in Random")));
+        check.set_halign(Align::End);
+        check.set_valign(Align::Start);
+        check.set_margin_top(10);
+        check.set_margin_end(10);
+        check.add_css_class("osd");
         check.set_active(pool.split(',').any(|value| value == id));
         check.set_sensitive(allowed.split(',').any(|value| value == id));
         check.set_visible(random_enabled);
@@ -284,8 +285,9 @@ pub fn screen_lock_page() -> GtkBox {
         // not send another command through the toggled handler.
         let updating = Rc::new(std::cell::Cell::new(false));
         let gallery = page.downgrade();
+        let syncing = syncing_checks.clone();
         check.connect_toggled(move |check| {
-            if updating.get() {
+            if updating.get() || syncing.get() {
                 return;
             }
             let mode = if check.is_active() {
@@ -311,7 +313,7 @@ pub fn screen_lock_page() -> GtkBox {
             );
         });
         checks.borrow_mut().push(check.clone());
-        tile.append(&check);
+        tile.add_overlay(&check);
         grid.insert(&tile, -1);
     }
     let gallery = page.downgrade();
@@ -324,6 +326,7 @@ pub fn screen_lock_page() -> GtkBox {
         let control = random.clone();
         let selected = selected.clone();
         let checks = checks.clone();
+        let syncing_checks = syncing_checks.clone();
         let Some(gallery) = gallery.upgrade() else {
             return;
         };
@@ -334,13 +337,18 @@ pub fn screen_lock_page() -> GtkBox {
                 if ok {
                     let saved = fs::read_to_string(preferences_path()).unwrap_or_default();
                     let current = scoped_preference(&saved, 0, "screensaver")
-                        .unwrap_or_else(|| "outpost-drift".into());
+                        .unwrap_or_else(|| "orbit-garden".into());
                     for (id, button) in selected.borrow().iter() {
                         button.set_active(!control.is_active() && *id == current);
                     }
-                    for check in checks.borrow().iter() {
+                    let pool = scoped_preference(&saved, 0, "screensaver-pool")
+                        .unwrap_or_else(|| current.clone());
+                    syncing_checks.set(true);
+                    for ((id, _), check) in selected.borrow().iter().zip(checks.borrow().iter()) {
+                        check.set_active(pool.split(',').any(|value| value == id));
                         check.set_visible(control.is_active());
                     }
+                    syncing_checks.set(false);
                 } else {
                     control.set_active(!control.is_active());
                 }
@@ -581,6 +589,7 @@ mod tests {
             outpost_tokens::GLOBAL_SETTINGS_PAGES
         );
         assert_eq!(SAVERS.len(), 6);
+        assert_eq!(SAVERS[0], ("orbit-garden", "Solar Journey"));
     }
     #[test]
     #[ignore = "requires isolated GTK display and OUTPOST_SETTINGS_TEST=1"]
@@ -669,15 +678,25 @@ mod tests {
         settle();
         assert!(switch.is_active());
         let page = screen_lock_page();
+        let checks = descendants(page.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::CheckButton>().ok())
+            .collect::<Vec<_>>();
+        assert_eq!(checks.len(), SAVERS.len());
+        assert_eq!(checks.iter().filter(|c| c.is_active()).count(), 1);
+        for check in &checks {
+            assert!(check.parent().unwrap().is::<gtk::Overlay>());
+            assert!(!check.is_visible());
+        }
         let tiles = descendants(page.upcast_ref())
             .into_iter()
             .filter(|w| w.has_css_class("outpost-background-tile"))
             .map(|w| w.downcast::<ToggleButton>().unwrap())
             .collect::<Vec<_>>();
-        tiles[1].emit_clicked();
+        tiles[2].emit_clicked();
         settle();
         assert!(tiles[0].is_active());
-        assert!(!tiles[1].is_active());
+        assert!(!tiles[2].is_active());
         let random = descendants(page.upcast_ref())
             .into_iter()
             .filter_map(|w| w.downcast::<ToggleButton>().ok())

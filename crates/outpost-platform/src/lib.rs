@@ -23,8 +23,8 @@ pub const MACHINE_POLICY_VERSION: u16 = 3;
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ScreensaverKind {
     EmberField,
-    OrbitGarden,
     #[default]
+    OrbitGarden,
     OutpostDrift,
     OutpostTide,
     OutpostAurora,
