@@ -1,4 +1,6 @@
 """Regression: arrow keys and Enter choose a Workspace in Overview."""
+import time
+
 BACKEND = "system-session"
 
 
@@ -18,6 +20,7 @@ def test_arrow_and_enter_open_another_workspace(desktop, report):
     desktop.key('ret')
     desktop.wait(lambda: 'view=workspace-2' in desktop.state()['metrics'],
                  'Right and Enter opened Workspace 2')
+    time.sleep(.7)  # Complete the transition before Overview opens again.
     desktop.capture('workspace-2')
     descendants = desktop.descendants(desktop.state(), policy['supervisor-pid'])
     desktop.close_workspace('2', descendants, baseline)
