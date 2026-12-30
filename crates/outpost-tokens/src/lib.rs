@@ -1085,12 +1085,13 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
              @define-color outpost_panel_border rgba(36, 48, 47, 0.24);\n\
              button { background: rgba(22, 47, 44, 0.055); background-image: none; color: #1d2929; border-color: rgba(36, 48, 47, 0.20); box-shadow: none; }\n\
              button:hover { background: #d5d9d3; background-image: none; color: #1d2929; border-color: #c77c1e; }\n\
+             button:disabled { opacity: 0.45; }\n\
              entry, spinbutton { background: rgba(255, 255, 255, 0.72); background-image: none; color: #1d2929; border-color: rgba(36, 48, 47, 0.24); box-shadow: none; }\n\
              popover > contents, popover > arrow { background: #f4f5f0; color: #1d2929; border-color: rgba(36, 48, 47, 0.20); }\n\
-             switch { background: #dfe2dc; background-image: none; border: 1px solid #5f6967; }\n\
+             switch { background: #d5d9d3; background-image: none; border: 1px solid #5f6967; }\n\
              switch slider { background: #1d2929; background-image: none; }\n\
              scrollbar { background: transparent; }\n\
-             scrollbar trough { background: #e3e5e0; }\n\
+             scrollbar trough { background: #d5d9d3; }\n\
              scrollbar slider { background: #5f6967; }\n\
              window, window.background, window.popup, popover, popover.background { color: #1d2929; }\n\
              .outpost-rail { background: rgba(232, 235, 229, 0.97); }\n\
@@ -1101,9 +1102,9 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
              .outpost-rail button.outpost-date-button, .outpost-rail button.outpost-date-button:focus, .outpost-rail button.outpost-date-button:focus-visible, .outpost-rail button.outpost-date-button:active { background: transparent; border: none; }\n\
              .outpost-date-day { color: #5f6967; }\n\
              .outpost-date-time { color: #24302f; }\n\
-             .outpost-rail button.outpost-status-button { color: #43524f; }\n\
-             .outpost-rail button:checked, button.active, checkbutton:checked { background: #efd6ae; color: #4b3218; }\n\
-             calendar { background: transparent; color: #24302f; }\n\
+             .outpost-rail button.outpost-status-button { color: #24302f; }\n\
+             .outpost-rail button:checked, button.active, .outpost-app-navigation button.active, button.outpost-setting-action:checked, checkbutton:checked { background: #efd6ae; color: #4b3218; }\n\
+             calendar, .outpost-status-surface calendar { background: transparent; color: #24302f; }\n\
              calendar button { background: transparent; box-shadow: none; color: #24302f; }\n\
              calendar label.other-month { color: #5f6967; }\n\
              .outpost-panel-surface { background-color: @outpost_panel_surface; border-color: @outpost_panel_border; }\n\
@@ -1111,11 +1112,12 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
              .outpost-status-title, .outpost-status-value { color: #1d2929; }\n\
              .outpost-status-action, button.outpost-setting-action { background: rgba(22, 47, 44, 0.055); color: #1d2929; border-color: rgba(36, 48, 47, 0.20); }\n\
              .outpost-status-action:hover, button.outpost-setting-action:hover { background: #efd6ae; border-color: #c77c1e; }\n\
-             .outpost-status-action.destructive-action { color: #8c1d18; }\n\
+             .outpost-status-action.destructive-action, .outpost-clipboard-delete { color: #8c1d18; }\n\
              .outpost-clipboard-history, .outpost-clipboard-entry { border-color: rgba(36, 48, 47, 0.14); }\n\
              .outpost-clipboard-entry:hover { background: rgba(20, 43, 40, 0.07); }\n\
              .outpost-clipboard-entry.active { background: #efd6ae; box-shadow: inset 3px 0 #c77c1e; }\n\
              .outpost-clipboard-title { color: #1d2929; }\n\
+             .outpost-clipboard-check { color: #4b3218; }\n\
              .outpost-clipboard-detail { color: #5f6967; }\n\
              .outpost-panel-content, .outpost-panel-title, .outpost-section-title, .outpost-card-title { color: #1d2929; }\n\
              .outpost-panel-subtitle, .outpost-card-detail, .outpost-status { color: #5f6967; }\n\
@@ -1140,7 +1142,7 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
              button.outpost-test-action:hover { background: #efd6ae; color: #4b3218; border-color: #c77c1e; }\n\
              scale trough { background: rgba(36, 48, 47, 0.14); }\n\
              scale slider { background: #5f6967; border-color: rgba(36, 48, 47, 0.24); }\n\
-             scale > marks, scale > marks > mark > label { color: #43524f; }\n\
+             scale > marks, scale > marks > mark > label { color: #5f6967; }\n\
              entry.outpost-search { background-color: rgba(255, 255, 255, 0.72); color: #1d2929; border-color: rgba(36, 48, 47, 0.24); }\n\
              .outpost-divider { background: rgba(36, 48, 47, 0.20); }\n",
         );
@@ -2132,12 +2134,13 @@ mod tests {
         let light = shell_stylesheet_for(Appearance::Light);
         for rule in [
             "\nbutton { background: rgba(22, 47, 44, 0.055); background-image: none; color: #1d2929;",
+            "\nbutton:disabled { opacity: 0.45; }",
             "\nentry, spinbutton { background: rgba(255, 255, 255, 0.72); background-image: none; color: #1d2929;",
             "\npopover > contents, popover > arrow { background: #f4f5f0; color: #1d2929;",
             "\nswitch slider { background: #1d2929;",
             "\nscrollbar slider { background: #5f6967;",
-            "\ncalendar { background: transparent; color: #24302f;",
-            "\nscale > marks, scale > marks > mark > label { color: #43524f;",
+            "\ncalendar, .outpost-status-surface calendar { background: transparent; color: #24302f;",
+            "\nscale > marks, scale > marks > mark > label { color: #5f6967;",
         ] {
             assert!(light.contains(rule), "missing light rule {rule}");
         }
