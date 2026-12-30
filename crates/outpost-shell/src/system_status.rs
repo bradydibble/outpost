@@ -28,6 +28,8 @@ pub enum BatteryState {
         status: String,
         /// Whether a charger is connected. `None` if the kernel does not tell.
         charger: Option<bool>,
+        health: Option<u8>,
+        cycles: Option<u32>,
     },
     NotPresent,
 }
@@ -106,6 +108,24 @@ impl BatteryState {
             _ => "On battery power".into(),
         }
     }
+
+    /// "Health 83% · 213 cycles", or `None` if the kernel does not tell the health.
+    pub fn health_text(&self) -> Option<String> {
+        let Self::Present {
+            health: Some(health),
+            cycles,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let cycles = match cycles {
+            Some(1) => " · 1 cycle".into(),
+            Some(count) => format!(" · {count} cycles"),
+            None => String::new(),
+        };
+        Some(format!("Health {health}%{cycles}"))
+    }
 }
 
 pub fn parse_audio_state(output: &str) -> Option<AudioState> {
@@ -161,6 +181,26 @@ fn charger_online(root: &Path) -> Option<bool> {
         .flatten()
 }
 
+fn read_supply_number(path: &Path, name: &str) -> Option<u64> {
+    fs::read_to_string(path.join(name))
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+}
+
+/// The full charge as a share of the design capacity. Drivers report it in µWh
+/// (energy) or in µAh (charge).
+fn read_health(path: &Path) -> Option<u8> {
+    let (full, design) = read_supply_number(path, "energy_full")
+        .zip(read_supply_number(path, "energy_full_design"))
+        .or_else(|| {
+            read_supply_number(path, "charge_full")
+                .zip(read_supply_number(path, "charge_full_design"))
+        })?;
+    (design > 0).then(|| (full.saturating_mul(100) / design).min(100) as u8)
+}
+
 pub fn read_battery_state(root: &Path) -> Result<BatteryState, String> {
     let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
     for entry in entries {
@@ -194,10 +234,17 @@ pub fn read_battery_state(root: &Path) -> Result<BatteryState, String> {
             .unwrap_or_else(|_| "Unknown".to_owned())
             .trim()
             .to_owned();
+        let health = read_health(&path);
+        // Drivers write 0 when the battery does not count its cycles.
+        let cycles = read_supply_number(&path, "cycle_count")
+            .filter(|count| *count > 0)
+            .and_then(|count| u32::try_from(count).ok());
         return Ok(BatteryState::Present {
             percent,
             status,
             charger: charger_online(root),
+            health,
+            cycles,
         });
     }
     Ok(BatteryState::NotPresent)
@@ -215,6 +262,8 @@ mod tests {
                     percent,
                     status: status.into(),
                     charger: None,
+                    health: None,
+                    cycles: None,
                 };
                 let expected = if status == "Full" {
                     "outpost-battery-level-100-charged-symbolic".into()
@@ -460,6 +509,8 @@ mod tests {
             percent: 73,
             status: "Discharging".into(),
             charger: None,
+            health: None,
+            cycles: None,
         };
         assert_eq!(read_battery_state(&root).unwrap(), expected);
         fs::remove_file(battery.join("scope")).unwrap();
@@ -487,10 +538,46 @@ mod tests {
                 percent: 73,
                 status: "Discharging".into(),
                 charger: None,
+                health: None,
+                cycles: None,
             }
         );
         fs::remove_dir_all(&battery).unwrap();
         assert_eq!(read_battery_state(&root).unwrap(), BatteryState::NotPresent);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn health_and_cycles_come_from_the_capacity_values() {
+        let supplies = Supplies::new("health", (73, "Discharging"));
+        for (values, text) in [
+            (&[][..], None),
+            (
+                &[
+                    ("charge_full", "3600000"),
+                    ("charge_full_design", "4800000"),
+                ],
+                Some("Health 75%"),
+            ),
+            (&[("cycle_count", "312")], Some("Health 75% · 312 cycles")),
+            (&[("cycle_count", "1")], Some("Health 75% · 1 cycle")),
+            // Drivers write 0 when the battery does not count.
+            (&[("cycle_count", "0")], Some("Health 75%")),
+            // A new battery can hold more than its design capacity.
+            (&[("charge_full", "4900000")], Some("Health 100%")),
+            (&[("charge_full_design", "0")], None),
+            (&[("charge_full_design", "")], None),
+            (
+                &[
+                    ("energy_full", "4000000"),
+                    ("energy_full_design", "5000000"),
+                ],
+                Some("Health 80%"),
+            ),
+        ] {
+            supplies.set("BAT0", values);
+            let state = read_battery_state(&supplies.0).unwrap();
+            assert_eq!(state.health_text().as_deref(), text, "{values:?}");
+        }
     }
 }

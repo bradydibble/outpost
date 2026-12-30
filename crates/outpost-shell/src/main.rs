@@ -5564,18 +5564,28 @@ fn battery_panel() -> (GtkBox, ShowBattery) {
     detail.set_halign(Align::Start);
     detail.set_wrap(true);
     panel.append(&detail);
-    let show: ShowBattery = Rc::new(move |state| match state {
-        Ok(state) => {
-            value.set_text(&match state {
-                BatteryState::Present { percent, .. } => format!("{percent}%"),
-                BatteryState::NotPresent => "No battery".into(),
-            });
-            detail.set_text(&state.detail());
+    let health = Label::new(None);
+    health.add_css_class("outpost-card-detail");
+    health.set_halign(Align::Start);
+    health.set_wrap(true);
+    panel.append(&health);
+    let show: ShowBattery = Rc::new(move |state| {
+        match state {
+            Ok(state) => {
+                value.set_text(&match state {
+                    BatteryState::Present { percent, .. } => format!("{percent}%"),
+                    BatteryState::NotPresent => "No battery".into(),
+                });
+                detail.set_text(&state.detail());
+            }
+            Err(_) => {
+                value.set_text("Power state unavailable");
+                detail.set_text("Linux power-supply information is unavailable");
+            }
         }
-        Err(_) => {
-            value.set_text("Power state unavailable");
-            detail.set_text("Linux power-supply information is unavailable");
-        }
+        let text = state.as_ref().ok().and_then(BatteryState::health_text);
+        health.set_visible(text.is_some());
+        health.set_text(&text.unwrap_or_default());
     });
     show(&read_battery_state(Path::new(POWER_SUPPLIES)));
     (panel, show)
