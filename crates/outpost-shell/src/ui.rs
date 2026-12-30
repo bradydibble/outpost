@@ -459,6 +459,8 @@ pub fn search_field(placeholder: &str) -> SearchEntry {
     search.add_css_class("outpost-search");
     search.set_placeholder_text(Some(placeholder));
     search.set_hexpand(true);
+    // A search entry keeps Escape to itself, so the panel around it never sees the key.
+    search.connect_stop_search(dismiss_containing_panel_now);
     search
 }
 
