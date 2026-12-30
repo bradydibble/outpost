@@ -282,7 +282,7 @@ pub fn screen_lock_page() -> GtkBox {
         check.set_valign(Align::Start);
         check.set_margin_top(10);
         check.set_margin_end(10);
-        check.add_css_class("osd");
+        check.add_css_class("outpost-screensaver-check");
         check.set_active(pool.split(',').any(|value| value == id));
         check.set_sensitive(allowed.split(',').any(|value| value == id));
         check.set_visible(random_enabled);

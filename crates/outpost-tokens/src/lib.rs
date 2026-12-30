@@ -852,6 +852,11 @@ pub fn shell_stylesheet() -> String {
          .outpost-status-title {{ color: {}; font-size: 14px; font-weight: 700; }}\n\
          .outpost-status-surface .outpost-panel-subtitle {{ font-size: 10px; }}\n\
          .outpost-status-value {{ color: {}; font-size: 20px; font-weight: 650; }}\n\
+         checkbutton.outpost-screensaver-check {{ min-width: 0; min-height: 0; padding: 6px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.55); background: rgba(10, 20, 20, 0.82); color: #fffaf4; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28); }}\n\
+         checkbutton.outpost-screensaver-check check {{ min-width: 16px; min-height: 16px; margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; box-shadow: none; color: inherit; -gtk-icon-size: 14px; }}\n\
+         checkbutton.outpost-screensaver-check:checked {{ background: #f7af47; border-color: #f7af47; color: #17130e; }}\n\
+         checkbutton.outpost-screensaver-check:hover {{ border-color: #f7af47; box-shadow: 0 0 0 2px rgba(247, 175, 71, 0.22); }}\n\
+         checkbutton.outpost-screensaver-check:disabled {{ opacity: 0.4; }}\n\
          button.outpost-system-settings-close {{ min-width: 32px; min-height: 32px; padding: 0; border: none; background: transparent; box-shadow: none; border-radius: 8px; opacity: 0.72; }}\n\
          button.outpost-system-settings-close:hover, button.outpost-system-settings-close:focus-visible {{ background: rgba(127, 127, 127, 0.14); opacity: 1; }}\n\
          .outpost-status-action, button.outpost-setting-action {{ min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.17); box-shadow: none; }}\n\
