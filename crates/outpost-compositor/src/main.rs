@@ -5823,8 +5823,9 @@ impl State {
         ) {
             return wait;
         }
-        let timeout = self.render_timeout_base().min(Duration::from_millis(200));
-        if screensaver_worker::pending() {
+        let asleep = self.idle_runtime.display_asleep;
+        let timeout = loop_wait(asleep, || self.render_timeout_base());
+        if screensaver_worker::pending() && !asleep {
             timeout.min(Duration::from_millis(2))
         } else if self.hardware_keys.pending() || self.held_hardware_keys.repeating() {
             timeout.min(Duration::from_millis(16))
@@ -12525,6 +12526,17 @@ fn recover_pending_flip<E>(
     Some(result)
 }
 
+/// How long the event loop may wait. Input and clients end it earlier. A frame or a
+/// deadline that is due behind a sleeping display stays due, so it must not count there.
+fn loop_wait(display_asleep: bool, next: impl FnOnce() -> Duration) -> Duration {
+    let longest = Duration::from_millis(200);
+    if display_asleep {
+        longest
+    } else {
+        next().min(longest)
+    }
+}
+
 // Blocked outputs cannot consume frame/animation deadlines until DRM can render.
 fn blocked_output_wait(
     active: bool,
@@ -12705,6 +12717,18 @@ mod resume_scheduling_tests {
             blocked_output_wait(true, true, None, now),
             Some(Duration::from_secs(1))
         );
+    }
+    #[test]
+    fn a_due_frame_does_not_shorten_the_wait_behind_a_sleeping_display() {
+        let longest = Duration::from_millis(200);
+        for (due, awake) in [
+            (Duration::ZERO, Duration::ZERO),
+            (Duration::from_millis(16), Duration::from_millis(16)),
+            (Duration::from_secs(1), longest),
+        ] {
+            assert_eq!(loop_wait(false, || due), awake);
+            assert_eq!(loop_wait(true, || due), longest);
+        }
     }
     #[test]
     fn completed_flip_restores_normal_frame_scheduling() {
