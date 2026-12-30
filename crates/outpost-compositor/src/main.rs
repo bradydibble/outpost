@@ -11734,11 +11734,16 @@ impl SelectionHandler for State {
         else {
             return;
         };
-        self.pending_clipboard_capture = source.map(|source| PendingClipboardCapture {
-            context,
-            workspace,
-            mime_types: source.mime_types(),
-        });
+        // The new copy is the current one, also when history does not keep it.
+        self.clipboard_active_entries.remove(&context);
+        self.pending_clipboard_capture = source
+            .map(|source| source.mime_types())
+            .filter(|mime_types| !selection_is_a_password(mime_types))
+            .map(|mime_types| PendingClipboardCapture {
+                context,
+                workspace,
+                mime_types,
+            });
     }
 
     fn send_selection(
@@ -11769,6 +11774,13 @@ impl SelectionHandler for State {
 
 const fn selection_belongs_in_clipboard_history(target: SelectionTarget) -> bool {
     matches!(target, SelectionTarget::Clipboard)
+}
+
+/// Password managers offer this extra type so that no history keeps the copy.
+fn selection_is_a_password(mime_types: &[String]) -> bool {
+    mime_types
+        .iter()
+        .any(|mime_type| mime_type == "x-kde-passwordManagerHint")
 }
 
 impl DataDeviceHandler for State {
@@ -16889,6 +16901,16 @@ mod tests {
         assert!(!selection_belongs_in_clipboard_history(
             SelectionTarget::Primary
         ));
+    }
+
+    #[test]
+    fn a_copy_from_a_password_manager_never_enters_clipboard_history() {
+        let text = "text/plain;charset=utf-8".to_owned();
+        assert!(!selection_is_a_password(std::slice::from_ref(&text)));
+        assert!(selection_is_a_password(&[
+            text,
+            "x-kde-passwordManagerHint".to_owned()
+        ]));
     }
 
     #[test]
