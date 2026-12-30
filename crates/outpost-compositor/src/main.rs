@@ -4938,7 +4938,7 @@ impl State {
     }
 
     fn recover_workspace_shells(&mut self, now: Instant) {
-        if self.greeter_mode || self.session_lock.is_some() || now < self.next_shell_check {
+        if self.session_lock.is_some() || now < self.next_shell_check {
             return;
         }
         self.next_shell_check = now + Duration::from_secs(1);
@@ -4968,14 +4968,19 @@ impl State {
             }
             self.shell_retry_after
                 .insert(workspace, now + Duration::from_secs(3));
-            match spawn_workspace_shell(
-                workspace + 1,
-                &self.wayland_display,
-                &self.preferences,
-                self.effective_screensaver_settings(),
-                &self.machine_policy,
-                self.legacy_lock_idle_seconds,
-            ) {
+            let restored = if self.greeter_mode {
+                spawn_greeter(&self.wayland_display)
+            } else {
+                spawn_workspace_shell(
+                    workspace + 1,
+                    &self.wayland_display,
+                    &self.preferences,
+                    self.effective_screensaver_settings(),
+                    &self.machine_policy,
+                    self.legacy_lock_idle_seconds,
+                )
+            };
+            match restored {
                 Ok(child) => {
                     tracing::info!(
                         workspace = workspace + 1,
