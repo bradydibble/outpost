@@ -242,7 +242,10 @@ pub fn parse_configuration(
             ("Authentication", "Banner") if valid_banner(value) => {
                 configuration.authentication.banner = Some(value.to_owned());
             }
-            ("Authentication", "BannerLine") if valid_banner(value) => banner_lines.push(value),
+            // An empty line separates two paragraphs.
+            ("Authentication", "BannerLine") if value.is_empty() || valid_banner(value) => {
+                banner_lines.push(value);
+            }
             ("Authentication", "MaximumFailedAttempts") => {
                 let attempts = value
                     .parse::<u16>()
@@ -297,7 +300,7 @@ pub fn parse_configuration(
         if banner.len() > MAX_BANNER_BYTES {
             return Err(ConfigurationError::Invalid);
         }
-        configuration.authentication.banner = Some(banner);
+        configuration.authentication.banner = Some(banner).filter(|text| !text.trim().is_empty());
     }
     Ok(configuration)
 }
@@ -420,6 +423,11 @@ mod tests {
             text("Authorized use only.\nC:\\network\nLast")
         );
         assert_eq!(banner("BannerLine=Only\n"), text("Only"));
+        assert_eq!(banner("BannerLine=\n").unwrap(), None);
+        assert_eq!(
+            banner("Banner=First\nBannerLine=\nBannerLine=Second\n"),
+            text("First\n\nSecond")
+        );
         let half = "x".repeat(1024);
         assert_eq!(
             banner(&format!("Banner={half}\nBanner={half}\n")),

@@ -1,6 +1,6 @@
 //! Native, display-only Markdown for the administrator's login notice.
 use gtk::{Box as GtkBox, Label, Orientation, Overlay, gdk, glib, prelude::*};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 const BANNER_MARGIN: i32 = 24;
 const BANNER_GAP: i32 = 16;
@@ -11,7 +11,8 @@ fn markup(source: &str) -> String {
     let mut out = String::new();
     let mut lists: Vec<Option<u64>> = Vec::new();
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(source, options) {
+    let source = without_link_definitions(source, options);
+    for event in Parser::new_ext(&source, options) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -26,9 +27,16 @@ fn markup(source: &str) -> String {
                 Tag::Strong => out.push_str("<b>"),
                 Tag::Emphasis => out.push_str("<i>"),
                 Tag::Strikethrough => out.push_str("<s>"),
-                Tag::CodeBlock(_) => {
+                Tag::CodeBlock(kind) => {
                     line_break(&mut out, 1);
                     out.push_str("<tt>");
+                    // "~~~ WARNING ~~~" opens a code block, its text is the name of a language.
+                    if let CodeBlockKind::Fenced(name) = kind
+                        && !name.is_empty()
+                    {
+                        out.push_str(&glib::markup_escape_text(&name));
+                        out.push('\n');
+                    }
                 }
                 Tag::BlockQuote(_) => {
                     line_break(&mut out, 1);
@@ -85,8 +93,8 @@ fn markup(source: &str) -> String {
                 out.push_str(&glib::markup_escape_text(&text));
                 out.push_str("</tt>");
             }
-            Event::SoftBreak => out.push(' '),
-            Event::HardBreak => out.push('\n'),
+            // A configured line break stays one, a required notice keeps its form.
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
             Event::Rule => {
                 line_break(&mut out, 1);
                 out.push_str("────────");
@@ -96,7 +104,29 @@ fn markup(source: &str) -> String {
             _ => {}
         }
     }
-    out.trim_end_matches('\n').to_owned()
+    let out = out.trim_end_matches('\n');
+    let visible =
+        gtk::pango::parse_markup(out, '\0').is_ok_and(|(_, text, _)| !text.trim().is_empty());
+    if !visible {
+        // A text such as "#" would leave an empty box. Show it as written.
+        return glib::markup_escape_text(&source).into();
+    }
+    out.to_owned()
+}
+
+/// Markdown takes a line such as "[WARNING]: private" for the target of a link and
+/// hides it. A backslash keeps it text.
+fn without_link_definitions(source: &str, options: Options) -> String {
+    let mut source = source.to_owned();
+    while let Some(start) = Parser::new_ext(&source, options)
+        .reference_definitions()
+        .iter()
+        .map(|(_, definition)| definition.span.start)
+        .min()
+    {
+        source.insert(start, '\\');
+    }
+    source
 }
 
 fn line_break(out: &mut String, count: usize) {
@@ -160,13 +190,17 @@ pub(super) fn install(
             - BANNER_MARGIN
             - BANNER_GAP;
         let (least, most, _, _) = child.measure(Orientation::Horizontal, -1);
+        let room = above_form.max(32);
+        // A text that scrolls needs the width of the scroll bar too.
+        let most = if child.measure(Orientation::Vertical, most).1 > room {
+            most + natural(widget.vscrollbar().upcast_ref(), Orientation::Horizontal)
+        } else {
+            most
+        };
         let width = most.min(beside_clock).max(least);
         // Markdown headings and code can have different line heights. Let the
         // native viewport scroll at the available pixel boundary.
-        let height = child
-            .measure(Orientation::Vertical, width)
-            .1
-            .min(above_form.max(32));
+        let height = child.measure(Orientation::Vertical, width).1.min(room);
         Some(gdk::Rectangle::new(
             (content.width() - width) / 2,
             BANNER_MARGIN,
@@ -234,6 +268,9 @@ mod tests {
             "**unfinished",
             "C:\\network",
             "<broken",
+            "[WARNING]: private",
+            "#",
+            "![](logo.png)",
             "",
             "x & y",
         ] {
@@ -242,6 +279,47 @@ mod tests {
         assert_eq!(text(r"\*literal\*"), "*literal*");
         assert_eq!(text("- [x] Read\n- [ ] Agree"), "• ☑ Read\n• ☐ Agree");
         assert_eq!(text("A  \nB"), "A\nB");
+        assert_eq!(
+            text("The conditions:\n-The first\n-The second"),
+            "The conditions:\n-The first\n-The second"
+        );
+    }
+
+    #[test]
+    fn no_word_of_a_notice_gets_lost() {
+        let lines = [
+            "[WARNING]: private",
+            "[WARNING]: again",
+            "~~~ NOTICE ~~~",
+            "```text",
+            "# Heading #",
+            "=====",
+            "-----",
+            "* starred *",
+            "1) first",
+            "> quoted",
+            "    indented",
+            "<!-- comment -->",
+            "| cell | cell2 |",
+            "[^1]: footnote",
+            "_under_ __score__",
+            "",
+        ];
+        let words = |text: &str| {
+            text.split(|c: char| !c.is_alphanumeric())
+                // Markdown counts the numbers of a list itself.
+                .filter(|word| word.contains(char::is_alphabetic))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for first in lines {
+            for second in lines {
+                for third in lines {
+                    let source = format!("{first}\n{second}\n{third}");
+                    assert_eq!(words(&text(&source)), words(&source), "{source:?}");
+                }
+            }
+        }
     }
 
     #[test]

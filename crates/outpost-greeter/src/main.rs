@@ -815,8 +815,10 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .clock-time {{ font-size: 22px; font-weight: 800; }}\n\
          .clock-date {{ font-size: 14px; font-weight: 400; }}\n\
          .authentication-label {{ color: {text}; font-size: 13px; }}\n\
-         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 400; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; }}\n\
-         .administrator-banner label {{ padding: 9px 18px; }}\n\
+         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 400; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; padding: 9px 0; }}\n\
+         .administrator-banner label {{ padding: 0 18px; }}\n\
+         .administrator-banner scrollbar, .administrator-banner trough {{ background: transparent; border: none; }}\n\
+         .administrator-banner slider {{ background: {muted}; border-radius: 4px; }}\n\
          .administrator-banner:focus-visible {{ outline: 2px solid {focus}; }}\n\
          .greeter-footer {{ color: {text}; }}\n\
          .login-settings-popover contents {{ min-width: 310px; background: {surface}; color: {text}; border: 1px solid rgba(244,239,229,0.30); border-radius: 8px; }}\n\
