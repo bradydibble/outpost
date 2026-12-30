@@ -1755,11 +1755,17 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
     let (sender, receiver) = std::sync::mpsc::channel::<BrowserResult>();
     let suggestion_generation = Rc::new(Cell::new(0_u64));
     let (suggestion_sender, suggestion_receiver) = std::sync::mpsc::channel::<SuggestionResult>();
+    // The poll object is built after start_query; this slot connects the two.
+    let answer_poll: Rc<std::cell::OnceCell<Rc<AnswerPoll>>> = Rc::new(std::cell::OnceCell::new());
     let start_query: Rc<dyn Fn(FileBrowserRequest)> = {
         let generation = Rc::clone(&generation);
+        let answer_poll = Rc::clone(&answer_poll);
         Rc::new(move |request| {
             let query_generation = generation.get().wrapping_add(1);
             generation.set(query_generation);
+            if let Some(poll) = answer_poll.get() {
+                poll.request();
+            }
             let sender = sender.clone();
             std::thread::spawn(move || {
                 let response = match &request {
@@ -1800,12 +1806,16 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
     let request_suggestions: Rc<dyn Fn(String)> = {
         let current = Rc::clone(&current);
         let suggestion_generation = Rc::clone(&suggestion_generation);
+        let answer_poll = Rc::clone(&answer_poll);
         Rc::new(move |typed| {
             let query_generation = suggestion_generation.get().wrapping_add(1);
             suggestion_generation.set(query_generation);
             let Some(directory) = completion_directory(&typed, current.borrow().as_deref()) else {
                 return;
             };
+            if let Some(poll) = answer_poll.get() {
+                poll.request();
+            }
             let suggestion_sender = suggestion_sender.clone();
             std::thread::spawn(move || {
                 let response = file_client::list(workspace, directory.as_os_str());
@@ -1817,7 +1827,9 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
             });
         })
     };
-    glib::timeout_add_local(Duration::from_millis(25), {
+    let files_poll = AnswerPoll::new({
+        // The AnswerPoll owns this closure; it holds start_query only weakly.
+        let start_query = Rc::downgrade(&start_query);
         let generation = Rc::clone(&generation);
         let current = Rc::clone(&current);
         let history = Rc::clone(&history);
@@ -1830,7 +1842,6 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
         let sorted = file_sort_model.clone();
         let scroll = results_scroll.vadjustment();
         let file_clipboard = Rc::clone(&file_clipboard);
-        let start_query = Rc::clone(&start_query);
         let location_rows = location_rows.clone();
         let bookmark_rows = bookmark_rows.clone();
         let location = location.clone();
@@ -1842,7 +1853,13 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
         let opening_file = Rc::clone(&opening_file);
         let status = status.clone();
         move || {
+            let Some(start_query) = start_query.upgrade() else {
+                return 0;
+            };
+            let mut answers = 0;
+            // Stale generations still answer exactly once, so every result counts.
             while let Ok(result) = receiver.try_recv() {
+                answers += 1;
                 if result.generation != generation.get() {
                     continue;
                 }
@@ -2150,6 +2167,7 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
                 }
             }
             while let Ok(result) = suggestion_receiver.try_recv() {
+                answers += 1;
                 if result.generation != suggestion_generation.get()
                     || result.typed != location.text().trim()
                 {
@@ -2169,9 +2187,10 @@ fn files_panel(workspace: usize) -> (GtkBox, Entry, gtk::Popover, Rc<dyn Fn()>) 
                     );
                 }
             }
-            glib::ControlFlow::Continue
+            answers
         }
     });
+    answer_poll.set(files_poll).ok();
     let bookmark_drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
     add_file_drop_feedback(
         &bookmark_drop,
@@ -3219,13 +3238,15 @@ fn search_panel(
     let generation = Rc::new(Cell::new(0_u64));
     let (sender, receiver) =
         std::sync::mpsc::channel::<(u64, Result<file_client::Response, String>)>();
-    glib::timeout_add_local(Duration::from_millis(25), {
+    let answer_poll = AnswerPoll::new({
         let generation = Rc::clone(&generation);
         let files_group = files_group.clone();
         let file_rows = file_rows.clone();
         let status = status.clone();
         move || {
+            let mut answers = 0;
             while let Ok((result_generation, response)) = receiver.try_recv() {
+                answers += 1;
                 if result_generation != generation.get() {
                     continue;
                 }
@@ -3262,13 +3283,14 @@ fn search_panel(
                     Err(message) => show_workflow_error(&status, &message),
                 }
             }
-            glib::ControlFlow::Continue
+            answers
         }
     });
     let application_rows = Rc::new(application_rows);
     let setting_rows = Rc::new(setting_rows);
     search.connect_search_changed({
         let generation = Rc::clone(&generation);
+        let answer_poll = Rc::clone(&answer_poll);
         let application_rows = Rc::clone(&application_rows);
         let setting_rows = Rc::clone(&setting_rows);
         let applications_group = applications_group.clone();
@@ -3305,10 +3327,12 @@ fn search_panel(
             let sender = sender.clone();
             glib::timeout_add_local_once(Duration::from_millis(220), {
                 let generation = Rc::clone(&generation);
+                let answer_poll = Rc::clone(&answer_poll);
                 move || {
                     if generation.get() != query_generation {
                         return;
                     }
+                    answer_poll.request();
                     std::thread::spawn(move || {
                         let response = file_client::search(workspace, &query);
                         let _ = sender.send((query_generation, response));
@@ -4003,6 +4027,49 @@ fn settings_command(
         move || send_command(&command),
         move |result| done(result.is_ok()),
     );
+}
+
+/// Polls for the answers of worker threads. The timer runs only while a request waits.
+struct AnswerPoll {
+    waiting: Cell<usize>,
+    /// Handles every answer that arrived and returns their number.
+    poll: Box<dyn Fn() -> usize>,
+}
+
+impl AnswerPoll {
+    fn new(poll: impl Fn() -> usize + 'static) -> Rc<Self> {
+        Rc::new(Self {
+            waiting: Cell::new(0),
+            poll: Box::new(poll),
+        })
+    }
+
+    /// Call this once for every worker thread that will answer.
+    fn request(self: &Rc<Self>) {
+        if self.first_waiting() {
+            let poll = Rc::downgrade(self);
+            glib::timeout_add_local(Duration::from_millis(25), move || {
+                poll.upgrade()
+                    .map_or(glib::ControlFlow::Break, |poll| poll.tick())
+            });
+        }
+    }
+
+    /// Counts one more request and tells whether it needs a new timer.
+    fn first_waiting(&self) -> bool {
+        self.waiting.replace(self.waiting.get() + 1) == 0
+    }
+
+    fn tick(&self) -> glib::ControlFlow {
+        // An answer may make the next request, so the count is read after the poll.
+        let answers = (self.poll)();
+        self.waiting.set(self.waiting.get().saturating_sub(answers));
+        if self.waiting.get() == 0 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    }
 }
 
 fn settings_work<T: Send + 'static>(
@@ -6338,6 +6405,42 @@ mod tests {
             file_drag_uri_list(std::path::Path::new("/home/outpost/My Notes.txt")),
             b"file:///home/outpost/My%20Notes.txt\r\n"
         );
+    }
+
+    #[test]
+    fn answer_poll_ends_with_the_last_answer_and_starts_again() {
+        let ready = std::rc::Rc::new(std::cell::Cell::new(0));
+        let arrived = std::rc::Rc::clone(&ready);
+        let poll = super::AnswerPoll::new(move || arrived.take());
+        for _ in 0..2 {
+            assert!(poll.first_waiting());
+            assert!(!poll.first_waiting(), "one timer serves both requests");
+            assert!(poll.tick().is_continue());
+            ready.set(1);
+            assert!(poll.tick().is_continue());
+            ready.set(1);
+            assert!(poll.tick().is_break());
+        }
+    }
+
+    #[test]
+    fn answer_poll_keeps_a_request_made_by_an_answer() {
+        let poll = std::rc::Rc::new_cyclic(|poll: &std::rc::Weak<super::AnswerPoll>| {
+            let poll = poll.clone();
+            let follow_up = std::cell::Cell::new(true);
+            super::AnswerPoll {
+                waiting: std::cell::Cell::new(0),
+                poll: Box::new(move || {
+                    if follow_up.take() {
+                        assert!(!poll.upgrade().unwrap().first_waiting());
+                    }
+                    1
+                }),
+            }
+        });
+        assert!(poll.first_waiting());
+        assert!(poll.tick().is_continue());
+        assert!(poll.tick().is_break());
     }
 }
 
