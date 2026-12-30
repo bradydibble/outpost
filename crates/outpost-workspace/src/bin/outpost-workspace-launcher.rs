@@ -18,6 +18,7 @@ use outpost_workspace::{
     network::NetworkLease,
     owned_fd_from_argument,
     portals::{PRIVATE_FLATPAK_DIR, PortalSession, SERVICE_PIDS_ENV},
+    set_close_on_exec,
 };
 
 fn main() {
@@ -44,14 +45,14 @@ fn run(startup_readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn s
     let control = env::var_os("OUTPOST_WORKSPACE_CONTROL_FD")
         .ok_or("missing Workspace control descriptor")?;
     let control = owned_fd_from_argument(&control)?;
-    clear_close_on_exec(control.as_raw_fd())?;
+    set_close_on_exec(control.as_raw_fd())?;
     let readiness = env::var_os("OUTPOST_WORKSPACE_READY_FD")
         .ok_or("missing Workspace readiness descriptor")?;
     *startup_readiness = Some(owned_fd_from_argument(&readiness)?);
     let readiness = startup_readiness
         .as_ref()
         .expect("readiness descriptor set");
-    clear_close_on_exec(readiness.as_raw_fd())?;
+    set_close_on_exec(readiness.as_raw_fd())?;
     let policy = env::var("OUTPOST_WORKSPACE_POLICY").map_err(|_| "missing Workspace policy")?;
     let policy = WorkspacePolicy::parse(&policy)?;
     let plan = IsolationPlan::from_policy(&policy)?;
@@ -119,6 +120,9 @@ fn run(startup_readiness: &mut Option<OwnedFd>) -> Result<Option<i32>, Box<dyn s
     if let Some(portals) = portals.as_ref() {
         portals.configure(&mut command);
     }
+    // Only the supervisor keeps these, the bus proxy and portals started above do not.
+    clear_close_on_exec(control.as_raw_fd())?;
+    clear_close_on_exec(readiness.as_raw_fd())?;
     let error = command.exec();
     Err(error.into())
 }
