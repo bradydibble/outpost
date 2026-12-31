@@ -1,8 +1,18 @@
+# VM memory and combined PR delivery
+
+Owner requested more VM memory after a confirmed OOM kill of the isolated
+screensaver renderer. Makefile and direct QEMU harness defaults are now 16384 MiB
+(previously 8192); OUTPOST_QEMU_MEMORY remains overridable. Applies on next VM
+launch; the running VM was not restarted. Renderer retry behavior is unchanged.
+The combined PR includes the accumulated Settings, display, screensaver selection,
+session lifecycle and Overview maintenance changes.
+
 # Session reset, rail state and Overview controls
 
 Owner requested fixing leftover Firefox processes after desktop resets, transient
 stale rail icons, and disappearing Overview footer buttons. Bounded maintenance
-on `fix/session-reset-and-overview`, based on `b74b7f8`; no push or merge authorized.
+on `fix/session-reset-and-overview`, based on `b74b7f8`; owner authorized publishing all accumulated changes as a PR.
+Merge remains unapproved.
 
 Implemented in signed commits `f71315c` and `05fcff8`: explicit OLM ExecStop and
 ExecStopPost cleanup for desktops outside the service cgroup; exact-identity
@@ -40,7 +50,7 @@ context menu open. No Firefox profile or user data was deleted.
 Logs: VM `/tmp/outpost-reset-{manager-full,supervisor,focused,clippy,overview}.log`
 and `/tmp/outpost-reset-shell-clippy.log`. Source/test staging is
 `/tmp/outpost-reset-src`. Next: owner visually verifies the updated VM; no further
-code or publication is pending. Active skill `.agents/skills/hdae-development/SKILL.md`;
+code is pending; publish the accumulated branch for review. Active skill `.agents/skills/hdae-development/SKILL.md`;
 reload it and authoritative project records after a context shift. No gate opened
 or closed by this maintenance.
 
