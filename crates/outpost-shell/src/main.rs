@@ -3492,7 +3492,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::clone(&background_items),
         ));
     }
-    let display_page = system.then(|| {
+    let (display_page, refresh_display) = if system {
         let text_size = setting_choice_row(
             "Application text size",
             "Text size in supported applications.",
@@ -3522,7 +3522,12 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             )
             .1,
         )
-    });
+    } else {
+        (
+            GtkBox::new(Orientation::Vertical, 0),
+            Rc::new(|| {}) as Rc<dyn Fn()>,
+        )
+    };
     let input_page = settings_page(
         "Keyboard & Input",
         "Pointer and scrolling choices are saved automatically.",
@@ -3723,7 +3728,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
     let privacy_page = privacy_settings_page();
     let about_page = about_settings_page();
     if system {
-        stack.add_named(display_page.as_ref().unwrap(), Some("display"));
+        stack.add_named(&display_page, Some("display"));
         stack.add_named(&audio_page, Some("audio"));
         stack.add_named(&network_page, Some("network"));
         stack.add_named(&printers::page(), Some("printers"));
@@ -3796,6 +3801,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         }
         item.connect_clicked({
             let navigation_items = std::rc::Rc::clone(&navigation_items);
+            let refresh_display = Rc::clone(&refresh_display);
             let refresh_audio = Rc::clone(&refresh_audio);
             let refresh_network = Rc::clone(&refresh_network);
             let refresh_power = Rc::clone(&refresh_power);
@@ -3808,8 +3814,11 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
                 if system {
                     system_settings::ensure_page(&settings_navigator.stack, page);
                 }
+                let display_was_visible =
+                    settings_navigator.stack.visible_child_name().as_deref() == Some("display");
                 settings_navigator.show(page);
                 match page {
+                    "display" if display_was_visible => refresh_display(),
                     "audio" => refresh_audio(),
                     "network" => refresh_network(),
                     "power" => refresh_power(),
@@ -3862,8 +3871,11 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             if system {
                 system_settings::ensure_page(&settings_navigator.stack, page);
             }
+            let display_was_visible =
+                settings_navigator.stack.visible_child_name().as_deref() == Some("display");
             settings_navigator.show(page);
             match page {
+                "display" if display_was_visible => refresh_display(),
                 "audio" => refresh_audio(),
                 "network" => refresh_network(),
                 "power" => refresh_power(),

@@ -1,3 +1,26 @@
+# Display inventory — refresh on page selection
+
+Owner requested removing Display's Refresh button and reloading when the page
+is selected. The header and error state no longer contain Refresh controls.
+Mapping Display performs its initial load; clicking its already selected sidebar
+entry (or selecting it through the settings-page request path) invokes one reload.
+An in-flight load stays guarded. Failed reads explain that selecting Display
+again retries; Keep/Revert polling and compositor-owned rollback are unchanged.
+
+Evidence: strict Shell Clippy and whitespace/formatting checks passed; Linux
+Shell suite 80 passed / 34 optional GUI tests ignored; four focused GTK checks
+passed on private Weston, including opening/re-selecting Display, exactly one
+inventory read per click, absence of Refresh text, and the Keep/Revert round trip.
+
+Implementation and checkpoint are committed together with sign-off on
+`fix/screensaver-default-and-random-selection`. Next: redeploy to the evaluation
+VM under the owner's standing UI-deployment instruction, verify RPM/running
+binaries, and return for visual review. No push or merge is authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after a context shift.
+
+---
+
 # Display scaling — one global page and one scale per monitor
 
 Owner approved consolidating Display scale and Desktop zoom into one

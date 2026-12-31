@@ -157,27 +157,14 @@ fn load(root: &GtkBox, content: &Content) {
                 Ok(None) => confirmation(&root, &content),
                 Err(e) => {
                     root_status(&root, &e);
-                    reload_button(&root, &root, &content);
+                    root.append(&caption(
+                        "Select Display again to retry.",
+                        "outpost-card-detail",
+                    ));
                 }
             }
         },
     );
-}
-fn reload_button(root: &GtkBox, bar: &GtkBox, content: &Content) {
-    let b = settings_action("Refresh");
-    b.add_css_class("flat");
-    let label = row();
-    label.append(&Image::from_icon_name("view-refresh-symbolic"));
-    label.append(&Label::new(Some("Refresh")));
-    b.set_child(Some(&label));
-    let content = content.clone();
-    let weak = root.downgrade();
-    b.connect_clicked(move |_| {
-        if let Some(root) = weak.upgrade() {
-            load(&root, &content);
-        }
-    });
-    bar.append(&b);
 }
 fn confirmation(root: &GtkBox, content: &Content) {
     let content = content.clone();
@@ -250,7 +237,10 @@ fn confirmation(root: &GtkBox, content: &Content) {
                     Ok(_) => delayed_load(&root, &content),
                     Err(e) => {
                         root_status(&root, &e);
-                        reload_button(&root, &root, &content);
+                        root.append(&caption(
+                            "Select Display again to retry.",
+                            "outpost-card-detail",
+                        ));
                     }
                 }
             },
@@ -550,7 +540,6 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
         "outpost-card-detail",
     ));
     header.append(&labels);
-    reload_button(root, &header, content);
     root.append(&header);
     let body = GtkBox::new(Orientation::Vertical, 8);
     let scroll = ScrolledWindow::new();
@@ -800,13 +789,24 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
     bar.connect_map(move |_| e.update());
     root.append(&bar);
 }
-pub fn panel(text: GtkBox, wallpaper: PathBuf) -> GtkBox {
+pub fn panel(text: GtkBox, wallpaper: PathBuf) -> (GtkBox, Rc<dyn Fn()>) {
     let root = GtkBox::new(Orientation::Vertical, 8);
     root.add_css_class("outpost-display-page");
     root.set_vexpand(true);
     let content = Content { text, wallpaper };
-    root.connect_map(move |root| load(root, &content));
-    root
+    let weak = root.downgrade();
+    let refresh: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(root) = weak.upgrade()
+            && root.is_mapped()
+        {
+            load(&root, &content);
+        }
+    });
+    root.connect_map({
+        let refresh = Rc::clone(&refresh);
+        move |_| refresh()
+    });
+    (root, refresh)
 }
 #[test]
 fn snap_vertical_and_horizontal_edges() {
@@ -865,7 +865,7 @@ fn display_editor_round_trip() {
         0
     });
     gtk::init().unwrap();
-    let root = panel(
+    let (root, _) = panel(
         GtkBox::new(Orientation::Vertical, 0),
         PathBuf::from("/missing.png"),
     );
@@ -1019,11 +1019,13 @@ fn native_display_page_review() {
     use std::os::unix::net::UnixListener;
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     let path = outpost_tokens::runtime_path(CONTROL_SOCKET_FILE);
     let listener = UnixListener::bind(&path).unwrap();
     listener.set_nonblocking(true).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server_reads = reads.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_server = stop.clone();
     let server = std::thread::spawn(move || {
@@ -1033,7 +1035,10 @@ fn native_display_page_review() {
                     let mut command = String::new();
                     stream.read_to_string(&mut command).unwrap();
                     let response = match command.trim() {
-                        "v1 monitors list" => "ok\nVirtual-1,1280,800,120,0,100,0,0 1280,800,60\n",
+                        "v1 monitors list" => {
+                            server_reads.fetch_add(1, Ordering::Relaxed);
+                            "ok\nVirtual-1,1280,800,120,0,100,0,0 1280,800,60\n"
+                        }
                         "v1 monitors status" => "ok\nidle\n",
                         other => panic!("unexpected display review command: {other}"),
                     };
@@ -1129,6 +1134,35 @@ fn native_display_page_review() {
         while glib::MainContext::default().iteration(false) {}
         std::thread::sleep(Duration::from_millis(10));
     }
+    let navigation = widgets
+        .iter()
+        .find_map(|w| {
+            w.downcast_ref::<Button>().filter(|b| {
+                b.has_css_class("outpost-nav-row")
+                    && descendants(w).iter().any(|c| {
+                        c.downcast_ref::<Label>()
+                            .is_some_and(|l| l.text() == "Display")
+                    })
+            })
+        })
+        .unwrap();
+    let previous = reads.load(Ordering::Relaxed);
+    assert!(previous > 0, "opening Display reads its inventory");
+    navigation.emit_clicked();
+    let started = std::time::Instant::now();
+    while reads.load(Ordering::Relaxed) == previous || !panel.is_sensitive() {
+        while glib::MainContext::default().iteration(false) {}
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "clicking the current Display page must reload"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        previous + 1,
+        "one page click issues one inventory read"
+    );
     for (name, lines, width, height) in [
         (
             "single",
@@ -1164,6 +1198,12 @@ fn native_display_page_review() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let widgets = descendants(panel.upcast_ref());
+        assert!(
+            !widgets
+                .iter()
+                .filter_map(|w| w.downcast_ref::<Label>())
+                .any(|l| l.text() == "Refresh")
+        );
         assert!(
             !widgets
                 .iter()

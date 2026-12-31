@@ -88,7 +88,8 @@ qualification are recorded in the active gate, not inferred from compilation.
 Display scaling has one compositor-owned percentage for each physical monitor,
 shared by every Workspace. Global Settings selects a monitor by clicking its
 diagram; there is no separate session-wide Zoom control or Workspace Display
-page. Resolution, rotation, position and scale use the same guarded monitor
+page. Opening or re-selecting Display reloads monitor inventory; there is no
+manual Refresh control. Resolution, rotation, position and scale use the same guarded monitor
 transaction, with timed Keep/Revert and durable per-connector settings. New
 monitors get the existing readable resolution-based default; saved choices win.
 Wayland output scale and fractional preferred scale follow the monitors occupied
