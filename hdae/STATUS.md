@@ -1,27 +1,39 @@
-# PR 83 CI repair (in progress)
+# PR 83 CI repair
 
 Owner authorized repairing the failed/slow checks and pushing the PR branch.
 Keep GitHub-hosted Ubuntu for headless execution: the briefly requested Rocky
 container migration was withdrawn to avoid unnecessary infrastructure. Rocky RPM
 builds and separate SELinux/hardware qualification remain unchanged.
 
-Run 52994525280 failed only the primary-selection Terminal paste journey; the
-GUI step took 655.51 seconds and the desktop job 14m28s. Explicitly publish
-primary paste enabled for host and private Workspace GTK settings; newer GNOME
-defaults disable it. The regression now seeds that disabled setting before login.
+Run 52994525280 failed primary-selection Terminal paste; the GUI step took
+655.51 seconds and the desktop job 14m28s. Explicitly publish primary paste enabled
+for host and private Workspace GTK settings; newer GNOME defaults disable it.
+The regression now seeds that disabled setting before login.
 
-Reuse bounded read-only AT-SPI observers per user/session instead of spawning
+Reuse bounded read-only AT-SPI observers per user/session rather than spawning
 Python/GI for every poll; refresh widget caches and retire helpers at session/bus
-changes. Optimize only the compositor test crate, retaining debug assertions,
-serial tests and the entire existing suite. No retries or reduced coverage.
-Local harness checks passed, including five new observer transport tests. Rocky
-real login/logout, lock/unlock, explicit clipboard and primary paste passed
-(5 cases, 70.73s). The optimized compositor passed all 321 tests (53.00s on Rocky ARM64). Full GUI
-verification is underway; actual Ubuntu Actions results and timings remain
-required before completion.
+changes. Run 53000987769 exposed an additional observer lifecycle bug: the AT-SPI
+bus closed while its containing user-session bus retained the same inode. The
+greeter was visibly ready, but the helper returned a root-level connection error
+as a partial tree. Such errors now retire the worker; the existing bounded
+greeter-readiness check can reconnect. A deterministic transport regression
+reproduces the closed connection. No failed GUI case is retried or suppressed.
+The disabled-paste fixture now uses the existing user bus instead of opening a
+second dconf writer; the latter could leave the existing settings service stale.
+
+Rocky: all 30 GUI cases passed (595.61s); the strengthened disabled-paste case
+passed separately (15.97s); the private Workspace settings unit test passed.
+After correcting the observer and fixture, overview/logout plus both clipboard
+cases passed together (48.63s); all 32 harness unit tests passed.
+Ubuntu: native/component, harness and RPM checks passed at abc13a2; desktop
+verification needs the observer correction rerun. The compositor opt-level=3
+experiment saved 16 seconds of execution but added about 20 seconds compiling;
+remove it and preserve the previous test profile. The five-minute target remains
+unmet; full-session startup/teardown and build/install costs remain material.
+
 Active skill: .agents/skills/hdae-development/SKILL.md, maintenance; reload it and
-this checkpoint after context changes. Next: finish verification, signed commits,
-push PR83 and inspect the exact new CI head. No merge or laptop deployment.
+this checkpoint after context changes. Next: verify and push the observer repair,
+then inspect the exact new CI head. No merge or laptop deployment.
 
 # Combined RPM and clipboard PR delivery
 

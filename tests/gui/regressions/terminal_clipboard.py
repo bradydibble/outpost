@@ -11,8 +11,13 @@ def test_copy_from_another_application_to_terminal(desktop, report):
 def test_highlighted_text_middle_click_to_terminal(desktop, report):
     # Reproduce distributions where selection paste is disabled by default.
     # Outpost must publish its own behavior when the real session starts.
-    desktop.guest('dbus-run-session -- gsettings set org.gnome.desktop.interface '
-                  'gtk-enable-primary-paste false')
+    # Reuse the user's real bus when present. A second dconf writer on a
+    # separate bus can leave the existing service's settings cache stale.
+    runtime = f'/run/user/{desktop.user_uid}'
+    setting = 'gsettings set org.gnome.desktop.interface gtk-enable-primary-paste false'
+    desktop.guest(f'if [ -S {runtime}/bus ]; then '
+                  f'XDG_RUNTIME_DIR={runtime} DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus '
+                  + setting + '; else dbus-run-session -- ' + setting + '; fi')
     transfer_to_terminal(desktop, report, primary=True)
 
 

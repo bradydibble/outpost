@@ -36,6 +36,12 @@ class ObserverTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'incomplete tree'):
             worker.query([])
 
+    def test_closed_accessibility_bus_retires_worker(self):
+        worker = self.worker("import sys,json; sys.stdin.readline(); print(json.dumps({'rows':[{'path':[], 'error':'Connection is closed'}]}), flush=True); sys.stdin.read()")
+        with self.assertRaisesRegex(RuntimeError, 'Connection is closed'):
+            worker.query([])
+        self.assertIsNone(worker.process)
+
     def test_exited_worker_is_replaced(self):
         worker = self.worker("import sys,json,os; sys.stdin.readline(); print(json.dumps({'rows':[os.getpid()]}), flush=True)")
         first = worker.query([])

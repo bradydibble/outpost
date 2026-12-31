@@ -23,13 +23,7 @@ export CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=true
 for manifest in crates/*/Cargo.toml applications/*/Cargo.toml; do
     name=$(basename "$(dirname "$manifest")")
     printf 'Testing %s\n' "$name"
-    # Optimize only our CPU renderer, keeping dependency cache profiles stable.
-    # Assertions remain enabled; every rendering regression still runs serially.
-    set --
-    if [ "$name" = outpost-compositor ]; then
-        set -- --config 'profile.test.package.outpost-compositor.opt-level=3'
-    fi
-    if ! cargo test "$@" --locked --manifest-path "$manifest" -- --test-threads=1 >"$artifacts/$name.log" 2>&1; then
+    if ! cargo test --locked --manifest-path "$manifest" -- --test-threads=1 >"$artifacts/$name.log" 2>&1; then
         cat "$artifacts/$name.log"
         exit 1
     fi
@@ -37,11 +31,7 @@ done
 # Explicit test builds must enforce socket ownership/restart behavior and the
 # default builds above must reject headless startup.
 for package in outpost-login-manager outpost-compositor; do
-    set --
-    if [ "$package" = outpost-compositor ]; then
-        set -- --config 'profile.test.package.outpost-compositor.opt-level=3'
-    fi
-    if ! cargo test "$@" --locked --manifest-path "crates/$package/Cargo.toml" --features test-headless headless -- --test-threads=1 >"$artifacts/$package-headless.log" 2>&1; then
+    if ! cargo test --locked --manifest-path "crates/$package/Cargo.toml" --features test-headless headless -- --test-threads=1 >"$artifacts/$package-headless.log" 2>&1; then
         cat "$artifacts/$package-headless.log"
         exit 1
     fi

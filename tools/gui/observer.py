@@ -50,7 +50,14 @@ class Observer:
                     result = json.loads(response)
                     if 'error' in result:
                         raise RuntimeError(result['error'])
-                    return result['rows']
+                    rows = result['rows']
+                    # The AT-SPI bus can restart while the user-session bus keeps
+                    # its inode. A root traversal error invalidates this worker.
+                    if isinstance(rows, list):
+                        for row in rows:
+                            if isinstance(row, dict) and row.get('path') == [] and 'error' in row:
+                                raise RuntimeError('Accessibility connection failed: ' + row['error'])
+                    return rows
         except Exception:
             self.close()
             raise
