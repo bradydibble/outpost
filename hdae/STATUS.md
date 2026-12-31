@@ -1,3 +1,13 @@
+# Combined RPM and clipboard PR delivery
+
+Owner authorized one PR containing the tested RPM publishing/path fixes and
+clipboard/touchpad changes. Combined on `fix/rpm-publishing-and-clipboard`;
+the earlier delivery restrictions below record their original checkpoints.
+Push and PR creation are authorized; merge and laptop deployment are not.
+The merge retains /usr installation verification and named pointer-button input
+in the same GUI driver. Prior component evidence is recorded below; CI will
+validate the combined branch.
+
 # Main-branch RPM publication and /usr runtime installation
 
 Owner requested fixing the stale laptop RPM repository urgently and moving all
@@ -24,6 +34,51 @@ launch/close and logout (15.05 seconds) after verified old test binaries were
 removed. OLM and broker SELinux labels matched their intended types. Workflow
 YAML parses. Full dual-architecture production RPM builds and Pages publication
 will run after the workflow is merged; fixture tests do not claim that evidence.
+
+# Traditional primary-selection paste and touchpad tapping
+
+Owner confirmed that middle-click and three-finger tap should paste highlighted
+text, independently of explicit Ctrl+C copies. Preserve the existing Wayland
+primary-selection path. Enable libinput tapping with the standard left/right/middle
+mapping on tap-capable devices; no synthetic keyboard paste or clipboard syncing.
+Extend the test-only pointer input protocol with validated button names and add
+an automatically discovered GUI regression for actual middle-button paste.
+
+Evidence: real Editor-to-Ptyxis Ctrl+Shift+V and primary-selection middle-click
+checks both passed (30.46 seconds combined), with different explicit clipboard
+and highlighted contents. The first middle-click attempt targeted the wrong
+floating window; the final test resolves Terminal geometry from compositor
+observation. Linux pointer-input unit test, 26 harness tests and strict compositor
+Clippy passed. Physical three-finger recognition remains for laptop validation;
+the headless test validates the resulting middle-button event and paste path.
+No laptop deployment or GitHub push performed.
+
+# Clipboard feedback and Terminal paste regression
+
+Bounded maintenance on `fix/clipboard-transfer`, based on main `548d87f`.
+Owner reported browser-to-Terminal paste failure, then confirmed using Ctrl+V
+without Shift. Preserve Ptyxis standard Ctrl+Shift+V behavior and primary-selection
+middle-click semantics. No transfer failure has yet been reproduced with the
+correct shortcut. Add a generic explicit-copy toast, including the Terminal paste
+shortcut; never include clipboard contents. Add cross-client Editor-to-Ptyxis GUI
+coverage, with a unique output file and exact text verification. Browser-specific
+manual validation remains separate from this native protocol regression.
+
+Verification in an isolated Rocky VM on SSH 2223: 10 clipboard unit tests and
+26 harness unit tests passed. The new native cross-client GUI regression passed
+in 14.9 seconds. A VM-only Firefox variant passed in 18.8 seconds after allowing
+its initial window to become ready; Firefox is not a dependency of the CI lane.
+Both use Ctrl+Shift+V and verify actual terminal input against exact fixture text.
+Initial receiver attempts raced asynchronous paste with Return and captured
+bracketed-paste delimiters; the committed receiver explicitly configures its TTY,
+announces readiness, and waits for bytes without executing copied text.
+The captured native UI showed the generic copy toast; its detail was shortened to
+fit the existing notification width. Final clipboard tests and strict Clippy passed.
+Evidence: VM /tmp/clipboard-verified/result.json and /tmp/clipboard-final-tests.log.
+Existing demo and laptop are unchanged. No transfer defect was reproduced with
+the standard shortcut, and no shortcut remapping was introduced. No push/PR authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md` (bounded maintenance);
+reload after context shift. No gate opened or closed.
 
 # VM memory and combined PR delivery
 
