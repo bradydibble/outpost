@@ -40,6 +40,16 @@ struct Map {
     y: f64,
     scale: f64,
 }
+impl Map {
+    // Round shared edges once so neighboring monitors agree down to the pixel.
+    fn bounds(self, screen: &Screen) -> (i32, i32, i32, i32) {
+        let x = |v| (self.x + f64::from(v) * self.scale).round() as i32;
+        let y = |v| (self.y + f64::from(v) * self.scale).round() as i32;
+        let (w, h) = screen.extent();
+        let (left, top) = (x(screen.x), y(screen.y));
+        (left, top, x(screen.x + w) - left, y(screen.y + h) - top)
+    }
+}
 fn map(displays: &[Display], width: i32, height: i32) -> Map {
     let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
     for d in displays {
@@ -328,7 +338,7 @@ struct Editor {
     selected: Cell<usize>,
     area: gtk::DrawingArea,
     preview: gtk::Fixed,
-    monitors: Vec<(GtkBox, gtk::Overlay, Label, Label)>,
+    monitors: Vec<gtk::Overlay>,
     fields: GtkBox,
     offsets: GtkBox,
     status: Label,
@@ -338,34 +348,21 @@ struct Editor {
 }
 impl Editor {
     fn preview_map(&self) -> Map {
-        map(
-            &self.list.borrow(),
-            self.area.width(),
-            self.area.height() - 32,
-        )
+        map(&self.list.borrow(), self.area.width(), self.area.height())
     }
     fn layout(&self) {
         let list = self.list.borrow();
         let m = self.drag.get().map_or_else(|| self.preview_map(), |d| d.0);
         for (i, d) in list.iter().enumerate() {
-            let (frame, screen, badge, name) = &self.monitors[i];
-            name.set_text(&d.screen.name);
-            let (w, h) = d.screen.extent();
-            screen.set_size_request(
-                (f64::from(w) * m.scale).round() as i32,
-                (f64::from(h) * m.scale).round() as i32,
-            );
-            self.preview.move_(
-                frame,
-                m.x + f64::from(d.screen.x) * m.scale,
-                m.y + f64::from(d.screen.y) * m.scale,
-            );
+            let screen = &self.monitors[i];
+            let (x, y, w, h) = m.bounds(&d.screen);
+            screen.set_size_request(w, h);
+            self.preview.move_(screen, x.into(), y.into());
             if i == self.selected.get() {
                 screen.add_css_class("selected");
             } else {
                 screen.remove_css_class("selected");
             }
-            badge.set_visible(i == 0);
         }
     }
     fn index_at(&self, x: f64, y: f64) -> Option<usize> {
@@ -376,10 +373,12 @@ impl Editor {
             .enumerate()
             .rev()
             .find_map(|(i, d)| {
-                let (w, h) = d.screen.extent();
-                let u = (x - m.x) / m.scale - f64::from(d.screen.x);
-                let v = (y - m.y) / m.scale - f64::from(d.screen.y);
-                (u >= 0. && v >= 0. && u < f64::from(w) && v < f64::from(h)).then_some(i)
+                let (left, top, w, h) = m.bounds(&d.screen);
+                (x >= left.into()
+                    && y >= top.into()
+                    && x < (left + w).into()
+                    && y < (top + h).into())
+                .then_some(i)
             })
     }
     fn update(&self) {
@@ -415,7 +414,9 @@ impl Editor {
         let title = caption(&s.name, "outpost-section-title");
         title.set_hexpand(true);
         heading.append(&title);
-        if self.list.borrow().len() > 1 && i != 0 {
+        if i == 0 {
+            heading.append(&caption("Primary display", "outpost-display-primary"));
+        } else {
             let primary = settings_action("Make primary");
             let weak = Rc::downgrade(self);
             primary.connect_clicked(move |_| {
@@ -560,18 +561,17 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
     ));
     let overlay = gtk::Overlay::new();
     let area = gtk::DrawingArea::new();
-    area.set_content_height(150);
+    area.set_content_height(184);
+    area.set_cursor_from_name(Some("grab"));
     area.set_hexpand(true);
     overlay.set_child(Some(&area));
     let preview = gtk::Fixed::new();
     preview.set_can_target(false);
     overlay.add_overlay(&preview);
     overlay.set_measure_overlay(&preview, false);
-    let monitors = list
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            let frame = GtkBox::new(Orientation::Vertical, 2);
+    // Labels and stands must never impose their natural size on the map.
+    let monitors = (0..list.len())
+        .map(|i| {
             let screen = gtk::Overlay::new();
             screen.add_css_class("outpost-display-monitor");
             screen.set_overflow(gtk::Overflow::Hidden);
@@ -585,21 +585,8 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
             let number = Label::new(Some(&(i + 1).to_string()));
             number.add_css_class("outpost-display-number");
             screen.add_overlay(&number);
-            frame.append(&screen);
-            let stem = GtkBox::new(Orientation::Vertical, 0);
-            stem.add_css_class("outpost-display-stand");
-            stem.set_halign(Align::Center);
-            frame.append(&stem);
-            let name = Label::new(Some(&d.screen.name));
-            name.add_css_class("outpost-card-detail");
-            name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            frame.append(&name);
-            let badge = Label::new(Some("Primary display"));
-            badge.add_css_class("outpost-display-primary");
-            badge.set_halign(Align::Center);
-            frame.append(&badge);
-            preview.put(&frame, 0., 0.);
-            (frame, screen, badge, name)
+            preview.put(&screen, 0., 0.);
+            screen
         })
         .collect();
     let e = Rc::new(Editor {
@@ -626,21 +613,13 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
     let weak = Rc::downgrade(&e);
     drag.connect_drag_begin(move |_, x, y| {
         let Some(e) = weak.upgrade() else { return };
-        let list = e.list.borrow();
-        let m = e.preview_map();
-        for (i, d) in list.iter().enumerate().rev() {
-            let s = &d.screen;
-            let (w, h) = s.extent();
-            let (u, v) = (
-                (x - m.x) / m.scale - s.x as f64,
-                (y - m.y) / m.scale - s.y as f64,
-            );
-            if u >= 0. && u < w as f64 && v >= 0. && v < h as f64 {
-                e.selected.set(i);
-                e.drag.set(Some((m, s.x, s.y)));
-                e.layout();
-                break;
-            }
+        if let Some(i) = e.index_at(x, y) {
+            let list = e.list.borrow();
+            let s = &list[i].screen;
+            e.selected.set(i);
+            e.drag.set(Some((e.preview_map(), s.x, s.y)));
+            e.area.set_cursor_from_name(Some("grabbing"));
+            e.layout();
         }
     });
     let weak = Rc::downgrade(&e);
@@ -663,6 +642,7 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
     drag.connect_drag_end(move |_, _, _| {
         if let Some(e) = weak.upgrade() {
             e.drag.set(None);
+            e.area.set_cursor_from_name(Some("grab"));
             e.controls();
         }
     });
@@ -1180,6 +1160,16 @@ fn native_display_page_review() {
             1000,
         ),
         (
+            "ultrawide",
+            vec![
+                "HDMI-A-3,3440,1440,60,0,150,0,0".into(),
+                "DP-3,2560,1440,60,270,150,2293,0".into(),
+                "DP-1,3840,2160,30,270,150,3253,0".into(),
+            ],
+            1100,
+            880,
+        ),
+        (
             "compact",
             vec!["Virtual-1,1280,800,120,0,100,0,0".into()],
             800,
@@ -1236,13 +1226,44 @@ fn native_display_page_review() {
                 .iter()
                 .find_map(|w| w.downcast_ref::<gtk::DrawingArea>())
                 .unwrap();
-            let m = map(&inventory, area.width(), area.height() - 32);
+            let m = map(&inventory, area.width(), area.height());
             let controllers = area.observe_controllers();
             let drag = (0..controllers.n_items())
                 .find_map(|i| controllers.item(i).and_downcast::<gtk::GestureDrag>())
                 .unwrap();
-            let x = m.x + 2880. * m.scale;
-            let y = m.y + 540. * m.scale;
+            let icons: Vec<_> = widgets
+                .iter()
+                .filter(|w| w.has_css_class("outpost-display-monitor"))
+                .collect();
+            assert_eq!(icons.len(), inventory.len());
+            for (icon, display) in icons.iter().zip(&inventory) {
+                let rect = icon.compute_bounds(area).unwrap();
+                let (x, y, w, h) = m.bounds(&display.screen);
+                assert_eq!(
+                    (
+                        rect.x().round() as i32,
+                        rect.y().round() as i32,
+                        rect.width().round() as i32,
+                        rect.height().round() as i32
+                    ),
+                    (x, y, w, h),
+                    "{name}: drawn bounds must match hit testing"
+                );
+                let target = area
+                    .parent()
+                    .unwrap()
+                    .pick(
+                        f64::from(x + w / 2),
+                        f64::from(y + h / 2),
+                        gtk::PickFlags::DEFAULT,
+                    )
+                    .unwrap();
+                assert_eq!(&target, area.upcast_ref::<gtk::Widget>());
+            }
+            let last = &inventory.last().unwrap().screen;
+            let (left, top, w, h) = m.bounds(last);
+            let x = f64::from(left + w / 2);
+            let y = f64::from(top + h / 2);
             let click = (0..controllers.n_items())
                 .find_map(|i| controllers.item(i).and_downcast::<GestureClick>())
                 .unwrap();
@@ -1251,14 +1272,18 @@ fn native_display_page_review() {
                 descendants(panel.upcast_ref())
                     .iter()
                     .filter_map(|w| w.downcast_ref::<Label>())
-                    .any(|l| l.has_css_class("outpost-section-title") && l.text() == "DP-2")
+                    .any(|l| l.has_css_class("outpost-section-title")
+                        && l.text() == last.name.as_str())
             );
             assert!(
                 !apply.is_sensitive(),
                 "selection alone must not stage changes"
             );
             drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
-            drag.emit_by_name::<()>("drag-update", &[&(-1920. * m.scale), &(1080. * m.scale)]);
+            // Move the rightmost display below the first one.
+            let dx = -f64::from(last.x) * m.scale;
+            let dy = f64::from(inventory[0].screen.extent().1) * m.scale;
+            drag.emit_by_name::<()>("drag-update", &[&dx, &dy]);
             drag.emit_by_name::<()>("drag-end", &[&0., &0.]);
             assert!(
                 apply.is_sensitive(),

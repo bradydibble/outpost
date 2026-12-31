@@ -1245,7 +1245,6 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-display-monitor {{ background: {canvas}; border: 2px solid alpha({muted}, 0.55); border-radius: 6px; padding: 2px; }}
         .outpost-display-monitor.selected {{ border-color: {accent}; }}
         .outpost-display-number {{ color: white; font-size: 24px; font-weight: 700; text-shadow: 0 1px 5px black; }}
-        .outpost-display-stand {{ min-width: 28px; min-height: 6px; background: alpha({accent}, 0.6); border-radius: 0 0 4px 4px; }}
         .outpost-display-primary {{ color: {text}; background: alpha({accent}, 0.24); border-radius: 9px; padding: 2px 9px; font-size: 11px; }}
         .outpost-display-label {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-row {{ padding: 3px 14px; min-height: 26px; }}
