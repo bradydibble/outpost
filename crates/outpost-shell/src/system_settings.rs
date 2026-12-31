@@ -713,7 +713,13 @@ mod tests {
         fs::write(directory.join("wifi"), "enabled").unwrap();
         fs::write(directory.join("commands"), "").unwrap();
         gtk::init().unwrap();
-        let (audio, _) = audio_panel();
+        let initial = "Audio\n ├─ Sinks:\n │ * 46. USB Audio Analog Stereo\n │ 85. HDA Intel PCH Digital Stereo (HDMI)\n ├─ Sources:\n │ * 32. USB Audio Digital Stereo (IEC958)\n │ 33. Headset\n";
+        let hdmi = initial.replace("* 46.", "46.").replace("85.", "* 85.");
+        let headset = hdmi.replace("* 32.", "32.").replace("33.", "* 33.");
+        fs::write(directory.join("devices"), initial).unwrap();
+        fs::write(directory.join("after-85"), &hdmi).unwrap();
+        fs::write(directory.join("after-33"), &headset).unwrap();
+        let (audio, refresh) = audio_devices::page();
         let window = gtk::Window::builder().child(&audio).build();
         window.present();
         settle();
@@ -731,6 +737,41 @@ mod tests {
                     .filter(|b| b.label().as_deref() == Some("Mute"))
             })
             .unwrap();
+        let selectors: Vec<_> = children
+            .iter()
+            .filter_map(|w| w.downcast_ref::<gtk::DropDown>())
+            .collect();
+        assert_eq!(selectors.len(), 2);
+        let commands = || fs::read_to_string(directory.join("commands")).unwrap();
+        assert!(!commands().contains("set-default"));
+        selectors[0].set_selected(1);
+        settle();
+        assert!(commands().contains("wpctl set-default 85"));
+        assert_eq!(selectors[0].selected(), 1);
+        selectors[1].set_selected(1);
+        settle();
+        assert!(commands().contains("wpctl set-default 33"));
+        assert_eq!(selectors[1].selected(), 1);
+        fs::write(directory.join("reject"), "yes").unwrap();
+        selectors[0].set_selected(0);
+        settle();
+        assert_eq!(selectors[0].selected(), 1);
+        fs::remove_file(directory.join("reject")).unwrap();
+        // The input disappeared and its ID was reused before the click.
+        fs::write(
+            directory.join("devices"),
+            headset.replace("USB Audio", "Other"),
+        )
+        .unwrap();
+        selectors[1].set_selected(0);
+        settle();
+        assert!(!commands().contains("wpctl set-default 32"));
+        assert_eq!(selectors[1].selected(), 1);
+        fs::write(directory.join("devices"), initial).unwrap();
+        refresh();
+        settle();
+        assert_eq!(selectors[0].selected(), 0);
+        assert_eq!(selectors[1].selected(), 0);
         assert_eq!(volume.value(), 42.0);
         volume.set_value(20.0);
         volume.set_value(30.0);

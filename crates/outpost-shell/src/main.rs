@@ -28,6 +28,7 @@ use outpost_tokens::{Appearance, RAIL_WIDTH};
 use system_status::{BatteryState, parse_audio_state, read_battery_state};
 
 mod applications;
+mod audio_devices;
 mod background_preview;
 mod file_client;
 mod idle_settings;
@@ -3700,7 +3701,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::new(|| {}) as Rc<dyn Fn()>,
         )
     } else {
-        audio_panel()
+        audio_devices::page()
     };
     let (network_page, refresh_network) = if !system {
         (

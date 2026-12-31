@@ -1249,10 +1249,10 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-display-label {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-row {{ padding: 3px 14px; min-height: 26px; }}
         .outpost-display-row + .outpost-display-row {{ border-top: 1px solid alpha({muted}, 0.18); }}
-        .outpost-display-page dropdown > button, .outpost-display-page spinbutton {{ color: {text}; background: alpha({text}, 0.035); border: 1px solid alpha({muted}, 0.30); border-radius: 7px; min-height: 26px; padding: 0 9px; box-shadow: none; }}
-        .outpost-display-page dropdown > button:hover {{ background: alpha({text}, 0.08); }}
-        .outpost-display-page dropdown:focus-within > button {{ outline: 2px solid {accent}; outline-offset: 1px; }}
-        .outpost-display-page dropdown popover contents {{ background: {surface}; color: {text}; border: 1px solid alpha({muted}, 0.3); }}
+        .outpost-audio-devices dropdown > button, .outpost-display-page dropdown > button, .outpost-display-page spinbutton {{ color: {text}; background: alpha({text}, 0.035); border: 1px solid alpha({muted}, 0.30); border-radius: 7px; min-height: 26px; padding: 0 9px; box-shadow: none; }}
+        .outpost-audio-devices dropdown > button:hover, .outpost-display-page dropdown > button:hover {{ background: alpha({text}, 0.08); }}
+        .outpost-audio-devices dropdown:focus-within > button, .outpost-display-page dropdown:focus-within > button {{ outline: 2px solid {accent}; outline-offset: 1px; }}
+        .outpost-audio-devices dropdown popover contents, .outpost-display-page dropdown popover contents {{ background: {surface}; color: {text}; border: 1px solid alpha({muted}, 0.3); }}
         .outpost-display-page .outpost-setting-row {{ min-height: 0; padding: 10px 14px; border-radius: 9px; border-color: alpha({muted}, 0.25); }}
         .outpost-display-page .outpost-setting-row .outpost-card-title {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-page .outpost-segmented button {{ min-width: 60px; min-height: 26px; padding: 0 12px; font-size: 12px; }}
