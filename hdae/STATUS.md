@@ -27,9 +27,16 @@ an obsolete Display-menu assertion was aligned with approved diagram selection.
 AT-SPI activation is blocked by the VM's existing service permissions; these
 checks establish native GTK behavior, not assistive-technology qualification.
 
-Next: install the matching source RPM in the active VM, restart the session via
-the documented redeploy target, verify package/service/running binary identity,
-and return to the owner for visual evaluation under the standing deploy direction.
+Deployed source commit `e722ffa` through `make qemu-redeploy`: installed
+`outpost-0.1.0-0.1.gite722ffac7b11.el10.aarch64`, restarted the session, and verified
+the active login-manager service plus compositor, greeter and manager executable
+identity against installed files. The initial package build hit the VM memory
+limit; the retry succeeded with temporary 4 GiB build swap, now disabled/removed.
+Deployment logs: `/tmp/outpost-auto-settings-redeploy-retry.log` on the host;
+UI/unit/catalog evidence: `/tmp/outpost-auto-settings-*.log` and
+`/tmp/outpost-auto-catalog-test.log` in the VM. No code changed after deployment.
+Next: owner evaluates the restarted VM. This final checkpoint update is documentation
+only; no push or merge has been performed.
 Active skill `.agents/skills/hdae-development/SKILL.md`; reload it and project
 records after any context shift. No new gate is opened or closed by this work.
 
