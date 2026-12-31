@@ -1,3 +1,21 @@
+# Traditional primary-selection paste and touchpad tapping
+
+Owner confirmed that middle-click and three-finger tap should paste highlighted
+text, independently of explicit Ctrl+C copies. Preserve the existing Wayland
+primary-selection path. Enable libinput tapping with the standard left/right/middle
+mapping on tap-capable devices; no synthetic keyboard paste or clipboard syncing.
+Extend the test-only pointer input protocol with validated button names and add
+an automatically discovered GUI regression for actual middle-button paste.
+
+Evidence: real Editor-to-Ptyxis Ctrl+Shift+V and primary-selection middle-click
+checks both passed (30.46 seconds combined), with different explicit clipboard
+and highlighted contents. The first middle-click attempt targeted the wrong
+floating window; the final test resolves Terminal geometry from compositor
+observation. Linux pointer-input unit test, 26 harness tests and strict compositor
+Clippy passed. Physical three-finger recognition remains for laptop validation;
+the headless test validates the resulting middle-button event and paste path.
+No laptop deployment or GitHub push performed.
+
 # Clipboard feedback and Terminal paste regression
 
 Bounded maintenance on `fix/clipboard-transfer`, based on main `548d87f`.

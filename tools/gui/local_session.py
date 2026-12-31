@@ -96,9 +96,9 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         self.backend().chord(*codes)
         # Key release is acknowledged synchronously; callers assert UI outcomes.
 
-    def click(self, x, y):
-        self.events.append({'input': 'click', 'x': x, 'y': y})
-        self.backend().click(x, y)
+    def click(self, x, y, button='left'):
+        self.events.append({'input': 'click', 'x': x, 'y': y, 'button': button})
+        self.backend().click(x, y, button)
 
     def qmp(self, *args, **kwargs):
         raise AssertionError('QEMU input is unavailable in the local backend')

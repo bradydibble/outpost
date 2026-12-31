@@ -233,6 +233,21 @@ fn read_command(stream: &mut UnixStream) -> io::Result<String> {
     Err(io::Error::other("command exceeds 255 bytes"))
 }
 
+#[cfg(any(feature = "test-headless", test))]
+fn parse_pointer_button(words: &[&str]) -> Option<(u32, bool)> {
+    let (code, action) = match words {
+        ["button", action] | ["button", "left", action] => (0x110, *action),
+        ["button", "right", action] => (0x111, *action),
+        ["button", "middle", action] => (0x112, *action),
+        _ => return None,
+    };
+    match action {
+        "down" => Some((code, true)),
+        "up" => Some((code, false)),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "test-headless")]
 fn dispatch(state: &mut State, command: &str, runtime: &Path) -> io::Result<String> {
     use smithay::backend::input::KeyState;
@@ -259,15 +274,15 @@ fn dispatch(state: &mut State, command: &str, runtime: &Path) -> io::Result<Stri
                 );
             }
         }
-        ["button", action @ ("down" | "up")] => {
-            let pressed = *action == "down";
+        ["button", ..] => {
+            let (code, pressed) = parse_pointer_button(&words).ok_or_else(invalid)?;
             let button = if pressed {
                 ButtonState::Pressed
             } else {
                 ButtonState::Released
             };
-            if state.input_deliverable_for(Some((1, 0x110, pressed)), Some(button), true) {
-                state.process_pointer_button(0x110, button, time);
+            if state.input_deliverable_for(Some((1, code, pressed)), Some(button), true) {
+                state.process_pointer_button(code, button, time);
             }
         }
         ["key", code, action @ ("down" | "up")] => {
@@ -386,6 +401,28 @@ fn snapshot(state: &State) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_buttons_preserve_linux_codes_and_reject_invalid_input() {
+        assert_eq!(
+            parse_pointer_button(&["button", "down"]),
+            Some((0x110, true))
+        );
+        assert_eq!(
+            parse_pointer_button(&["button", "middle", "down"]),
+            Some((0x112, true))
+        );
+        assert_eq!(
+            parse_pointer_button(&["button", "middle", "up"]),
+            Some((0x112, false))
+        );
+        assert_eq!(
+            parse_pointer_button(&["button", "right", "up"]),
+            Some((0x111, false))
+        );
+        assert_eq!(parse_pointer_button(&["button", "middle", "click"]), None);
+        assert_eq!(parse_pointer_button(&["button", "unknown", "down"]), None);
+    }
 
     #[test]
     #[cfg(feature = "test-headless")]

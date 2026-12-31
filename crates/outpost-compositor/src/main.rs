@@ -44,7 +44,7 @@ use std::{
 use clipboard::{
     ClipboardCache, ClipboardContext, ClipboardEntry, ClipboardRepresentation, MAX_ENTRY_BYTES,
 };
-use input::Device as LibinputDevice;
+use input::{Device as LibinputDevice, TapButtonMap};
 use outpost_core::{
     FloatingPlacement, FocusPolicy, FrameId, FrameScheduler, LayoutMode, NewWindowPlacement,
     Point as CorePoint, Rect as CoreRect, SceneTarget, SurfaceId, View, ViewMode as CoreViewMode,
@@ -710,6 +710,28 @@ impl NotificationDuration {
 
 const fn libinput_natural_scroll_enabled(natural_scroll: bool) -> bool {
     natural_scroll
+}
+
+fn configure_touchpad_tapping(device: &mut LibinputDevice) {
+    if device.config_tap_finger_count() == 0 {
+        return;
+    }
+    // Preserve traditional Linux selection paste: one/two/three fingers
+    // produce left/right/middle clicks. Libinput performs gesture recognition.
+    if let Err(error) = device.config_tap_set_button_map(TapButtonMap::LeftRightMiddle) {
+        tracing::warn!(
+            ?error,
+            device = device.name(),
+            "could not configure tap buttons"
+        );
+    }
+    if let Err(error) = device.config_tap_set_enabled(true) {
+        tracing::warn!(
+            ?error,
+            device = device.name(),
+            "could not enable touchpad tapping"
+        );
+    }
 }
 
 const WHEEL_NOTCH_PIXELS: f64 = 30.0;
@@ -9726,6 +9748,7 @@ impl State {
             InputEvent::DeviceAdded { mut device } => {
                 let sysname = device.sysname().to_owned();
                 self.configure_natural_scroll(&mut device);
+                configure_touchpad_tapping(&mut device);
                 self.input_devices
                     .retain(|current| current.sysname() != sysname);
                 self.input_devices.push(device);
