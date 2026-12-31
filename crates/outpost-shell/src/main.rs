@@ -565,7 +565,7 @@ fn build_ui(application: &Application, workspace: usize) {
     rail.add_css_class("outpost-rail");
     rail.set_width_request(RAIL_WIDTH);
 
-    let overview = ui::icon_button("outpost-overview-symbolic", "Show Overview");
+    let overview = ui::icon_button("outpost-overview", "Show Overview");
     overview.connect_clicked(|_| {
         issue_command("v1 overview\n");
     });
@@ -6081,9 +6081,9 @@ mod tests {
     }
 
     #[test]
-    fn rail_icons_are_embedded_symbolic_svg_resources() {
+    fn rail_icons_are_embedded_svg_resources() {
         let icons = [
-            include_str!("../resources/icons/scalable/actions/outpost-overview-symbolic.svg"),
+            include_str!("../resources/icons/scalable/actions/outpost-overview.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-power-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-applications-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-files-symbolic.svg"),
@@ -6106,7 +6106,7 @@ mod tests {
     #[test]
     fn precision_outline_icons_share_the_embedded_geometry_contract() {
         let icons = [
-            include_str!("../resources/icons/scalable/actions/outpost-overview-symbolic.svg"),
+            include_str!("../resources/icons/scalable/actions/outpost-overview.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-power-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-applications-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-files-symbolic.svg"),

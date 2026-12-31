@@ -1,3 +1,17 @@
+# Overview rail logo accent
+
+Owner requested the Outpost logo's gentle yellow glow on the Overview button's
+upper-right square. The embedded 24px icon now uses a full-color SVG so GTK
+preserves the brand's #FFB12D outline and soft Gaussian glow; the other three
+outlines use the logo's ivory. Geometry, button size and activation are unchanged.
+The existing six focused icon checks pass, and the native rail regression passed
+on private Rocky/Weston. Inspected capture:
+`/tmp/outpost-overview-logo-rail.png`; VM log `/tmp/overview-logo-review.log`.
+Committed with the rail changes on `fix/rail-stability-and-labels`; no push or
+installed-session deployment. Next: owner review/publication direction.
+
+---
+
 # Stable rail order and optional labeled buttons
 
 Owner requested that clicking running-window icons never reorder them, plus an
