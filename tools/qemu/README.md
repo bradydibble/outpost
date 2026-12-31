@@ -143,7 +143,7 @@ Useful overrides are:
 
 - `OUTPOST_QEMU_SSH_PORT` (default `2222`)
 - `OUTPOST_QEMU_CPUS` (default `4`)
-- `OUTPOST_QEMU_MEMORY` in MiB (default `8192`)
+- `OUTPOST_QEMU_MEMORY` in MiB (default `16384`, also configurable in the Makefile)
 - `OUTPOST_QEMU_DISK_SIZE` (default `40G`)
 - `OUTPOST_QEMU_ACCEL` (`hvf`, `kvm`, or `tcg`)
 - `OUTPOST_QEMU_DISPLAY` (default `cocoa` on macOS, `gtk` elsewhere)

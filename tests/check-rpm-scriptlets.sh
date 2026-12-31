@@ -60,6 +60,8 @@ if POLICY_FAIL=yes /bin/sh "$work/post" 1; then
     echo 'failed SELinux setup did not fail the scriptlet' >&2; exit 1
 fi
 ! grep -q 'systemctl enable' "$CALLS"
+grep -Fxq 'ExecStop=/usr/local/sbin/outpost-login-manager --stop-session' platform/login-manager/outpost-login-manager.service
+grep -Fxq 'ExecStopPost=/usr/local/sbin/outpost-login-manager --stop-session' platform/login-manager/outpost-login-manager.service
 grep -Fxq 'Alias=display-manager.service' platform/login-manager/outpost-login-manager.service
 for dependency in /usr/bin/gtk-launch /usr/bin/gio /usr/bin/gsettings \
     /usr/bin/xdg-dbus-proxy /usr/sbin/ip /usr/bin/nmcli /usr/bin/wpctl \

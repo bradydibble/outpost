@@ -85,13 +85,24 @@ the platform libgbm build dependency, maintained with Smithay; removing the GPU
 backend leaves shared drawing and Pixman intact. Hardware performance and driver
 qualification are recorded in the active gate, not inferred from compilation.
 
-Output zoom follows the Wayland/Mutter logical-monitor model rather than
-bitmap magnification. The compositor retains one physical scanout, derives a
-logical output size, advertises fractional preferred scale plus viewporter
-support, and renders surfaces at the output scale. Supported choices are 100
-through 250 percent in 25-percent steps. A persisted physical-output signature
-selects a readable default for a new environment and preserves a manual choice
-until that signature changes.
+Display scaling has one compositor-owned percentage for each physical monitor,
+shared by every Workspace. Global Settings selects a monitor by clicking its
+diagram; there is no separate session-wide Zoom control or Workspace Display
+page. Opening or re-selecting Display reloads monitor inventory; there is no
+manual Refresh control. Resolution, rotation, position and scale use the same guarded monitor
+transaction, with timed Keep/Revert and durable per-connector settings. New
+monitors get the existing readable resolution-based default; saved choices win.
+Wayland output scale and fractional preferred scale follow the monitors occupied
+by each surface, choosing the larger scale for a surface spanning outputs.
+
+Legacy session zoom is folded once into absolute monitor percentages and logical
+positions. Shared edges are reconnected after integer rounding. The atomic
+`monitors.conf` format marker `scale-version=2` prevents repeated multiplication;
+legacy global preference keys remain readable only for migration and the old
+Zoom command directs clients to Global Settings. Normal presets are 100 through
+300 percent in 25-percent steps, retaining larger migrated values when needed.
+The existing renderer, monitor geometry, input and output-membership paths remain
+shared; no additional rendering or preview pipeline is introduced.
 
 The shell's running-window rail is a projection of compositor-owned WindowIds,
 not a process or application grouping. Each visible item activates one exact
@@ -463,6 +474,26 @@ session user creates the empty account store before private Workspace setup,
 allowing later installs to appear through the existing read-only mount. No
 host-launch fallback or document-portal privilege change is introduced here.
 
+## Automatic Settings inventory and feedback
+
+Display, Ethernet, printers and audio reload on page entry and sidebar selection.
+There are no manual Refresh controls. Wi-Fi reads live NetworkManager state every
+four seconds only while mapped, pausing during connection forms and operations.
+Background replies are discarded after foreground changes; unchanged snapshots do
+not rebuild the list. Active radio scans are rate-limited to thirty seconds while
+ordinary state reads remain on the four-second cadence. Unmapping cancels the timer.
+
+Settings operation failures use the existing compositor application-notification
+command and toast renderer, dispatched off the GTK thread. Identical repeated
+errors are suppressed for thirty seconds. No shared error banner occupies space
+above the settings pages. A page may retain a useful unavailable-service state.
+
+Software inventories reload on entry. Discover updates enabled sources' stale
+AppStream metadata automatically (hourly), retaining cached metadata when offline.
+Missing-catalog failures have a one-minute retry backoff. This does not enable
+sources or authorize installation. Catalogs and transactions retain their existing
+asynchronous worker, cancellation and authorization paths.
+
 ## Wi-Fi configuration
 
 The rail, Overview and Global Settings share one native GTK Wi-Fi panel. Existing
@@ -478,3 +509,15 @@ and must remain visible as an error rather than a confirmed cancellation.
 The shell checks root-owned machine policy again before each mutating request.
 Tests inject a private D-Bus connection only in test builds; production has no
 alternate bus endpoint configuration.
+
+## Desktop reset ownership
+
+OLM service stop hooks explicitly clean the registered session because PAM/logind
+moves it out of the service cgroup. Cleanup records descendant identities before
+teardown, requests termination, and removes remaining application descendants
+even when they use independent process groups. Workspace supervisors consume
+SIGTERM through their existing signal event loop and run descendant cleanup.
+The compositor retains an exclusive runtime-directory lock before touching shared
+control sockets or inventories; a second owner fails without disturbing the first.
+Overview visibility for drawing is independent of scene-modal input exclusion, so
+menus and confirmations do not erase persistent footer/status controls.

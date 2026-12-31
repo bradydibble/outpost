@@ -192,7 +192,10 @@ fn run(readiness: &mut Option<UnixStream>) -> Result<(), Box<dyn std::error::Err
                 continue;
             }
             SupervisorEvent::ChildExited => {
-                drain_child_exit_events(child_events.as_raw_fd())?;
+                if drain_child_exit_events(child_events.as_raw_fd())? {
+                    shutdown_children(&mut children)?;
+                    return Ok(());
+                }
                 continue;
             }
             SupervisorEvent::LeaseLost => {
@@ -458,7 +461,9 @@ fn child_exit_events() -> io::Result<OwnedFd> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: sigemptyset initialized signals and SIGCHLD is a valid signal.
-    if unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGCHLD) } < 0 {
+    if unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGCHLD) } < 0
+        || unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGTERM) } < 0
+    {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: signals was initialized above.
@@ -479,7 +484,8 @@ fn child_exit_events() -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(descriptor) })
 }
 
-fn drain_child_exit_events(descriptor: i32) -> io::Result<()> {
+fn drain_child_exit_events(descriptor: i32) -> io::Result<bool> {
+    let mut stop = false;
     loop {
         let mut event = MaybeUninit::<libc::signalfd_siginfo>::uninit();
         // SAFETY: event points to writable storage of exactly the supplied size.
@@ -490,15 +496,17 @@ fn drain_child_exit_events(descriptor: i32) -> io::Result<()> {
                 std::mem::size_of::<libc::signalfd_siginfo>(),
             )
         };
-        if result > 0 {
+        if result == std::mem::size_of::<libc::signalfd_siginfo>() as isize {
+            // SAFETY: read initialized the complete signalfd event.
+            stop |= unsafe { event.assume_init() }.ssi_signo == libc::SIGTERM as u32;
             continue;
         }
         if result == 0 {
-            return Ok(());
+            return Ok(stop);
         }
         let error = io::Error::last_os_error();
         if error.kind() == io::ErrorKind::WouldBlock {
-            return Ok(());
+            return Ok(stop);
         }
         if error.kind() != io::ErrorKind::Interrupted {
             return Err(error);
@@ -1135,7 +1143,9 @@ fn unblock_child_exit_signal() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: sigemptyset initialized signals and SIGCHLD is a valid signal.
-    if unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGCHLD) } < 0 {
+    if unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGCHLD) } < 0
+        || unsafe { libc::sigaddset(signals.as_mut_ptr(), libc::SIGTERM) } < 0
+    {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: signals was initialized above and the call changes only this thread's mask.
@@ -1612,7 +1622,10 @@ Recommended applications:\n\
                 .expect("SIGCHLD should wake poll"),
             SupervisorEvent::ChildExited
         );
-        drain_child_exit_events(child_events.as_raw_fd()).expect("signal event should drain");
+        assert!(!drain_child_exit_events(child_events.as_raw_fd()).unwrap());
+        // A desktop reset must wake the same event loop and run descendant cleanup.
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert!(drain_child_exit_events(child_events.as_raw_fd()).unwrap());
 
         // SAFETY: enabling child-subreaper status makes this supervisor test receive
         // the deliberately orphaned grandchild exactly as PID 1 does in a Workspace.

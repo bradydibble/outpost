@@ -852,6 +852,13 @@ pub fn shell_stylesheet() -> String {
          .outpost-status-title {{ color: {}; font-size: 14px; font-weight: 700; }}\n\
          .outpost-status-surface .outpost-panel-subtitle {{ font-size: 10px; }}\n\
          .outpost-status-value {{ color: {}; font-size: 20px; font-weight: 650; }}\n\
+         checkbutton.outpost-screensaver-check {{ min-width: 0; min-height: 0; padding: 6px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.55); background: rgba(10, 20, 20, 0.82); color: #fffaf4; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28); }}\n\
+         checkbutton.outpost-screensaver-check check {{ min-width: 16px; min-height: 16px; margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; box-shadow: none; color: inherit; -gtk-icon-size: 14px; }}\n\
+         checkbutton.outpost-screensaver-check:checked {{ background: #f7af47; border-color: #f7af47; color: #17130e; }}\n\
+         checkbutton.outpost-screensaver-check:hover {{ border-color: #f7af47; box-shadow: 0 0 0 2px rgba(247, 175, 71, 0.22); }}\n\
+         checkbutton.outpost-screensaver-check:disabled {{ opacity: 0.4; }}\n\
+         button.outpost-system-settings-close {{ min-width: 32px; min-height: 32px; padding: 0; border: none; background: transparent; box-shadow: none; border-radius: 8px; opacity: 0.72; }}\n\
+         button.outpost-system-settings-close:hover, button.outpost-system-settings-close:focus-visible {{ background: rgba(127, 127, 127, 0.14); opacity: 1; }}\n\
          .outpost-status-action, button.outpost-setting-action {{ min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.17); box-shadow: none; }}\n\
          .outpost-status-secondary {{ min-height: 28px; padding: 0 9px; font-size: 11px; }}\n\
          .outpost-status-action:hover, button.outpost-setting-action:hover {{ background: rgba(247, 175, 71, 0.14); border-color: rgba(247, 175, 71, 0.58); }}\n\
@@ -1230,6 +1237,36 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-settings-panel switch:not(:checked) {{ background: alpha({text}, 0.17); }}
         .outpost-settings-panel switch:not(:checked) slider {{ background: {text}; }}
         .outpost-settings-panel switch:checked slider {{ background: {canvas}; }}
+        .outpost-system-settings-window .outpost-panel-title {{ font-size: 18px; }}
+        .outpost-system-settings-window .outpost-panel-content {{ padding-top: 12px; border-spacing: 10px; }}
+        .outpost-system-settings-window .outpost-nav-row {{ min-height: 34px; }}
+        .outpost-display-preview, .outpost-display-group, .outpost-display-advanced {{ background: alpha({text}, 0.025); border: 1px solid alpha({muted}, 0.25); border-radius: 9px; }}
+        .outpost-display-preview {{ padding: 12px 16px 8px; }}
+        .outpost-display-monitor {{ background: {canvas}; border: 2px solid alpha({muted}, 0.55); border-radius: 6px; padding: 2px; }}
+        .outpost-display-monitor.selected {{ border-color: {accent}; }}
+        .outpost-display-number {{ color: white; font-size: 24px; font-weight: 700; text-shadow: 0 1px 5px black; }}
+        .outpost-display-stand {{ min-width: 28px; min-height: 6px; background: alpha({accent}, 0.6); border-radius: 0 0 4px 4px; }}
+        .outpost-display-primary {{ color: {text}; background: alpha({accent}, 0.24); border-radius: 9px; padding: 2px 9px; font-size: 11px; }}
+        .outpost-display-label {{ font-size: 13px; font-weight: 400; }}
+        .outpost-display-row {{ padding: 3px 14px; min-height: 26px; }}
+        .outpost-display-row + .outpost-display-row {{ border-top: 1px solid alpha({muted}, 0.18); }}
+        .outpost-display-page dropdown > button, .outpost-display-page spinbutton {{ color: {text}; background: alpha({text}, 0.035); border: 1px solid alpha({muted}, 0.30); border-radius: 7px; min-height: 26px; padding: 0 9px; box-shadow: none; }}
+        .outpost-display-page dropdown > button:hover {{ background: alpha({text}, 0.08); }}
+        .outpost-display-page dropdown:focus-within > button {{ outline: 2px solid {accent}; outline-offset: 1px; }}
+        .outpost-display-page dropdown popover contents {{ background: {surface}; color: {text}; border: 1px solid alpha({muted}, 0.3); }}
+        .outpost-display-page .outpost-setting-row {{ min-height: 0; padding: 10px 14px; border-radius: 9px; border-color: alpha({muted}, 0.25); }}
+        .outpost-display-page .outpost-setting-row .outpost-card-title {{ font-size: 13px; font-weight: 400; }}
+        .outpost-display-page .outpost-segmented button {{ min-width: 60px; min-height: 26px; padding: 0 12px; font-size: 12px; }}
+        .outpost-display-page .outpost-segmented button:checked {{ background: linear-gradient(alpha({accent}, 0.65), alpha({accent}, 0.4)); color: {text}; }}
+        .outpost-display-advanced {{ padding: 10px 14px; }}
+        button.outpost-display-disclosure, button.outpost-display-disclosure:checked {{ min-width: 0; padding: 0; border: none; background: transparent; box-shadow: none; }}
+        button.outpost-display-disclosure:focus-visible {{ outline: 2px solid {accent}; outline-offset: 4px; }}
+        .outpost-display-advanced > box {{ margin-top: 12px; }}
+        .outpost-display-footer {{ margin-top: 8px; padding-top: 8px; border-top: 1px solid alpha({muted}, 0.25); }}
+        .outpost-display-page button.outpost-setting-action {{ min-height: 28px; min-width: 0; padding: 2px 14px; font-size: 12px; }}
+        .outpost-display-page button.outpost-setting-action.flat {{ background: transparent; border-color: transparent; box-shadow: none; }}
+        .outpost-display-page button.suggested-action {{ background: linear-gradient(alpha({accent}, 0.65), alpha({accent}, 0.4)); color: {text}; border-color: alpha({accent}, 0.6); }}
+        .outpost-display-page button.suggested-action:disabled {{ background: alpha({accent}, 0.12); color: alpha({text}, 0.45); border-color: alpha({muted}, 0.22); }}
         .outpost-setting-row {{ background: alpha({text}, 0.025); border-color: alpha({muted}, 0.13); }}
         .outpost-files-list, columnview.outpost-files-column-view, columnview.outpost-files-column-view listview {{ background: transparent; }}
         .outpost-files-toolbar, .outpost-files-footer {{ background: alpha({text}, 0.018); }}

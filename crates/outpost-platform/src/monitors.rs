@@ -57,7 +57,7 @@ impl Screen {
             && (1..=16384).contains(&s.mode.0)
             && (1..=16384).contains(&s.mode.1)
             && (1..=1000).contains(&s.mode.2)
-            && (100..=300).contains(&s.zoom)
+            && (100..=750).contains(&s.zoom)
             && matches!(s.rotation, 0 | 90 | 180 | 270)
             && (-16384..=16384).contains(&s.x)
             && (-16384..=16384).contains(&s.y))
@@ -84,7 +84,7 @@ pub fn normalize(screens: &mut [Screen]) -> Result<(i32, i32), &'static str> {
         height = height.max(s.y + h);
     }
     if width > 16384 || height > 16384 || i64::from(width) * i64::from(height) > 33554432 {
-        return Err("Desktop too large. Increase display zoom or lower the resolution.");
+        return Err("Desktop too large. Increase display scale or lower the resolution.");
     }
     let mut edges = vec![Vec::new(); screens.len()];
     for (i, a) in screens.iter().enumerate() {
@@ -115,6 +115,104 @@ pub fn normalize(screens: &mut [Screen]) -> Result<(i32, i32), &'static str> {
     Ok((width, height))
 }
 
+/// Fold the retired session multiplier into absolute monitor scales. Reconnect
+/// shared edges after rounding so fractional percentages cannot create gaps.
+pub fn merge_legacy_scale(screens: &[Screen], percent: u16) -> Result<Vec<Screen>, &'static str> {
+    if !(100..=250).contains(&percent) {
+        return Err("Invalid legacy desktop scale.");
+    }
+    let mut original = screens.to_vec();
+    normalize(&mut original)?;
+    let scaled = |n: i32| (f64::from(n) * 100. / f64::from(percent)).round() as i32;
+    let mut result = original.clone();
+    for s in &mut result {
+        s.zoom = ((u32::from(s.zoom) * u32::from(percent) + 50) / 100).clamp(100, 750) as u16;
+        s.x = scaled(s.x);
+        s.y = scaled(s.y);
+    }
+    let mut placed = BTreeSet::from([0]);
+    while placed.len() < result.len() {
+        let mut progress = false;
+        for i in placed.clone() {
+            let a = &original[i];
+            let (aw, ah) = a.extent();
+            for j in 0..result.len() {
+                if placed.contains(&j) {
+                    continue;
+                }
+                let b = &original[j];
+                let (bw, bh) = b.extent();
+                let overlap_x = a.x.max(b.x) < (a.x + aw).min(b.x + bw);
+                let overlap_y = a.y.max(b.y) < (a.y + ah).min(b.y + bh);
+                let (w, h) = result[j].extent();
+                let parent = &result[i];
+                let (pw, ph) = parent.extent();
+                let horizontal = overlap_y && (a.x + aw == b.x || b.x + bw == a.x);
+                let vertical = overlap_x && (a.y + ah == b.y || b.y + bh == a.y);
+                if !horizontal && !vertical {
+                    continue;
+                }
+                let x = if horizontal {
+                    if a.x + aw == b.x {
+                        parent.x + pw
+                    } else {
+                        parent.x - w
+                    }
+                } else {
+                    scaled(b.x)
+                };
+                let y = if vertical {
+                    if a.y + ah == b.y {
+                        parent.y + ph
+                    } else {
+                        parent.y - h
+                    }
+                } else {
+                    scaled(b.y)
+                };
+                let mut position = None;
+                // Only rounding corrections are needed; preserve the arrangement.
+                for delta in (0..=64).flat_map(|n| [n, -n]) {
+                    let (x, y) = if horizontal {
+                        (x, y + delta)
+                    } else {
+                        (x + delta, y)
+                    };
+                    let touches = if horizontal {
+                        y.max(parent.y) < (y + h).min(parent.y + ph)
+                    } else {
+                        x.max(parent.x) < (x + w).min(parent.x + pw)
+                    };
+                    if touches
+                        && placed.iter().all(|&k| {
+                            let other = &result[k];
+                            let (ow, oh) = other.extent();
+                            x >= other.x + ow
+                                || x + w <= other.x
+                                || y >= other.y + oh
+                                || y + h <= other.y
+                        })
+                    {
+                        position = Some((x, y));
+                        break;
+                    }
+                }
+                if let Some((x, y)) = position {
+                    result[j].x = x;
+                    result[j].y = y;
+                    placed.insert(j);
+                    progress = true;
+                }
+            }
+        }
+        if !progress {
+            return Err("Saved display arrangement could not be rescaled safely.");
+        }
+    }
+    normalize(&mut result)?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,4 +237,33 @@ mod tests {
         assert!(Screen::parse("DP-1,3840,2160,30,90,0,0,0").is_none());
         assert!(normalize(&mut [Screen::parse("DP-1,8192,8192,60,0,100,0,0").unwrap()]).is_err());
     }
+}
+
+#[test]
+fn legacy_zoom_becomes_one_absolute_scale_with_connected_edges() {
+    for layout in [
+        vec!["A,1920,1080,60,0,125,0,0", "B,1920,1080,60,0,125,1536,0"],
+        vec!["A,1920,1080,60,0,125,0,0", "B,1920,1080,60,0,125,0,864"],
+        vec!["A,1920,1080,60,0,100,0,0", "B,2560,1440,60,0,125,1920,200"],
+    ] {
+        let old: Vec<_> = layout
+            .into_iter()
+            .map(|s| Screen::parse(s).unwrap())
+            .collect();
+        let mut new = merge_legacy_scale(&old, 125).unwrap();
+        assert_eq!(
+            new[0].zoom,
+            (u32::from(old[0].zoom) * 125 + 50) as u16 / 100
+        );
+        assert!(normalize(&mut new).is_ok());
+        assert_eq!(
+            new.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            old.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        assert_eq!(merge_legacy_scale(&old, 100).unwrap(), old);
+    }
+    let old = [Screen::parse("A,1920,1080,60,0,300,0,0").unwrap()];
+    assert_eq!(merge_legacy_scale(&old, 250).unwrap()[0].zoom, 750);
+    assert!(merge_legacy_scale(&old, 0).is_err());
+    assert!(merge_legacy_scale(&old, 251).is_err());
 }
