@@ -87,19 +87,23 @@ impl Controls {
                     }
                 })
                 .collect();
-            if list.is_empty() {
-                labels.push("No device available".into());
-            }
+            // DropDown auto-selects row zero even for INVALID_LIST_POSITION.
+            // Keep every actual device selectable when there is no default.
+            let selected = list.iter().position(|d| d.current).unwrap_or_else(|| {
+                labels.push(
+                    if list.is_empty() {
+                        "No device available"
+                    } else {
+                        "Choose a device"
+                    }
+                    .into(),
+                );
+                list.len()
+            });
             choice.set_model(Some(&gtk::StringList::new(
                 &labels.iter().map(String::as_str).collect::<Vec<_>>(),
             )));
-            choice.set_selected(if list.is_empty() {
-                0
-            } else {
-                list.iter()
-                    .position(|d| d.current)
-                    .map_or(gtk::INVALID_LIST_POSITION, |i| i as u32)
-            });
+            choice.set_selected(selected as u32);
             choice.set_sensitive(!list.is_empty());
         }
         self.devices.replace(devices);

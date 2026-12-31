@@ -772,6 +772,15 @@ mod tests {
         settle();
         assert_eq!(selectors[0].selected(), 0);
         assert_eq!(selectors[1].selected(), 0);
+        fs::write(directory.join("devices"), initial.replace("* 32.", "32.")).unwrap();
+        fs::write(directory.join("after-32"), initial).unwrap();
+        refresh();
+        settle();
+        assert_eq!(selectors[1].selected(), 2);
+        selectors[1].set_selected(0);
+        settle();
+        assert!(commands().contains("wpctl set-default 32"));
+        assert_eq!(selectors[1].selected(), 0);
         assert_eq!(volume.value(), 42.0);
         volume.set_value(20.0);
         volume.set_value(30.0);
