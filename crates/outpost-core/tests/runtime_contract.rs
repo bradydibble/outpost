@@ -55,6 +55,21 @@ fn dynamic_overview_layout_preserves_complete_workspace_aspect_ratio() {
     );
 }
 
+// 1280x800 at 150 percent, 1920x1200 at 175 percent, 1920x1080 at 175 percent, 1280x800.
+#[test]
+fn captions_of_the_overview_stay_above_the_footer() {
+    for (width, height) in [(853, 533), (1097, 686), (1097, 617), (1280, 800)] {
+        for count in 1..=12 {
+            for view in overview_viewports(Rect::new(0, 0, width, height), count) {
+                assert!(
+                    view.bottom() + 28 <= height - 84,
+                    "{width}x{height}, {count} Workspaces: {view:?}"
+                );
+            }
+        }
+    }
+}
+
 fn window(id: u64) -> WindowId {
     WindowId(id)
 }
