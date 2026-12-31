@@ -12,6 +12,7 @@ mod surface_input;
 #[cfg(test)]
 use smithay::desktop::WindowSurfaceType;
 mod touch;
+mod window_sizes;
 use desktop_gpu::{DesktopBackend, DesktopGpu};
 use outpost_platform::shortcuts::{
     Action as ShortcutAction, Binding as ShortcutBinding, Shortcuts,
@@ -814,6 +815,7 @@ struct Preferences {
     workspace_appearances: Vec<Option<AppearanceMode>>,
     workspace_rails: Vec<(RailEdge, i32)>,
     workspace_rail_labels: Vec<bool>,
+    workspace_window_sizes: Vec<window_sizes::WindowSizes>,
     overview_background: String,
     application_scale_percent: u16,
     reduced_motion: bool,
@@ -856,6 +858,7 @@ impl Default for Preferences {
             workspace_appearances: vec![None],
             workspace_rails: vec![(RailEdge::Bottom, outpost_tokens::RAIL_WIDTH)],
             workspace_rail_labels: vec![false],
+            workspace_window_sizes: vec![window_sizes::WindowSizes::default()],
             overview_background: "aurora-fold".to_owned(),
             application_scale_percent: DEFAULT_APPLICATION_SCALE_PERCENT,
             reduced_motion: false,
@@ -1299,6 +1302,17 @@ impl Preferences {
                 index + 1,
                 if self.workspace_rail_labels.get(index).copied().unwrap_or(false) { "labels" } else { "icons" }
             ));
+            if let Some(sizes) = self.workspace_window_sizes.get(index) {
+                for (app, (width, height)) in sizes.entries() {
+                    contents.push_str(&format!(
+                        "workspace.{}.window-size.{}={},{}\n",
+                        index + 1,
+                        encode_hex_text(app),
+                        width,
+                        height
+                    ));
+                }
+            }
             if let Some(mode) = self.workspace_appearances.get(index).copied().flatten() {
                 contents.push_str(&format!(
                     "workspace.{}.appearance={}\n",
@@ -1370,6 +1384,8 @@ impl Preferences {
         self.workspace_rails
             .resize(count, (RailEdge::Bottom, outpost_tokens::RAIL_WIDTH));
         self.workspace_rail_labels.resize(count, false);
+        self.workspace_window_sizes
+            .resize_with(count, Default::default);
         self.workspace_profiles
             .resize(count, WorkspaceProfile::HostAccess);
         while self.workspace_names.len() < count {
@@ -1401,6 +1417,8 @@ impl Preferences {
         self.workspace_rails
             .resize(count, (RailEdge::Bottom, outpost_tokens::RAIL_WIDTH));
         self.workspace_rail_labels.resize(count, false);
+        self.workspace_window_sizes
+            .resize_with(count, Default::default);
         self.workspace_profiles
             .resize(count, WorkspaceProfile::HostAccess);
         self.workspace_names.truncate(count);
@@ -1438,6 +1456,15 @@ impl Preferences {
             return;
         };
         self.ensure_workspace_count(index + 1);
+        if let Some(app) = field.strip_prefix("window-size.") {
+            if let Some(app) = decode_hex_text(app, window_sizes::MAX_APP_ID_BYTES)
+                && let Some((width, height)) = value.split_once(',')
+                && let (Ok(width), Ok(height)) = (width.parse(), height.parse())
+            {
+                self.workspace_window_sizes[index].insert(&app, (width, height));
+            }
+            return;
+        }
         match field {
             "rail-items" => match value {
                 "labels" => self.workspace_rail_labels[index] = true,
@@ -6703,7 +6730,33 @@ impl State {
                 self.pointer_location.y,
             ));
         let work_area = self.workspace_models[workspace].work_at(point);
-        let default = default_floating_rect(work_area);
+        let (app_id, preferred, min, max) = with_states(surface.wl_surface(), |states| {
+            let app = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|data| data.lock().ok())
+                .and_then(|data| data.app_id.clone())
+                .unwrap_or_default();
+            let cached = *states.cached_state.get::<SurfaceCachedState>().current();
+            (
+                app,
+                cached.geometry.map(|rect| (rect.size.w, rect.size.h)),
+                (cached.min_size.w, cached.min_size.h),
+                (cached.max_size.w, cached.max_size.h),
+            )
+        });
+        let default = if self.workspace_models[workspace].layout_mode() == LayoutMode::Floating {
+            window_sizes::initial_rect(
+                work_area,
+                &app_id,
+                self.preferences.workspace_window_sizes[workspace].get(&app_id),
+                preferred,
+                min,
+                max,
+            )
+        } else {
+            default_floating_rect(work_area)
+        };
         let floating = exact_toplevel_size(surface.wl_surface())
             .map(|size| centered_fixed_geometry(default, size, work_area))
             .unwrap_or(default);
@@ -8899,6 +8952,7 @@ impl State {
         self.preferences.active_workspaces[workspace] = false;
         if self.preferences.workspace_profiles[workspace] != WorkspaceProfile::HostAccess {
             self.preferences.workspace_shares[workspace].clear();
+            self.preferences.workspace_window_sizes[workspace] = Default::default();
         }
         self.persist_preferences();
         self.overview_context_menu = None;
@@ -9388,6 +9442,43 @@ impl State {
     }
 
     fn finish_interactive_action(&mut self) {
+        if let Some(InteractiveAction::Resize {
+            workspace,
+            window,
+            geometry,
+            ..
+        }) = self.interactive_action
+        {
+            // Save once on release, not on every motion or a later close. Window
+            // state transitions and monitor changes cannot overwrite this size.
+            let app = self
+                .surfaces
+                .iter()
+                .find(|record| {
+                    record.workspace == workspace && record.role == SurfaceRole::Client(window)
+                })
+                .filter(|record| exact_toplevel_size(&record.surface).is_none())
+                .and_then(|record| {
+                    with_states(&record.surface, |states| {
+                        states
+                            .data_map
+                            .get::<XdgToplevelSurfaceData>()
+                            .and_then(|data| data.lock().ok())
+                            .and_then(|data| data.app_id.clone())
+                    })
+                });
+            if let Some(app) = app
+                && self.preferences.workspace_window_sizes[workspace].remember_resize(
+                    &app,
+                    geometry,
+                    &self.workspace_models[workspace],
+                    window,
+                )
+            {
+                self.persist_preferences();
+            }
+            return;
+        }
         let Some(InteractiveAction::Move {
             workspace,
             window,
@@ -10337,6 +10428,7 @@ impl State {
                 }
                 if self.compositor_resize_intercepted {
                     self.update_interactive_action();
+                    self.finish_interactive_action();
                     self.interactive_action = None;
                     self.clear_snap_preview();
                     self.pressed_serial = None;
@@ -18274,6 +18366,7 @@ mod tests {
             workspace_appearances: vec![None; 3],
             workspace_rails: vec![(RailEdge::Left, 56); 3],
             workspace_rail_labels: vec![true, false, true],
+            workspace_window_sizes: vec![window_sizes::WindowSizes::default(); 3],
             workspace_backgrounds: vec![
                 "aurora-fold".to_owned(),
                 "ember-reach".to_owned(),
@@ -19353,6 +19446,38 @@ mod tests {
             );
             assert_eq!(panel.clamp_within(work), panel);
         }
+    }
+
+    #[test]
+    fn window_size_preferences_roundtrip_per_workspace_without_window_states() {
+        let mut preferences = Preferences::default();
+        preferences.ensure_workspace_count(2);
+        preferences.workspace_window_sizes[0].insert("org.mozilla.firefox", (1200, 800));
+        preferences.workspace_window_sizes[1].insert("org.mozilla.firefox", (900, 650));
+        let restored = Preferences::parse(&preferences.serialize());
+        assert_eq!(
+            restored.workspace_window_sizes,
+            preferences.workspace_window_sizes
+        );
+        assert_eq!(
+            restored.workspace_window_sizes[0].get("org.mozilla.firefox"),
+            Some((1200, 800))
+        );
+        assert_eq!(
+            restored.workspace_window_sizes[1].get("org.mozilla.firefox"),
+            Some((900, 650))
+        );
+        let malformed = Preferences::parse(
+            "workspace.1.window-size.66697265666f78=oops,600\nworkspace.1.window-size.66697265666f78=-50,900\nworkspace.1.window-size.nothex=800,600\n",
+        );
+        assert_eq!(malformed.workspace_window_sizes[0].entries().count(), 0);
+        preferences.set_workspace_count(1);
+        preferences.ensure_workspace_count(2);
+        assert!(
+            preferences.workspace_window_sizes[1]
+                .get("org.mozilla.firefox")
+                .is_none()
+        );
     }
 
     #[test]

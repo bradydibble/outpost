@@ -117,6 +117,17 @@ Workspace framebuffer includes any occluding window, while rendering an
 isolated window would create a second application-preview path and additional
 work. Exact activation remains deterministic and inexpensive.
 
+Normal window sizing is per application identity and per Workspace. A completed
+user resize stores logical width/height through the existing preferences file;
+normal-size memory never stores position, title, minimized/maximized/fullscreen
+state, or snapped geometry. New floating windows use saved dimensions first,
+then initial client geometry when supplied, then application defaults (larger
+for recognized browsers). Client size constraints and the current monitor's
+usable area bound the result. Fixed-size clients, parented dialogs, tiling and
+explicit client fullscreen requests retain their existing handling. Each
+Workspace has a bounded 256-application table; disposable Workspace teardown
+clears its table. Focus, close, snap, and monitor changes do not rewrite it.
+
 Every Workspace also owns one containerized isolation domain. Every application
 and descendant process launched in that Workspace executes inside that domain.
 The compositor, shell, session, and narrow privileged brokers remain outside

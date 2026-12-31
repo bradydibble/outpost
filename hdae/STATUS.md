@@ -1,3 +1,38 @@
+# Per-Workspace normal window sizes
+
+Owner approved remembering normal dimensions per application and Workspace,
+without restoring maximized/minimized/fullscreen/snapped state. Implemented as
+bounded maintenance on `fix/rail-stability-and-labels`; no publication or
+installed-session deployment is authorized. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; reload it and this checkpoint after
+any context shift.
+
+The compositor records logical width/height once after an actual user resize,
+through both client-requested and compositor-border resize release paths. It
+requires a normal, visible, floating, non-fullscreen, resizable window and a
+bounded application identity. Closing, moving, maximizing, snapping, fullscreen,
+or changing monitors does not overwrite saved dimensions. New floating windows
+prefer saved dimensions, then initial client geometry when available, then a
+larger browser default (80% width / 85% height, capped at 1440x960) or the existing
+912x600 general default. All sizes obey current work-area bounds and client
+limits. Fixed-size clients, parented dialogs, tiling and explicit app fullscreen
+requests retain their existing handling; no window state is persisted.
+
+Preferences use one bounded 256-app table per Workspace, with encoded app IDs
+and dimensions only. Disposable Workspace teardown clears its table. Old
+preferences migrate naturally to empty tables; invalid sizes/IDs are ignored.
+
+Verification: all 328 compositor tests passed on Rocky ARM64 (15 existing
+optional tests ignored), including five new regressions for defaults, preferred
+size precedence, monitor/client bounds, state exclusions, bounded storage and
+per-Workspace preference round trips. Strict all-target compositor Clippy and
+formatting pass. VM logs: `/tmp/window-size-tests.log`,
+`/tmp/window-sizing-full.log`, `/tmp/window-sizing-clippy.log`.
+No live browser/terminal session was redeployed or visually qualified in this
+step. Next: owner reviews and authorizes publication/deployment.
+
+---
+
 # Overview rail logo accent
 
 Owner requested the Outpost logo's gentle yellow glow on the Overview button's
