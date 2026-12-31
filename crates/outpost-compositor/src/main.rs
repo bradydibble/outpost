@@ -4198,6 +4198,7 @@ mod headless;
 mod idle;
 mod idle_integration;
 mod native_shell;
+mod runtime_owner;
 mod workspace_creation;
 use native_shell::NativeShell;
 
@@ -8214,7 +8215,7 @@ impl State {
         });
         if !output_damage.is_empty() || self.output.has_pending_damage() {
             let output_render_started = Instant::now();
-            let native_surfaces = if self.native_shell_visible() {
+            let native_surfaces = if self.native_shell_drawn() {
                 self.native_shell.surfaces()
             } else {
                 Vec::new()
@@ -8378,7 +8379,7 @@ impl State {
                 self.metrics.frame_callbacks += send_frames(&popup.surface, elapsed) as u64;
             }
         }
-        if self.native_shell_visible() {
+        if self.native_shell_drawn() {
             for (surface, _) in self.native_shell.surfaces() {
                 self.metrics.frame_callbacks += send_frames(&surface, elapsed) as u64;
             }
@@ -11963,6 +11964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|_| "outpost_compositor=info,smithay=warn".into()),
         )
         .init();
+    let _runtime_owner = runtime_owner::acquire(&outpost_tokens::runtime_dir())?;
     let _ = std::fs::remove_file(outpost_tokens::runtime_path("outpost-overview-ready"));
     let _ = std::fs::remove_file(outpost_tokens::runtime_path(METRICS_FILE));
     let shell_socket_path = outpost_tokens::runtime_path(SHELL_SOCKET_FILE);

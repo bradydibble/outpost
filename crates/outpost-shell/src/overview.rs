@@ -9,6 +9,8 @@ pub fn present(app: &Application) {
         .default_width(540)
         .default_height(64)
         .build();
+    // These are persistent desktop controls, not dismissible application windows.
+    window.connect_close_request(|_| glib::Propagation::Stop);
     window.add_css_class("outpost-overview-window");
     let footer = GtkBox::new(Orientation::Horizontal, 4);
     footer.add_css_class("outpost-overview-footer");
@@ -78,6 +80,8 @@ fn present_status(app: &Application) {
         .default_width(196)
         .default_height(44)
         .build();
+    // These are persistent desktop controls, not dismissible application windows.
+    window.connect_close_request(|_| glib::Propagation::Stop);
     window.add_css_class("outpost-overview-window");
     let row = GtkBox::new(Orientation::Horizontal, 6);
     let (battery, show_battery) = battery_panel();
@@ -566,6 +570,11 @@ pub(crate) mod tests {
             footer.height() <= 64,
             "footer must fit its compositor allocation"
         );
+        footer.close();
+        assert!(
+            footer.is_visible(),
+            "closing a desktop control must not remove the footer"
+        );
         capture(&footer, "footer");
         // Fullscreen gives the private input driver a known (0,0) surface origin.
         footer.fullscreen();
@@ -678,10 +687,21 @@ pub(crate) mod tests {
                 .iter()
                 .any(|w| w.title().as_deref() == Some("Power and session"))
         );
+        let recorded = commands.lock().unwrap().clone();
+        let actions: Vec<_> = recorded
+            .iter()
+            .filter(|command| !command.starts_with("v1 application-notification "))
+            .map(String::as_str)
+            .collect();
         assert_eq!(
-            commands.lock().unwrap().len(),
-            4,
-            "cancel and hover dispatch nothing"
+            actions,
+            [
+                "v1 overview-action new-workspace\n",
+                "v1 system-settings\n",
+                "v1 overview-action lock\n",
+                "v1 overview-action restart\n",
+            ],
+            "cancel and hover dispatch no actions"
         );
         for w in app.windows() {
             w.close();
