@@ -813,6 +813,7 @@ struct Preferences {
     workspace_backgrounds: Vec<String>,
     workspace_appearances: Vec<Option<AppearanceMode>>,
     workspace_rails: Vec<(RailEdge, i32)>,
+    workspace_rail_labels: Vec<bool>,
     overview_background: String,
     application_scale_percent: u16,
     reduced_motion: bool,
@@ -854,6 +855,7 @@ impl Default for Preferences {
             workspace_backgrounds: vec!["default".to_owned()],
             workspace_appearances: vec![None],
             workspace_rails: vec![(RailEdge::Bottom, outpost_tokens::RAIL_WIDTH)],
+            workspace_rail_labels: vec![false],
             overview_background: "aurora-fold".to_owned(),
             application_scale_percent: DEFAULT_APPLICATION_SCALE_PERCENT,
             reduced_motion: false,
@@ -1289,11 +1291,13 @@ impl Preferences {
                 .copied()
                 .unwrap_or((RailEdge::Bottom, outpost_tokens::RAIL_WIDTH));
             contents.push_str(&format!(
-                "workspace.{}.rail-edge={}\nworkspace.{}.rail-size={}\n",
+                "workspace.{}.rail-edge={}\nworkspace.{}.rail-size={}\nworkspace.{}.rail-items={}\n",
                 index + 1,
                 edge.label(),
                 index + 1,
-                size
+                size,
+                index + 1,
+                if self.workspace_rail_labels.get(index).copied().unwrap_or(false) { "labels" } else { "icons" }
             ));
             if let Some(mode) = self.workspace_appearances.get(index).copied().flatten() {
                 contents.push_str(&format!(
@@ -1365,6 +1369,7 @@ impl Preferences {
         self.workspace_appearances.resize(count, None);
         self.workspace_rails
             .resize(count, (RailEdge::Bottom, outpost_tokens::RAIL_WIDTH));
+        self.workspace_rail_labels.resize(count, false);
         self.workspace_profiles
             .resize(count, WorkspaceProfile::HostAccess);
         while self.workspace_names.len() < count {
@@ -1395,6 +1400,7 @@ impl Preferences {
         self.workspace_appearances.resize(count, None);
         self.workspace_rails
             .resize(count, (RailEdge::Bottom, outpost_tokens::RAIL_WIDTH));
+        self.workspace_rail_labels.resize(count, false);
         self.workspace_profiles
             .resize(count, WorkspaceProfile::HostAccess);
         self.workspace_names.truncate(count);
@@ -1433,6 +1439,11 @@ impl Preferences {
         };
         self.ensure_workspace_count(index + 1);
         match field {
+            "rail-items" => match value {
+                "labels" => self.workspace_rail_labels[index] = true,
+                "icons" => self.workspace_rail_labels[index] = false,
+                _ => {}
+            },
             "rail-edge" => {
                 if let Some(edge) = RailEdge::parse(value) {
                     self.workspace_rails[index].0 = edge;
@@ -7215,6 +7226,17 @@ impl State {
                     return Ok(());
                 }
                 Err("The requested new-window placement is not available.".to_owned())
+            }
+            ["v1", "rail-items", value] => {
+                let index = requesting_workspace.ok_or("Rail settings require a Workspace.")?;
+                let labels = match *value {
+                    "icons" => false,
+                    "labels" => true,
+                    _ => return Err("Choose Icons or Labeled buttons.".to_owned()),
+                };
+                self.preferences.workspace_rail_labels[index] = labels;
+                self.persist_preferences();
+                Ok(())
             }
             ["v1", "rail-edge", value] | ["v1", "rail-size", value] => {
                 let index = requesting_workspace.ok_or("Rail settings require a Workspace.")?;
@@ -18251,6 +18273,7 @@ mod tests {
             accent: outpost_tokens::Accent::Teal,
             workspace_appearances: vec![None; 3],
             workspace_rails: vec![(RailEdge::Left, 56); 3],
+            workspace_rail_labels: vec![true, false, true],
             workspace_backgrounds: vec![
                 "aurora-fold".to_owned(),
                 "ember-reach".to_owned(),
@@ -19330,6 +19353,24 @@ mod tests {
             );
             assert_eq!(panel.clamp_within(work), panel);
         }
+    }
+
+    #[test]
+    fn rail_item_style_is_scoped_persistent_and_defaults_to_icons() {
+        let mut preferences = Preferences::parse(
+            "workspace-count=3\nworkspace.1.rail-items=labels\nworkspace.2.rail-items=invalid\nworkspace.3.rail-items=icons\n",
+        );
+        assert_eq!(preferences.workspace_rail_labels, vec![true, false, false]);
+        assert_eq!(
+            Preferences::parse(&preferences.serialize()).workspace_rail_labels,
+            preferences.workspace_rail_labels
+        );
+        preferences.set_workspace_count(1);
+        preferences.ensure_workspace_count(4);
+        assert_eq!(
+            preferences.workspace_rail_labels,
+            vec![true, false, false, false]
+        );
     }
 
     #[test]

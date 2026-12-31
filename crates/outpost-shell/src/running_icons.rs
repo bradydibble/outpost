@@ -171,7 +171,7 @@ mod tests {
     #[ignore = "requires a private GTK display and installed Flatpak exports"]
     fn rail_icons_from_installed_exports() {
         gtk::init().unwrap();
-        let list = GtkBox::new(Orientation::Horizontal, 0);
+        let list = rail_strip::RailStrip::new();
         let dir = env::temp_dir().join(format!("outpost-rail-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("windows");
@@ -191,6 +191,8 @@ mod tests {
                     fs::write(&path, format!("v2\n1\t{key}\tfocused\tExample\n")).unwrap();
                     update_running_windows(1, &list, &path, &mut cache);
                     let image = list
+                        .first_child()
+                        .unwrap()
                         .first_child()
                         .unwrap()
                         .first_child()

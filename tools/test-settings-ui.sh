@@ -57,6 +57,7 @@ checked_test rail_settings::tests::native_battery_icon_tracks_capacity_charging_
 checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_state
 checked_test rail_settings::tests::native_running_window_hover_commands_preserve_click_activation
 checked_test rail_settings::tests::native_running_window_focus_updates_without_replacing_buttons
+checked_test rail_settings::tests::native_rail_labels_fit_and_focus_preserves_positions
 checked_test monitors::display_editor_round_trip
 checked_test monitors::native_display_page_review
 for variant in compact standard hidpi; do

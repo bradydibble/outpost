@@ -1,3 +1,49 @@
+# Stable rail order and optional labeled buttons
+
+Owner requested that clicking running-window icons never reorder them, plus an
+optional Windows-style labeled-button mode on horizontal rails that shrinks to
+fit. Bounded maintenance on `fix/rail-stability-and-labels`, based on main
+`59bd1b4`; no push, PR, merge, or installed-session deployment is authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after a context shift.
+
+Cause: the shell consumed compositor stacking order directly. The previous
+opening-order correction existed on `fix/stable-rail-order` (`2fabc08`) but was
+not in main. Commit `8930c65` carries it forward and preserves surviving GTK
+buttons when windows open/close, rather than rebuilding the entire strip.
+
+The display option uses the existing per-Workspace preference/control path:
+Workspace Settings > Running windows > Icons / Labeled buttons. Icons remain
+the default. Labels use window titles, with an unnamed-window fallback. Left
+and right rails hide this option and render only icons, while retaining the
+saved horizontal preference. One native GTK strip divides the space remaining
+after launchers and status controls into equal bounded slots. Labels ellipsize;
+at extreme density the same GTK buttons scale with their native hit targets.
+No focus/title-dependent sizing, polling, preview, or alternate hit-test path.
+
+Evidence on the isolated Rocky ARM64 development VM:
+- Shell: 86 passed, 35 optional GUI tests ignored in the unit run.
+- Compositor: 323 passed, 15 optional tests ignored.
+- Complete `tools/test-settings-ui.sh` passed, including the new native rail
+  regression; that regression is now part of the existing PR/main CI lane.
+- Final rail regression passed again on a private 1280x800 Weston display:
+  stable widget identities/bounds after reversed stacking/focus, preserved
+  survivors on open/close, 40/200-window fit and native pointer picking,
+  all four edges, and icon/label switching. The broader run used 3200x2000.
+- Tokens: 36 tests passed on the host. Strict Shell Clippy and formatting pass.
+- Host full Shell run cannot run the existing D-Bus session-lock test because
+  macOS lacks its service executable; the complete Rocky Shell run passes.
+- The isolated VM has an existing accessibility-bus service permission warning;
+  these are GTK layout/input assertions, not an AT-SPI qualification claim.
+
+VM evidence: `/tmp/rail-shell-final.log`, `/tmp/rail-compositor-tests.log`,
+`/tmp/rail-ui-tests.log`, `/tmp/rail-ui-final.log`, and `/tmp/rail-ui-final/`.
+Host-inspected native captures: `/tmp/rail-labeled-buttons.png` and
+`/tmp/rail-labeled-buttons-crowded.png`. No live laptop/VM session was replaced.
+Next: owner reviews the local implementation; publication remains unrequested.
+
+---
+
 # PR 83 CI repair
 
 Owner authorized repairing the failed/slow checks and pushing the PR branch.

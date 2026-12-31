@@ -837,6 +837,7 @@ pub fn shell_stylesheet() -> String {
          .outpost-clock-format-row {{ margin: 1px 0 4px 0; }}\n\
          .outpost-clock-format-row .outpost-segmented button {{ min-width: 62px; min-height: 26px; font-size: 11px; }}\n\
          .outpost-rail button:hover {{ background: rgba(255, 255, 255, 0.055); }}\n\
+         .outpost-rail button.outpost-labeled-window {{ padding: 0 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.04); }}\n\
          .outpost-rail button.outpost-running-window.minimized {{ opacity: 0.46; }}\n\
          .outpost-rail button.outpost-running-window.minimized:hover {{ opacity: 0.72; }}\n\
          .outpost-rail button:checked {{ background: {}; color: {}; }}\n\

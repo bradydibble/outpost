@@ -37,6 +37,7 @@ mod overview;
 mod panel_state;
 mod printers;
 mod rail_settings;
+mod rail_strip;
 mod running_icons;
 mod session_lock;
 mod shortcuts;
@@ -626,7 +627,7 @@ fn build_ui(application: &Application, workspace: usize) {
     rail.append(settings_button.widget());
     let rail_separator = Separator::new(Orientation::Horizontal);
     rail.append(&rail_separator);
-    let running_windows = GtkBox::new(Orientation::Vertical, 4);
+    let running_windows = rail_strip::RailStrip::new();
     running_windows.add_css_class("outpost-running-windows");
     rail.append(&running_windows);
     watch_running_windows(workspace, &running_windows);
@@ -874,7 +875,7 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
 
 fn update_running_windows(
     workspace: usize,
-    container: &GtkBox,
+    container: &rail_strip::RailStrip,
     path: &Path,
     icons: &mut running_icons::Cache,
 ) {
@@ -897,6 +898,7 @@ fn update_running_windows(
             container.remove(button);
         }
     }
+    let style = rail_settings::running_style(workspace);
     let mut previous: Option<Button> = None;
     for entry in entries {
         let button = if let Some(button) = existing
@@ -931,11 +933,7 @@ fn update_running_windows(
         }
         previous = Some(button.clone());
         button.set_tooltip_text(Some(&entry.title));
-        if let Some(image) = button.child().and_downcast::<Image>() {
-            image.set_icon_name(Some(&entry.icon));
-        }
-        button.add_css_class("outpost-running-window");
-        rail_settings::scale_running_icon(workspace, &button);
+        rail_settings::update_running_button(&button, &entry.icon, &entry.title, style);
         for (class, enabled) in [
             ("minimized", entry.minimized),
             ("window-focused", entry.focused),
@@ -949,7 +947,7 @@ fn update_running_windows(
     }
 }
 
-fn watch_running_windows(workspace: usize, container: &GtkBox) {
+fn watch_running_windows(workspace: usize, container: &rail_strip::RailStrip) {
     let path = window_state_path(workspace);
     let mut icons = running_icons::Cache::default();
     update_running_windows(workspace, container, &path, &mut icons);

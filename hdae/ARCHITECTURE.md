@@ -106,7 +106,13 @@ shared; no additional rendering or preview pipeline is introduced.
 
 The shell's running-window rail is a projection of compositor-owned WindowIds,
 not a process or application grouping. Each visible item activates one exact
-window. Rail items intentionally do not show hover previews: sampling the final
+window. Items retain window-opening order and surviving GTK buttons across
+focus, title, minimize and inventory updates. Horizontal rails optionally show
+window-title buttons; vertical rails always show icons. The per-Workspace
+`rail-items=icons|labels` preference defaults to icons and is retained while the
+rail is vertical. One native GTK strip allocates the space left by launchers
+and status controls, with equal bounded slots, ellipsized labels and proportional
+button scaling at extreme density. Titles and focus never influence slot width. Rail items intentionally do not show hover previews: sampling the final
 Workspace framebuffer includes any occluding window, while rendering an
 isolated window would create a second application-preview path and additional
 work. Exact activation remains deterministic and inexpensive.
