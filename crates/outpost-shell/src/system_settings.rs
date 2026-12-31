@@ -63,7 +63,7 @@ pub fn present(app: &Application) {
     let height = env::var("OUTPOST_SETTINGS_HEIGHT")
         .ok()
         .and_then(|v| v.parse::<i32>().ok())
-        .unwrap_or(700);
+        .unwrap_or(800);
 
     let (panel, select_page) = settings_panel_for(1, true);
     let request =

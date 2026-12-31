@@ -1,3 +1,45 @@
+# Display settings — approved mockup implemented
+
+Owner explicitly approved the Display-page mockup and requested its native
+implementation. This bounded maintenance change stays on
+`fix/screensaver-default-and-random-selection`; no push, PR or deployment is
+authorized by this request.
+
+The page now has a wallpaper monitor diagram, selected-display details,
+supported resolution/refresh choices, named orientation, per-display scale,
+segmented text-size choices and a collapsed Advanced section containing precise
+positioning and session-wide zoom. Reset discards staged monitor changes; Apply
+retains the compositor-owned timed Keep/Revert transaction. The footer remains
+visible while content scrolls. Single-display views omit redundant selection and
+primary buttons. Native widgets and the existing thumbnail decoder/token path
+remain the only rendering paths. Global Settings uses a compact header and
+navigation; its default height is 800, bounded by the existing output-fit logic,
+and the Overview launcher no longer overrides it with 680. Saved manual panel
+sizes remain respected.
+
+Verification on the development VM uses an isolated temporary source checkout,
+a private headless Weston display and a deterministic monitor control socket.
+No installed desktop binary or physical display mode was changed. The native
+checks cover supported mode coupling, invalid-layout rejection, Reset, Keep,
+Revert, remapping, drag-to-arrange, primary changes, Advanced disclosure and
+visible footer controls. Render fixtures cover single and multiple monitors and
+a compact output. The regular settings UI harness includes the new render test.
+
+Fresh results: Linux Shell suite 81 passed / 34 optional GUI tests ignored;
+four focused GTK checks passed (display round trip, display review, global
+output refit, shared row sizing); 35 token tests passed; seven compositor shell
+regressions passed; strict Shell Clippy, formatting and whitespace checks passed.
+The private GTK environment reports an accessibility-bus launch warning; real
+assistive-technology and physical KMS/hotplug qualification were not exercised.
+
+Implementation and this checkpoint are committed together with sign-off.
+Next: owner interactive visual review. VM deployment and publication await a
+separate request.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload fully with its
+reference and project checkpoint after a context shift.
+
+---
+
 # PR #44 — intentional regression reverted
 
 Owner requested reverting mutation 57b8719. The original Workspace creation

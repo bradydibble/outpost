@@ -3529,16 +3529,9 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::clone(&background_items),
         ));
     }
-    let display_page = settings_page(
-        "Display",
-        "Display and interface scaling apply across the session.",
-    );
-    if system {
-        display_page.append(&monitors::panel());
-    }
-    display_page.append(&setting_dropdown_row(
+    let text_size = setting_choice_row(
         "Application text size",
-        "Adjust text in supported applications. Use Desktop zoom to scale the entire interface.",
+        "Text size in supported applications.",
         [
             (
                 APPLICATION_SCALE_LABELS[0],
@@ -3556,8 +3549,23 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
                 application_scale_percent == APPLICATION_SCALE_STEPS[2],
             ),
         ],
-    ));
-    display_page.append(&zoom_setting_row(zoom_percent));
+    );
+    let display_page = if system {
+        monitors::panel(
+            text_size,
+            zoom_setting_row(zoom_percent),
+            background_selection_display(
+                &current_background(&saved, workspace, false),
+                "workspace-background",
+            )
+            .1,
+        )
+    } else {
+        let page = settings_page("Display", "Manage how content appears.");
+        page.append(&text_size);
+        page.append(&zoom_setting_row(zoom_percent));
+        page
+    };
     let input_page = settings_page(
         "Keyboard & Input",
         "Pointer and scrolling choices are saved automatically.",

@@ -2034,11 +2034,6 @@ fn workspace_shell_command(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if workspace == 0 {
-        shell_command
-            .env("OUTPOST_SETTINGS_WIDTH", "1000")
-            .env("OUTPOST_SETTINGS_HEIGHT", "680");
-    }
     configure_gtk_theme(&mut shell_command);
     Ok(shell_command)
 }
