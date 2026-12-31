@@ -202,13 +202,14 @@ pub fn screen_lock_page() -> GtkBox {
     });
     let random_enabled =
         scoped_preference(&saved, 0, "screensaver-random").as_deref() == Some("enabled");
-    let pool = scoped_preference(&saved, 0, "screensaver-pool").unwrap_or_else(|| current.clone());
-    let random = ToggleButton::with_label("Random");
-    random.add_css_class("outpost-setting-action");
-    random.set_halign(Align::Start);
-    random.set_active(random_enabled);
-    page.append(&random);
-    let description = Label::new(Some("Choose one checked screensaver each time it starts."));
+    let pool = if random_enabled {
+        scoped_preference(&saved, 0, "screensaver-pool").unwrap_or_else(|| current.clone())
+    } else {
+        current.clone()
+    };
+    let description = Label::new(Some(
+        "Select one screensaver, or select several for random playback.",
+    ));
     description.add_css_class("outpost-setting-detail");
     description.set_halign(Align::Start);
     description.set_wrap(true);
@@ -221,13 +222,10 @@ pub fn screen_lock_page() -> GtkBox {
     grid.set_homogeneous(true);
     grid.set_column_spacing(8);
     grid.set_row_spacing(8);
-    let selected = Rc::new(std::cell::RefCell::new(Vec::<(String, ToggleButton)>::new()));
-    let checks = Rc::new(std::cell::RefCell::new(Vec::<gtk::CheckButton>::new()));
-    let syncing_checks = Rc::new(std::cell::Cell::new(false));
     for &(id, name) in SAVERS {
         let button = ToggleButton::new();
         button.add_css_class("outpost-background-tile");
-        button.set_active(!random_enabled && current == id);
+        button.set_active(pool.split(',').any(|value| value == id));
         button.set_sensitive(allowed.split(',').any(|v| v == id));
         let content = GtkBox::new(Orientation::Vertical, 6);
         let picture = Picture::for_resource(&format!("/org/resf/outpost/screensavers/{id}.png"));
@@ -239,45 +237,10 @@ pub fn screen_lock_page() -> GtkBox {
         content.append(&picture);
         content.append(&Label::new(Some(name)));
         button.set_child(Some(&content));
-        let all = selected.clone();
-        let random_button = random.clone();
-        let checkboxes = checks.clone();
-        let tile_index = selected.borrow().len();
-        let gallery = page.downgrade();
-        button.connect_clicked(move |button| {
-            if random_button.is_active() {
-                if let Some(check) = checkboxes.borrow().get(tile_index) {
-                    check.set_active(!check.is_active());
-                }
-                button.set_active(false);
-                return;
-            }
-            let control = button.clone();
-            let random_button = random_button.clone();
-            let checkboxes = checkboxes.clone();
-            let all = all.clone();
-            let Some(gallery) = gallery.upgrade() else {
-                return;
-            };
-            settings_command(&gallery, format!("v1 screensaver {id}\n"), move |ok| {
-                if ok {
-                    random_button.set_active(false);
-                    for check in checkboxes.borrow().iter() {
-                        check.set_visible(false);
-                    }
-                    for (other, item) in all.borrow().iter() {
-                        item.set_active(other == id);
-                    }
-                } else {
-                    control.set_active(!control.is_active());
-                }
-            });
-        });
-        selected.borrow_mut().push((id.to_owned(), button.clone()));
         let tile = gtk::Overlay::new();
         tile.set_child(Some(&button));
         let check = gtk::CheckButton::new();
-        check.set_tooltip_text(Some(&format!("Include {name} in Random")));
+        check.set_tooltip_text(Some(&format!("Use {name}")));
         check.set_halign(Align::End);
         check.set_valign(Align::Start);
         check.set_margin_top(10);
@@ -285,14 +248,14 @@ pub fn screen_lock_page() -> GtkBox {
         check.add_css_class("outpost-screensaver-check");
         check.set_active(pool.split(',').any(|value| value == id));
         check.set_sensitive(allowed.split(',').any(|value| value == id));
-        check.set_visible(random_enabled);
+
         // Guard programmatic rollback so rejecting the final deselection does
         // not send another command through the toggled handler.
         let updating = Rc::new(std::cell::Cell::new(false));
         let gallery = page.downgrade();
-        let syncing = syncing_checks.clone();
+        let tile_button = button.downgrade();
         check.connect_toggled(move |check| {
-            if updating.get() || syncing.get() {
+            if updating.get() {
                 return;
             }
             let mode = if check.is_active() {
@@ -302,6 +265,7 @@ pub fn screen_lock_page() -> GtkBox {
             };
             let updating = updating.clone();
             let control = check.clone();
+            let tile_button = tile_button.clone();
             let Some(gallery) = gallery.upgrade() else {
                 return;
             };
@@ -314,52 +278,20 @@ pub fn screen_lock_page() -> GtkBox {
                         control.set_active(!control.is_active());
                         updating.set(false);
                     }
+                    if let Some(button) = tile_button.upgrade() {
+                        button.set_active(control.is_active());
+                    }
                 },
             );
         });
-        checks.borrow_mut().push(check.clone());
+        let checkbox = check.clone();
+        button.connect_clicked(move |button| {
+            checkbox.set_active(!checkbox.is_active());
+            button.set_active(checkbox.is_active());
+        });
         tile.add_overlay(&check);
         grid.insert(&tile, -1);
     }
-    let gallery = page.downgrade();
-    random.connect_clicked(move |random| {
-        let mode = if random.is_active() {
-            "enabled"
-        } else {
-            "disabled"
-        };
-        let control = random.clone();
-        let selected = selected.clone();
-        let checks = checks.clone();
-        let syncing_checks = syncing_checks.clone();
-        let Some(gallery) = gallery.upgrade() else {
-            return;
-        };
-        settings_command(
-            &gallery,
-            format!("v1 screensaver-random {mode}\n"),
-            move |ok| {
-                if ok {
-                    let saved = fs::read_to_string(preferences_path()).unwrap_or_default();
-                    let current = scoped_preference(&saved, 0, "screensaver")
-                        .unwrap_or_else(|| "orbit-garden".into());
-                    for (id, button) in selected.borrow().iter() {
-                        button.set_active(!control.is_active() && *id == current);
-                    }
-                    let pool = scoped_preference(&saved, 0, "screensaver-pool")
-                        .unwrap_or_else(|| current.clone());
-                    syncing_checks.set(true);
-                    for ((id, _), check) in selected.borrow().iter().zip(checks.borrow().iter()) {
-                        check.set_active(pool.split(',').any(|value| value == id));
-                        check.set_visible(control.is_active());
-                    }
-                    syncing_checks.set(false);
-                } else {
-                    control.set_active(!control.is_active());
-                }
-            },
-        );
-    });
     page.append(&grid);
     let preview = Button::with_label("Preview screensaver");
     preview.add_css_class("outpost-setting-action");
@@ -691,7 +623,7 @@ mod tests {
         assert_eq!(checks.iter().filter(|c| c.is_active()).count(), 1);
         for check in &checks {
             assert!(check.parent().unwrap().is::<gtk::Overlay>());
-            assert!(!check.is_visible());
+            assert!(check.is_visible());
         }
         let tiles = descendants(page.upcast_ref())
             .into_iter()
@@ -702,14 +634,10 @@ mod tests {
         settle();
         assert!(tiles[0].is_active());
         assert!(!tiles[2].is_active());
-        let random = descendants(page.upcast_ref())
-            .into_iter()
-            .filter_map(|w| w.downcast::<ToggleButton>().ok())
-            .find(|b| b.label().as_deref() == Some("Random"))
-            .unwrap();
-        random.emit_clicked();
+        checks[0].set_active(false);
         settle();
-        assert!(!random.is_active());
+        assert!(checks[0].is_active());
+        assert!(tiles[0].is_active());
         let separate = descendants(page.upcast_ref())
             .into_iter()
             .filter_map(|w| w.downcast::<ToggleButton>().ok())
@@ -725,8 +653,8 @@ mod tests {
                 "v1 scroll-speed fast\n",
                 "v1 scroll-speed fast\n",
                 "v1 natural-scroll disabled\n",
-                "v1 screensaver outpost-tide\n",
-                "v1 screensaver-random enabled\n",
+                "v1 screensaver-random-include outpost-tide enabled\n",
+                "v1 screensaver-random-include orbit-garden disabled\n",
                 "v1 screensaver-layout separate\n"
             ]
         );

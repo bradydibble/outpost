@@ -1123,6 +1123,40 @@ impl Preferences {
         preferences
     }
 
+    fn set_screensaver_included(
+        &mut self,
+        kind: ScreensaverKind,
+        enabled: bool,
+        policy: &MachinePolicy,
+    ) -> Result<(), String> {
+        if !policy.screensaver_allowed(kind) {
+            return Err("That screensaver is disabled by administrator policy.".into());
+        }
+        let mut pool: BTreeSet<_> = if self.screensaver_random {
+            self.screensaver_pool
+                .iter()
+                .copied()
+                .filter(|kind| policy.screensaver_allowed(*kind))
+                .collect()
+        } else {
+            [self.choose_screensaver(policy, 0)].into_iter().collect()
+        };
+        if enabled {
+            pool.insert(kind);
+        } else {
+            pool.remove(&kind);
+        }
+        if pool.is_empty() {
+            return Err("Keep at least one screensaver selected.".into());
+        }
+        self.screensaver_random = pool.len() > 1;
+        if pool.len() == 1 {
+            self.screensaver = *pool.first().unwrap();
+        }
+        self.screensaver_pool = pool;
+        Ok(())
+    }
+
     fn set_random_screensaver(
         &mut self,
         enabled: bool,
@@ -7203,6 +7237,7 @@ impl State {
                     return Err("That screensaver is disabled by administrator policy.".into());
                 }
                 self.preferences.screensaver = screensaver;
+                self.preferences.screensaver_pool = [screensaver].into_iter().collect();
                 self.preferences.screensaver_random = false;
                 self.persist_preferences();
                 self.output_dirty = true;
@@ -7235,26 +7270,13 @@ impl State {
             }
             ["v1", "screensaver-random-include", kind, mode] => {
                 let kind = ScreensaverKind::parse(kind).ok_or("Unknown screensaver.")?;
-                if !self.machine_policy.screensaver_allowed(kind) {
-                    return Err("That screensaver is disabled by administrator policy.".into());
-                }
-                let mut pool = self.preferences.screensaver_pool.clone();
-                match *mode {
-                    "enabled" => {
-                        pool.insert(kind);
-                    }
-                    "disabled" => {
-                        pool.remove(&kind);
-                    }
+                let enabled = match *mode {
+                    "enabled" => true,
+                    "disabled" => false,
                     _ => return Err("Invalid random screensaver selection.".into()),
-                }
-                if !pool
-                    .iter()
-                    .any(|kind| self.machine_policy.screensaver_allowed(*kind))
-                {
-                    return Err("Keep at least one screensaver selected.".into());
-                }
-                self.preferences.screensaver_pool = pool;
+                };
+                self.preferences
+                    .set_screensaver_included(kind, enabled, &self.machine_policy)?;
                 self.persist_preferences();
                 Ok(())
             }
@@ -18308,6 +18330,48 @@ mod tests {
             zoom_output: Some((3840, 2160)),
         };
         assert_eq!(Preferences::parse(&preferences.serialize()), preferences);
+    }
+
+    #[test]
+    fn screensaver_check_count_controls_shuffling_and_rejects_empty_selection() {
+        let mut prefs = Preferences::default();
+        let policy = MachinePolicy::default();
+        prefs
+            .set_screensaver_included(ScreensaverKind::OutpostTide, true, &policy)
+            .unwrap();
+        assert!(prefs.screensaver_random);
+        assert_eq!(prefs.screensaver_pool.len(), 2);
+        assert_eq!(
+            Preferences::parse(&prefs.serialize()).screensaver_pool,
+            prefs.screensaver_pool
+        );
+        prefs
+            .set_screensaver_included(ScreensaverKind::OrbitGarden, false, &policy)
+            .unwrap();
+        assert!(!prefs.screensaver_random);
+        assert_eq!(prefs.screensaver, ScreensaverKind::OutpostTide);
+        assert_eq!(
+            Preferences::parse(&prefs.serialize()).screensaver,
+            ScreensaverKind::OutpostTide
+        );
+        let before = prefs.clone();
+        assert!(
+            prefs
+                .set_screensaver_included(ScreensaverKind::OutpostTide, false, &policy)
+                .is_err()
+        );
+        assert_eq!(before, prefs);
+        // Old single-mode preferences may retain an unused multi-scene pool.
+        prefs.screensaver_pool = ScreensaverKind::ALL.into_iter().collect();
+        prefs
+            .set_screensaver_included(ScreensaverKind::EmberField, true, &policy)
+            .unwrap();
+        assert_eq!(
+            prefs.screensaver_pool,
+            [ScreensaverKind::OutpostTide, ScreensaverKind::EmberField]
+                .into_iter()
+                .collect()
+        );
     }
 
     #[test]
