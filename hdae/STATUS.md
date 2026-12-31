@@ -1,3 +1,217 @@
+# VM memory and combined PR delivery
+
+Owner requested more VM memory after a confirmed OOM kill of the isolated
+screensaver renderer. Makefile and direct QEMU harness defaults are now 16384 MiB
+(previously 8192); OUTPOST_QEMU_MEMORY remains overridable. Applies on next VM
+launch; the running VM was not restarted. Renderer retry behavior is unchanged.
+The combined PR includes the accumulated Settings, display, screensaver selection,
+session lifecycle and Overview maintenance changes.
+
+# Session reset, rail state and Overview controls
+
+Owner requested fixing leftover Firefox processes after desktop resets, transient
+stale rail icons, and disappearing Overview footer buttons. Bounded maintenance
+on `fix/session-reset-and-overview`, based on `b74b7f8`; owner authorized publishing all accumulated changes as a PR.
+Merge remains unapproved.
+
+Implemented in signed commits `f71315c` and `05fcff8`: explicit OLM ExecStop and
+ExecStopPost cleanup for desktops outside the service cgroup; exact-identity
+application descendant cleanup across independent process groups; bounded leader
+termination; graceful SIGTERM handling in Workspace supervisors. A lifetime
+compositor runtime lock prevents concurrent owners from replacing sockets or
+publishing competing inventories, and startup clears the old window inventory.
+Overview drawing stays visible during scene menus/confirmations while input remains
+blocked; persistent footer/status windows reject close requests. Power dialogs
+remain dismissible. The native test now distinguishes existing error notifications
+from actual user actions.
+
+Evidence: Linux login-manager library 35 passed; Workspace supervisor 19 passed;
+focused compositor ownership/native-shell tests 5 passed. Strict Clippy passed for
+all four modified packages. RPM service/scriptlet checks passed. Native GTK/VNC
+Overview interaction test passed, including close protection, press/release,
+cancellation, keyboard traversal, Power dismissal and rejected restart feedback.
+The initial full compositor run was stopped during unrelated expensive cosmic
+renderer tests; only the focused compositor checks are claimed. Accessibility-bus
+activation remains unavailable in this VM; pointer/key tests used the existing
+private Weston/VNC driver, not AT-SPI.
+
+Deployed the four tested candidate binaries and systemd unit to the running demo
+VM (SSH 2222); backups are in `/var/tmp/outpost-before-session-reset`. This is a
+candidate binary deployment over the installed RPM, not a newly built RPM.
+Removed six verified abandoned desktop scopes (19, 44, 57, 74, 122, 160); logind's
+terminate request left them alive, so targeted systemd scope kills completed cleanup.
+Then tested a fresh login, Firefox launch, another service restart with Firefox
+open, and another login/browser launch. The old compositor and Firefox PIDs both
+exited. A duplicate compositor was rejected without changing the live socket inode.
+Firefox's native close removed its inventory entry and its rendered rail icon.
+Actual QMP captures confirmed the Overview footer remains visible with a workspace
+context menu open. No Firefox profile or user data was deleted.
+
+Logs: VM `/tmp/outpost-reset-{manager-full,supervisor,focused,clippy,overview}.log`
+and `/tmp/outpost-reset-shell-clippy.log`. Source/test staging is
+`/tmp/outpost-reset-src`. Next: owner visually verifies the updated VM; no further
+code is pending; publish the accumulated branch for review. Active skill `.agents/skills/hdae-development/SKILL.md`;
+reload it and authoritative project records after a context shift. No gate opened
+or closed by this maintenance.
+
+---
+
+# Automatic Settings updates and toast feedback
+
+Owner approved removing remaining GUI Refresh controls, reloading on page entry,
+checking visible Wi-Fi every 3–5 seconds, and replacing the layout-shifting global
+error banner with a toast. This is bounded maintenance on
+`fix/screensaver-default-and-random-selection`; no publication is authorized.
+
+Implemented: Ethernet, printers and audio reload on mapping/sidebar selection;
+Wi-Fi reads every four seconds while mapped, pauses for forms/operations, ignores
+obsolete replies and avoids rebuilding unchanged lists. Active scans have a
+thirty-second limit. Software inventories reload on entry and enabled catalogs
+update hourly with cached offline fallback and missing-catalog retry backoff.
+Shared Settings failures use the existing compositor toast command off-thread,
+with duplicate-error suppression and no header banner. Scroll restoration now
+waits for GTK layout, protecting reopening after the cleanup.
+
+Evidence: strict Shell Clippy on macOS/Linux and Flatpak Clippy on Linux passed;
+Linux Shell unit suite 80 passed / 34 optional tests ignored; Flatpak 5 passed.
+Twenty-three native GTK interaction checks and four Settings layout reviews
+(compact, standard, high-DPI and managed) passed on private Weston. Checks cover
+nonblocking toast delivery and unchanged page bounds, rollback after rejected
+changes, automatic Wi-Fi scans, preserved password forms, zero hidden polling,
+page-entry catalog reloads despite cached data, and absence of Refresh buttons.
+Native Printers capture inspected: no top error banner or Refresh control.
+The test fixture now accepts toast commands separately from shortcut commands;
+an obsolete Display-menu assertion was aligned with approved diagram selection.
+AT-SPI activation is blocked by the VM's existing service permissions; these
+checks establish native GTK behavior, not assistive-technology qualification.
+
+Deployed source commit `e722ffa` through `make qemu-redeploy`: installed
+`outpost-0.1.0-0.1.gite722ffac7b11.el10.aarch64`, restarted the session, and verified
+the active login-manager service plus compositor, greeter and manager executable
+identity against installed files. The initial package build hit the VM memory
+limit; the retry succeeded with temporary 4 GiB build swap, now disabled/removed.
+Deployment logs: `/tmp/outpost-auto-settings-redeploy-retry.log` on the host;
+UI/unit/catalog evidence: `/tmp/outpost-auto-settings-*.log` and
+`/tmp/outpost-auto-catalog-test.log` in the VM. No code changed after deployment.
+Next: owner evaluates the restarted VM. This final checkpoint update is documentation
+only; no push or merge has been performed.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after any context shift. No new gate is opened or closed by this work.
+
+---
+
+# Display inventory — refresh on page selection
+
+Owner requested removing Display's Refresh button and reloading when the page
+is selected. The header and error state no longer contain Refresh controls.
+Mapping Display performs its initial load; clicking its already selected sidebar
+entry (or selecting it through the settings-page request path) invokes one reload.
+An in-flight load stays guarded. Failed reads explain that selecting Display
+again retries; Keep/Revert polling and compositor-owned rollback are unchanged.
+
+Evidence: strict Shell Clippy and whitespace/formatting checks passed; Linux
+Shell suite 80 passed / 34 optional GUI tests ignored; four focused GTK checks
+passed on private Weston, including opening/re-selecting Display, exactly one
+inventory read per click, absence of Refresh text, and the Keep/Revert round trip.
+
+Implementation and checkpoint are committed together with sign-off on
+`fix/screensaver-default-and-random-selection`. Next: redeploy to the evaluation
+VM under the owner's standing UI-deployment instruction, verify RPM/running
+binaries, and return for visual review. No push or merge is authorized.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after a context shift.
+
+---
+
+# Display scaling — one global page and one scale per monitor
+
+Owner approved consolidating Display scale and Desktop zoom into one
+compositor-owned scale per physical monitor, shared across all Workspaces.
+Clicking the monitor diagram selects its settings; dragging arranges monitors.
+Owner also explicitly directed that UI changes must always be redeployed to the
+running evaluation VM. This supersedes the earlier deployment boundary below.
+No push, merge or PR publication is requested.
+
+Implemented on `fix/screensaver-default-and-random-selection`: remove the Zoom
+control and its live command, remove construction of unused Workspace display
+controls, remove the redundant monitor dropdown, and add explicit click
+selection alongside drag. The per-monitor transaction still owns Apply,
+Keep/Revert and saved modes/rotation/position/scale. Surface fractional scale
+follows occupied monitors, including windows spanning mixed-scale displays.
+
+Legacy global zoom folds once into saved monitor scales and logical positions;
+rounding reconnects shared edges. Atomic `monitors.conf` writes include
+`scale-version=2` to prevent repeated multiplication. Existing disconnected
+monitor records are retained; connector changes retain known per-monitor scales
+and supported modes while rebuilding a connected layout. Unknown displays use
+the existing readable resolution defaults. Migrated percentages can exceed the
+normal 100–300 presets; those saved values remain selectable. If an old layout
+cannot be converted safely, the existing system-layout fallback keeps a usable
+output rather than committing an invalid arrangement.
+
+Evidence: compositor release suite 316 passed / 15 optional tests ignored;
+Shell release suite 80 passed / 34 optional GTK tests ignored; four focused
+native GTK checks passed, including monitor click/drag/primary selection,
+Workspace-page absence, and Keep/Revert. Platform suite 37 library + 3 tool tests
+passed, including legacy folding and shared-edge geometry. Strict compositor,
+Shell and Platform Clippy passed. Four focused persistence/trial tests passed
+against the final atomic save helper. An additional readability regression passed:
+1080p defaults to 100%, 1440p to 125%, 4K to 175% in either orientation, and an
+explicit 200% choice stays 200%. Final deployment is the exact next action.
+Native GTK fixtures use private Weston and a fake monitor socket. Physical
+mixed-DPI, hotplug and assistive-technology acceptance remain separate from this
+automated evidence.
+
+Implementation and evidence are committed together with sign-off. Next: run
+`make qemu-redeploy` and verify the installed RPM and running binaries before
+returning the VM for owner evaluation. Reload active skill
+`.agents/skills/hdae-development/SKILL.md` and required project records after
+context shifts. No additional design decision is pending.
+
+---
+
+# Display settings — approved mockup implemented
+
+Owner explicitly approved the Display-page mockup and requested its native
+implementation. This bounded maintenance change stays on
+`fix/screensaver-default-and-random-selection`; no push, PR or deployment is
+authorized by this request.
+
+The page now has a wallpaper monitor diagram, selected-display details,
+supported resolution/refresh choices, named orientation, per-display scale,
+segmented text-size choices and a collapsed Advanced section containing precise
+positioning and session-wide zoom. Reset discards staged monitor changes; Apply
+retains the compositor-owned timed Keep/Revert transaction. The footer remains
+visible while content scrolls. Single-display views omit redundant selection and
+primary buttons. Native widgets and the existing thumbnail decoder/token path
+remain the only rendering paths. Global Settings uses a compact header and
+navigation; its default height is 800, bounded by the existing output-fit logic,
+and the Overview launcher no longer overrides it with 680. Saved manual panel
+sizes remain respected.
+
+Verification on the development VM uses an isolated temporary source checkout,
+a private headless Weston display and a deterministic monitor control socket.
+No installed desktop binary or physical display mode was changed. The native
+checks cover supported mode coupling, invalid-layout rejection, Reset, Keep,
+Revert, remapping, drag-to-arrange, primary changes, Advanced disclosure and
+visible footer controls. Render fixtures cover single and multiple monitors and
+a compact output. The regular settings UI harness includes the new render test.
+
+Fresh results: Linux Shell suite 81 passed / 34 optional GUI tests ignored;
+four focused GTK checks passed (display round trip, display review, global
+output refit, shared row sizing); 35 token tests passed; seven compositor shell
+regressions passed; strict Shell Clippy, formatting and whitespace checks passed.
+The private GTK environment reports an accessibility-bus launch warning; real
+assistive-technology and physical KMS/hotplug qualification were not exercised.
+
+Implementation and this checkpoint are committed together with sign-off.
+Next: owner interactive visual review. VM deployment and publication await a
+separate request.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload fully with its
+reference and project checkpoint after a context shift.
+
+---
+
 # PR #44 — intentional regression reverted
 
 Owner requested reverting mutation 57b8719. The original Workspace creation

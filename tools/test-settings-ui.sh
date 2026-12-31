@@ -58,6 +58,7 @@ checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_stat
 checked_test rail_settings::tests::native_running_window_hover_commands_preserve_click_activation
 checked_test rail_settings::tests::native_running_window_focus_updates_without_replacing_buttons
 checked_test monitors::display_editor_round_trip
+checked_test monitors::native_display_page_review
 for variant in compact standard hidpi; do
  case "$variant" in compact) width=800; height=600; scale=1;; standard) width=1000; height=700; scale=1;; hidpi) width=1000; height=700; scale=2;; esac
  export XDG_CONFIG_HOME="$scratch/config-$variant"

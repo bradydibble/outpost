@@ -97,6 +97,7 @@ pub fn spawn_session(session: &Session, identity: &AuthenticatedIdentity) -> io:
 }
 
 pub fn terminate_session(child: &mut Child) -> io::Result<ExitStatus> {
+    let descendants = session_descendants(child.id())?;
     let process_group = i32::try_from(child.id())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid child PID"))?;
     // SAFETY: a negative PID targets the session process group created before exec.
@@ -106,17 +107,111 @@ pub fn terminate_session(child: &mut Child) -> io::Result<ExitStatus> {
             return Err(error);
         }
     }
-    let status = child.wait()?;
-    cleanup_session_process_group(process_group)?;
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            break child.wait()?;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let group_result = cleanup_session_process_group(process_group);
+    cleanup_descendants(&descendants)?;
+    group_result?;
     Ok(status)
 }
 
+// Snapshot exact process identities before killing the leader/supervisors.
+// Applications may have their own process group and become reparented at exit.
+fn session_descendants(leader: u32) -> io::Result<Vec<ActiveSession>> {
+    let mut pending = vec![leader];
+    let mut result = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(parent) = pending.pop() {
+        let tasks = match fs::read_dir(format!("/proc/{parent}/task")) {
+            Ok(tasks) => tasks,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        for task in tasks {
+            let children = match fs::read_to_string(task?.path().join("children")) {
+                Ok(children) => children,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            for pid in children
+                .split_ascii_whitespace()
+                .filter_map(|p| p.parse::<u32>().ok())
+            {
+                if !seen.insert(pid) {
+                    continue;
+                }
+                let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
+                    Ok(stat) => stat,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e),
+                };
+                let fields: Vec<_> = stat
+                    .rsplit_once(") ")
+                    .map(|(_, s)| s.split_ascii_whitespace().collect())
+                    .unwrap_or_default();
+                // A PID from the children listing could have exited/recycled.
+                // Only record it if it still belongs to the traversed parent.
+                if fields.get(1).and_then(|s| s.parse::<u32>().ok()) != Some(parent) {
+                    continue;
+                }
+                if let Some(start_time) = fields.get(19).and_then(|s| s.parse().ok()) {
+                    result.push(ActiveSession {
+                        pid,
+                        uid: 0,
+                        start_time,
+                    });
+                    pending.push(pid);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn cleanup_descendants(descendants: &[ActiveSession]) -> io::Result<()> {
+    for process in descendants.iter().rev() {
+        signal_recorded_process(process, libc::SIGTERM)?;
+    }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline
+        && descendants
+            .iter()
+            .any(|p| process_start_time(p.pid).is_ok_and(|start| start == p.start_time))
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    for process in descendants.iter().rev() {
+        terminate_recorded_process(process)?;
+    }
+    Ok(())
+}
+
 pub fn cleanup_session_process_group(process_group: i32) -> io::Result<()> {
+    if process_group <= 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid session group",
+        ));
+    }
+    let descendants = session_descendants(process_group as u32)?;
     if !process_group_exists(process_group)? {
-        return Ok(());
+        return cleanup_descendants(&descendants);
     }
     signal_process_group(process_group, libc::SIGTERM)?;
-    if wait_for_process_group_exit(process_group, Duration::from_millis(500))? {
+    let exited = wait_for_process_group_exit(process_group, Duration::from_millis(500))?;
+    // Independent application groups must not outlive the desktop even when
+    // the compositor's own group has already disappeared.
+    cleanup_descendants(&descendants)?;
+    if exited {
         return Ok(());
     }
     signal_process_group(process_group, libc::SIGKILL)?;
@@ -243,15 +338,18 @@ pub fn cleanup_recorded_session(path: &Path) -> io::Result<Option<ActiveSession>
             return Err(error);
         }
     };
-    let process_group = i32::try_from(record.pid)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid session PID"))?;
-    cleanup_session_process_group(process_group)?;
-    remove_active_session(path)?;
+    // Apply the same PID-reuse and replacement-record protection on service
+    // restart as on normal logout. Never kill an unrelated recycled group.
+    cleanup_ended_session(path, &record)?;
     Ok(Some(record))
 }
 
 /// Signal the exact broker process through a pidfd, never a recycled PID.
 pub fn terminate_recorded_process(record: &ActiveSession) -> io::Result<()> {
+    signal_recorded_process(record, libc::SIGKILL)
+}
+
+fn signal_recorded_process(record: &ActiveSession, signal: i32) -> io::Result<()> {
     if record.pid <= 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -281,7 +379,7 @@ pub fn terminate_recorded_process(record: &ActiveSession) -> io::Result<()> {
         libc::syscall(
             libc::SYS_pidfd_send_signal,
             fd.as_raw_fd(),
-            libc::SIGKILL,
+            signal,
             std::ptr::null::<libc::siginfo_t>(),
             0,
         )
@@ -414,7 +512,7 @@ mod tests {
         cleanup_ended_session(&path, &old).unwrap();
         assert_eq!(read_active_session(&path).unwrap(), current);
         write_active_session(&path, &old).unwrap();
-        cleanup_ended_session(&path, &old).unwrap();
+        cleanup_recorded_session(&path).unwrap();
         assert!(!path.exists());
         cleanup_ended_session(&path, &old).unwrap();
         fs::remove_dir_all(directory).unwrap();
@@ -437,6 +535,43 @@ mod tests {
         terminate_recorded_process(&record).unwrap();
         assert!(!child.wait().unwrap().success());
         terminate_recorded_process(&record).unwrap();
+    }
+
+    #[test]
+    fn cleanup_removes_applications_in_independent_process_groups() {
+        let dir =
+            std::env::temp_dir().join(format!("outpost-detached-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let pidfile = dir.join("app");
+        let mut leader = Command::new("python3")
+            .args(["-c", "import os,signal,subprocess,sys,time; p=subprocess.Popen(['sleep','60'],start_new_session=True); signal.signal(signal.SIGTERM,lambda *a: (p.wait(),sys.exit(0))); open(sys.argv[1],'w').write(str(p.pid)); time.sleep(60)"])
+            .arg(&pidfile).process_group(0).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pidfile.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let app: u32 = fs::read_to_string(&pidfile).unwrap().parse().unwrap();
+        let record = ActiveSession {
+            pid: leader.id(),
+            uid: unsafe { libc::getuid() },
+            start_time: process_start_time(leader.id()).unwrap(),
+        };
+        let path = dir.join("active");
+        write_active_session(&path, &record).unwrap();
+        // Reap the leader concurrently, just as the PAM worker does.
+        let reap = thread::spawn(move || leader.wait().unwrap());
+        cleanup_recorded_session(&path).unwrap();
+        let _status = reap.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while process_start_time(app).is_ok() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!path.exists());
+        assert!(
+            process_start_time(app).is_err(),
+            "independent application survived session stop"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -84,6 +84,10 @@ mod linux {
             Some("--test-headless") if accepts_headless_flag(std::env::args().len()) => {
                 HEADLESS_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            Some("--stop-session") => {
+                cleanup_recorded_session(Path::new(ACTIVE_SESSION_PATH))?;
+                return Ok(());
+            }
             Some("--prepare-sleep") => {
                 return outpost_login_manager::sleep::prepare().map_err(Into::into);
             }

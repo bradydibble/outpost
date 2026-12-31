@@ -375,7 +375,7 @@ fn snapshot(state: &State) -> String {
             record(&popup.surface, popup.geometry);
         }
     }
-    if state.native_shell_visible() {
+    if state.native_shell_drawn() {
         for (surface, geometry) in state.native_shell.surfaces() {
             record(&surface, geometry);
         }

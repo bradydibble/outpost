@@ -505,9 +505,32 @@ fn native_wifi_journey() {
     bus.state.borrow_mut().pending = false;
     refresh();
     settle_until(|| has_text(&root, "Select a network"));
-    click(&root, "Refresh");
+    assert!(!widgets(root.upcast_ref()).iter().any(|w| {
+        w.downcast_ref::<Button>()
+            .is_some_and(|b| b.label().as_deref() == Some("Refresh"))
+    }));
+    // No click: the visible panel requests fresh scans on its four-second timer.
+    settle_until(|| bus.state.borrow().calls.iter().any(|c| c == "RequestScan"));
+    // Editing a password survives a complete polling interval.
+    click(&root, "Connect");
+    let password = widgets(root.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::PasswordEntry>().ok())
+        .unwrap();
+    password.set_text("unfinished password");
+    let start = std::time::Instant::now();
+    settle_until(|| start.elapsed() >= Duration::from_millis(4200));
+    assert_eq!(password.text().as_str(), "unfinished password");
+    assert!(password.is_mapped());
+    click(&root, "Cancel");
+    // Hidden panels stop polling entirely.
+    window.set_visible(false);
+    let calls = bus.state.borrow().calls.len();
+    let start = std::time::Instant::now();
+    settle_until(|| start.elapsed() >= Duration::from_millis(4200));
+    assert_eq!(bus.state.borrow().calls.len(), calls);
+    window.present();
     settle_until(|| has_text(&root, "Select a network"));
-    assert!(bus.state.borrow().calls.iter().any(|c| c == "RequestScan"));
     if let Ok(directory) = env::var("OUTPOST_UI_REVIEW_DIR") {
         fs::create_dir_all(&directory).unwrap();
         let paintable = gtk::WidgetPaintable::new(Some(&window));

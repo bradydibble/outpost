@@ -59,10 +59,17 @@ impl State {
             window.send_configure();
         }
     }
+    // Drawing and interaction are separate: menus and confirmations must not
+    // make the persistent footer disappear, but still own input exclusively.
+    pub fn native_shell_drawn(&self) -> bool {
+        overview_controls_drawn(
+            self.view_mode,
+            self.greeter_mode,
+            self.session_lock.is_some(),
+        )
+    }
     pub fn native_shell_visible(&self) -> bool {
-        self.view_mode == ViewMode::Overview
-            && !self.greeter_mode
-            && self.session_lock.is_none()
+        self.native_shell_drawn()
             && self.workspace_close_confirmation.is_none()
             && self.overview_context_menu.is_none()
             && self.workspace_title_edit.is_none()
@@ -262,7 +269,7 @@ impl State {
             })
     }
     pub fn advance_native_shell(&mut self) {
-        let visible = self.native_shell_visible();
+        let visible = self.native_shell_drawn();
         let exited = self
             .native_shell
             .child
@@ -319,6 +326,10 @@ impl State {
             .windows
             .retain(|(w, _)| w.wl_surface().is_alive());
     }
+}
+
+fn overview_controls_drawn(view: ViewMode, greeter: bool, locked: bool) -> bool {
+    view == ViewMode::Overview && !greeter && !locked
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -387,6 +398,19 @@ fn native_window_geometry(size: Size<i32, Physical>, primary: bool) -> CoreRect 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overview_controls_stay_drawn_until_leaving_overview_or_locking() {
+        use super::*;
+        assert!(overview_controls_drawn(ViewMode::Overview, false, false));
+        assert!(!overview_controls_drawn(
+            ViewMode::Workspace(0),
+            false,
+            false
+        ));
+        assert!(!overview_controls_drawn(ViewMode::Overview, true, false));
+        assert!(!overview_controls_drawn(ViewMode::Overview, false, true));
+    }
+
     use super::*;
     #[test]
     fn footer_and_modal_geometry_fit_small_and_scaled_outputs() {

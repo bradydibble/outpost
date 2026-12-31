@@ -94,7 +94,7 @@ fn refresh(list: &GtkBox, select: Option<String>) {
             if printers.is_empty() {
                 list.append(&information_row(
                     "No configured printers",
-                    "Add a printer through the system CUPS service, then refresh.",
+                    "Add a printer through the system CUPS service, then reopen this page.",
                 ));
             } else if !printers.iter().any(|p| p.default) {
                 list.append(&information_row(
@@ -126,22 +126,19 @@ fn refresh(list: &GtkBox, select: Option<String>) {
         },
     );
 }
-pub fn page() -> GtkBox {
+pub fn page() -> (GtkBox, Rc<dyn Fn()>) {
     let page = settings_page(
         "Printers",
         "System print queues and your personal CUPS default. Isolated applications may have different access.",
     );
     let list = GtkBox::new(Orientation::Vertical, 8);
     page.append(&list);
-    let button = settings_action("Refresh printers");
-    list.bind_property("sensitive", &button, "sensitive")
-        .sync_create()
-        .build();
-    button.set_halign(Align::Start);
-    button.connect_clicked(move |_| refresh(&list, None));
-    page.append(&button);
-    page.connect_map(move |_| button.emit_clicked());
-    page
+    let reload: Rc<dyn Fn()> = Rc::new(move || refresh(&list, None));
+    page.connect_map({
+        let reload = reload.clone();
+        move |_| reload()
+    });
+    (page, reload)
 }
 #[test]
 fn parses_hyphenated_queues_and_personal_default() {

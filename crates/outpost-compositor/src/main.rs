@@ -835,10 +835,10 @@ impl Default for Preferences {
             overview_background: "aurora-fold".to_owned(),
             application_scale_percent: DEFAULT_APPLICATION_SCALE_PERCENT,
             reduced_motion: false,
-            screensaver: ScreensaverKind::OutpostDrift,
+            screensaver: ScreensaverKind::OrbitGarden,
             screensaver_separate: false,
             screensaver_random: false,
-            screensaver_pool: ScreensaverKind::ALL.into_iter().collect(),
+            screensaver_pool: [ScreensaverKind::OrbitGarden].into_iter().collect(),
             screensaver_idle_seconds: 300,
             screensaver_lock_delay_seconds: Some(30),
             high_contrast: false,
@@ -993,6 +993,7 @@ impl Preferences {
             shortcuts: Shortcuts::parse(contents),
             ..Self::default()
         };
+        let mut has_screensaver_pool = false;
         for line in contents.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -1054,6 +1055,7 @@ impl Preferences {
                         .collect();
                     if !pool.is_empty() {
                         preferences.screensaver_pool = pool;
+                        has_screensaver_pool = true;
                     }
                 }
                 "screensaver-idle-seconds" => {
@@ -1113,10 +1115,68 @@ impl Preferences {
                 _ => preferences.parse_workspace_preference(key.trim(), value.trim()),
             }
         }
+        if !has_screensaver_pool {
+            preferences.screensaver_pool = [preferences.screensaver].into_iter().collect();
+        }
         if !preferences.active_workspaces.iter().any(|active| *active) {
             preferences.active_workspaces[0] = true;
         }
         preferences
+    }
+
+    fn set_screensaver_included(
+        &mut self,
+        kind: ScreensaverKind,
+        enabled: bool,
+        policy: &MachinePolicy,
+    ) -> Result<(), String> {
+        if !policy.screensaver_allowed(kind) {
+            return Err("That screensaver is disabled by administrator policy.".into());
+        }
+        let mut pool: BTreeSet<_> = if self.screensaver_random {
+            self.screensaver_pool
+                .iter()
+                .copied()
+                .filter(|kind| policy.screensaver_allowed(*kind))
+                .collect()
+        } else {
+            [self.choose_screensaver(policy, 0)].into_iter().collect()
+        };
+        if enabled {
+            pool.insert(kind);
+        } else {
+            pool.remove(&kind);
+        }
+        if pool.is_empty() {
+            return Err("Keep at least one screensaver selected.".into());
+        }
+        self.screensaver_random = pool.len() > 1;
+        if pool.len() == 1 {
+            self.screensaver = *pool.first().unwrap();
+        }
+        self.screensaver_pool = pool;
+        Ok(())
+    }
+
+    fn set_random_screensaver(
+        &mut self,
+        enabled: bool,
+        policy: &MachinePolicy,
+    ) -> Result<(), String> {
+        if enabled && !self.screensaver_random {
+            let current = self.choose_screensaver(policy, 0);
+            self.screensaver_pool = [current].into_iter().collect();
+        }
+        if enabled
+            && !self
+                .screensaver_pool
+                .iter()
+                .any(|kind| policy.screensaver_allowed(*kind))
+        {
+            return Err("Select at least one permitted screensaver.".into());
+        }
+        self.screensaver_random = enabled;
+        Ok(())
     }
 
     fn choose_screensaver(&self, policy: &MachinePolicy, sample: u64) -> ScreensaverKind {
@@ -1462,17 +1522,6 @@ impl Preferences {
         let temporary = path.with_extension("tmp");
         std::fs::write(&temporary, self.serialize())?;
         std::fs::rename(temporary, path)
-    }
-
-    fn resolve_output_zoom(&mut self, size: Size<i32, Physical>) -> bool {
-        let signature = (size.w, size.h);
-        if self.zoom_output == Some(signature) {
-            return false;
-        }
-        let recalculated = self.zoom_output.is_some();
-        self.zoom_percent = automatic_zoom_for_resolution(size.w, size.h);
-        self.zoom_output = Some(signature);
-        recalculated
     }
 }
 
@@ -1959,7 +2008,6 @@ fn workspace_shell_command(
             preferences.notification_duration.label(),
         )
         .env("OUTPOST_CLOCK_FORMAT", preferences.clock_format.label())
-        .env("OUTPOST_ZOOM_PERCENT", preferences.zoom_percent.to_string())
         .env(
             "OUTPOST_LAYOUT",
             layout_mode_label(preferences.layouts[index]),
@@ -1975,11 +2023,6 @@ fn workspace_shell_command(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if workspace == 0 {
-        shell_command
-            .env("OUTPOST_SETTINGS_WIDTH", "1000")
-            .env("OUTPOST_SETTINGS_HEIGHT", "680");
-    }
     configure_gtk_theme(&mut shell_command);
     Ok(shell_command)
 }
@@ -3610,16 +3653,6 @@ impl DirectOutput {
         Ok(())
     }
 
-    fn show_zoom_notice(&mut self, message: &str) -> Result<(), Box<dyn std::error::Error>> {
-        self.zoom_notice = Some(create_zoom_notice(
-            self.physical_size,
-            self.primary_size(),
-            self.scale,
-            message,
-        )?);
-        Ok(())
-    }
-
     fn show_notification_toasts(
         &mut self,
         toasts: &[NotificationToast],
@@ -4174,6 +4207,7 @@ mod headless;
 mod idle;
 mod idle_integration;
 mod native_shell;
+mod runtime_owner;
 mod workspace_creation;
 use native_shell::NativeShell;
 
@@ -5591,27 +5625,7 @@ impl State {
         Ok(())
     }
 
-    fn apply_zoom(&mut self, zoom_percent: u16) -> Result<(), String> {
-        self.cancel_touch();
-        if !ZOOM_STEPS.contains(&zoom_percent) {
-            return Err("The requested desktop zoom is not available.".to_owned());
-        }
-        if self.preferences.zoom_percent == zoom_percent {
-            return Ok(());
-        }
-        self.preferences.zoom_percent = zoom_percent;
-        self.preferences.zoom_output = Some((
-            self.output.primary_area().size.w,
-            self.output.primary_area().size.h,
-        ));
-        self.output
-            .set_zoom(zoom_percent)
-            .map_err(|error| format!("Desktop zoom could not be applied: {error}"))?;
-        self.reconfigure_monitors()
-    }
-
     fn reconfigure_monitors(&mut self) -> Result<(), String> {
-        let zoom_percent = self.preferences.zoom_percent;
         displays::publish(&mut self.monitors, &self.output, &self.display_handle);
         self.interactive_action = None;
         self.snap_preview = None;
@@ -5627,21 +5641,6 @@ impl State {
             && let Some((id, _)) = self.workspace_models[0].modal()
         {
             self.workspace_models[0].set_modal(Some((id, self.output.primary_rect())));
-        }
-        let scale = self.output.scale;
-        for record in &self.surfaces {
-            with_states(&record.surface, |states| {
-                fractional_scale::with_fractional_scale(states, |fractional_scale| {
-                    fractional_scale.set_preferred_scale(scale);
-                });
-            });
-        }
-        for popup in &self.popups {
-            with_states(&popup.surface, |states| {
-                fractional_scale::with_fractional_scale(states, |fractional_scale| {
-                    fractional_scale.set_preferred_scale(scale);
-                });
-            });
         }
         for index in 0..self.workspace_models.len() {
             let rail_geometry = self.workspace_models[index].rail_geometry();
@@ -5672,12 +5671,13 @@ impl State {
                 .damage(self.workspace_models[index].id(), output, true);
         }
         self.clamp_pointer();
+        self.sync_membership();
         self.persist_preferences();
         self.rebuild_notification_toasts()
             .map_err(|error| format!("Notification placement could not be updated: {error}"))?;
         self.output_dirty = true;
         self.full_output_damage = true;
-        tracing::info!(zoom_percent, "shell changed desktop zoom");
+        tracing::info!("display configuration updated");
         Ok(())
     }
 
@@ -7244,6 +7244,7 @@ impl State {
                     return Err("That screensaver is disabled by administrator policy.".into());
                 }
                 self.preferences.screensaver = screensaver;
+                self.preferences.screensaver_pool = [screensaver].into_iter().collect();
                 self.preferences.screensaver_random = false;
                 self.persist_preferences();
                 self.output_dirty = true;
@@ -7269,41 +7270,20 @@ impl State {
                     "disabled" => false,
                     _ => return Err("Invalid random screensaver mode.".into()),
                 };
-                if enabled
-                    && !self
-                        .preferences
-                        .screensaver_pool
-                        .iter()
-                        .any(|kind| self.machine_policy.screensaver_allowed(*kind))
-                {
-                    return Err("Select at least one permitted screensaver.".into());
-                }
-                self.preferences.screensaver_random = enabled;
+                self.preferences
+                    .set_random_screensaver(enabled, &self.machine_policy)?;
                 self.persist_preferences();
                 Ok(())
             }
             ["v1", "screensaver-random-include", kind, mode] => {
                 let kind = ScreensaverKind::parse(kind).ok_or("Unknown screensaver.")?;
-                if !self.machine_policy.screensaver_allowed(kind) {
-                    return Err("That screensaver is disabled by administrator policy.".into());
-                }
-                let mut pool = self.preferences.screensaver_pool.clone();
-                match *mode {
-                    "enabled" => {
-                        pool.insert(kind);
-                    }
-                    "disabled" => {
-                        pool.remove(&kind);
-                    }
+                let enabled = match *mode {
+                    "enabled" => true,
+                    "disabled" => false,
                     _ => return Err("Invalid random screensaver selection.".into()),
-                }
-                if !pool
-                    .iter()
-                    .any(|kind| self.machine_policy.screensaver_allowed(*kind))
-                {
-                    return Err("Keep at least one screensaver selected.".into());
-                }
-                self.preferences.screensaver_pool = pool;
+                };
+                self.preferences
+                    .set_screensaver_included(kind, enabled, &self.machine_policy)?;
                 self.persist_preferences();
                 Ok(())
             }
@@ -7578,9 +7558,9 @@ impl State {
                 self.permission_broker.fail_pending_unavailable();
                 Ok(())
             }
-            ["v1", "zoom", percent] => parse_zoom_percent(percent)
-                .ok_or_else(|| "The requested desktop zoom is not available.".to_owned())
-                .and_then(|percent| self.apply_zoom(percent)),
+            ["v1", "zoom", _] => {
+                Err("Select a monitor in Global Settings > Display to change its scale.".into())
+            }
             ["v1", "audio-feedback"] => {
                 self.hardware_keys.audio_feedback();
                 Ok(())
@@ -8302,7 +8282,7 @@ impl State {
         });
         if !output_damage.is_empty() || self.output.has_pending_damage() {
             let output_render_started = Instant::now();
-            let native_surfaces = if self.native_shell_visible() {
+            let native_surfaces = if self.native_shell_drawn() {
                 self.native_shell.surfaces()
             } else {
                 Vec::new()
@@ -8466,7 +8446,7 @@ impl State {
                 self.metrics.frame_callbacks += send_frames(&popup.surface, elapsed) as u64;
             }
         }
-        if self.native_shell_visible() {
+        if self.native_shell_drawn() {
             for (surface, _) in self.native_shell.surfaces() {
                 self.metrics.frame_callbacks += send_frames(&surface, elapsed) as u64;
             }
@@ -12045,6 +12025,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|_| "outpost_compositor=info,smithay=warn".into()),
         )
         .init();
+    let _runtime_owner = runtime_owner::acquire(&outpost_tokens::runtime_dir())?;
     let _ = std::fs::remove_file(outpost_tokens::runtime_path("outpost-overview-ready"));
     let _ = std::fs::remove_file(outpost_tokens::runtime_path(METRICS_FILE));
     let shell_socket_path = outpost_tokens::runtime_path(SHELL_SOCKET_FILE);
@@ -12066,7 +12047,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = display.handle();
 
     let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
-    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode);
+    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode, &preferences);
     let headless_size = headless::requested_size()?;
     let (output, output_notifier, session, session_notifier) = if let Some(size) = headless_size {
         (
@@ -12082,11 +12063,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut session,
             &preferences.overview_background,
             display_settings.selected(),
+            display_settings.legacy_scale(),
         ) {
             Err(error) if display_settings.selected().is_some() => {
                 tracing::warn!(%error, "retrying with the system display layout");
                 display_settings = Default::default();
-                create_direct_output(&mut session, &preferences.overview_background, None)?
+                create_direct_output(&mut session, &preferences.overview_background, None, None)?
             }
             result => result?,
         };
@@ -12104,14 +12086,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
     let mut output = output;
-    let zoom_recalculated = preferences.resolve_output_zoom(output.primary_area().size);
-    output.set_zoom(preferences.zoom_percent)?;
-    if zoom_recalculated {
-        output.show_zoom_notice(&format!(
-            "Display resolution changed. Zoom was recalculated to {}%.",
-            preferences.zoom_percent
-        ))?;
+    output.set_zoom(100)?;
+    if !greeter_mode {
+        display_settings.save_current(&output)?;
     }
+    // Old global zoom is read only for the one-time per-monitor migration.
+    preferences.zoom_percent = 100;
+    preferences.zoom_output = None;
     preferences.save(&preferences_path)?;
     if let Some(output_notifier) = output_notifier {
         event_loop
@@ -12561,7 +12542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         disconnected_clients,
         input_devices: Vec::new(),
         wheel_animation: None,
-        zoom_notice_until: zoom_recalculated.then(|| Instant::now() + Duration::from_secs(6)),
+        zoom_notice_until: None,
     };
 
     tracing::info!(socket = ?socket_name, "Outpost owns the direct Wayland session");
@@ -13526,8 +13507,9 @@ fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
     screens: Option<&[outpost_platform::monitors::Screen]>,
+    legacy_scale: Option<u16>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
-    let prefs = displays::Preferences::load()?;
+    let prefs = displays::Preferences::load(legacy_scale)?;
     let mut errors = Vec::new();
     for path in displays::candidates(session, &prefs)? {
         let fd = match session.open(
@@ -16181,50 +16163,6 @@ fn create_overview_context_menu(
     ))
 }
 
-fn create_zoom_notice(
-    physical_size: Size<i32, Physical>,
-    size: Size<i32, Physical>,
-    scale: f64,
-    message: &str,
-) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
-    let mut surface =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, physical_size.w, physical_size.h)?;
-    {
-        let context = cairo::Context::new(&surface)?;
-        context.scale(scale, scale);
-        let width = 460.min(size.w.saturating_sub(32)).max(1);
-        let frame = CoreRect::new((size.w - width) / 2, size.h.saturating_sub(78), width, 52);
-        rounded_rectangle(&context, frame, 10.0);
-        context.set_source_rgba(0.025, 0.055, 0.058, 0.97);
-        context.fill()?;
-        rounded_rectangle(&context, frame, 10.0);
-        context.set_source_rgba(1.0, 0.70, 0.26, 0.82);
-        context.set_line_width(1.25);
-        context.stroke()?;
-        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-        context.set_font_size(14.0);
-        context.set_source_rgb(0.96, 0.94, 0.90);
-        let extents = context.text_extents(message)?;
-        context.move_to(
-            (f64::from(size.w) - extents.width()) / 2.0 - extents.x_bearing(),
-            f64::from(frame.y + 31),
-        );
-        context.show_text(message)?;
-    }
-    surface.flush();
-    let data = surface.data()?;
-    Ok(MemoryRenderBuffer::from_slice(
-        &data,
-        Fourcc::Argb8888,
-        (physical_size.w, physical_size.h),
-        1,
-        Transform::Normal,
-        Some(vec![Rectangle::from_size(
-            (physical_size.w, physical_size.h).into(),
-        )]),
-    ))
-}
-
 fn decode_hex_text(value: &str, maximum_bytes: usize) -> Option<String> {
     String::from_utf8(decode_hex_bytes(value, maximum_bytes)?).ok()
 }
@@ -18095,22 +18033,6 @@ mod tests {
     }
 
     #[test]
-    fn manual_zoom_survives_until_the_physical_output_changes() {
-        let mut preferences = Preferences::default();
-        assert!(!preferences.resolve_output_zoom((3840, 2160).into()));
-        assert_eq!(preferences.zoom_percent, 175);
-        assert_eq!(preferences.zoom_output, Some((3840, 2160)));
-
-        preferences.zoom_percent = 225;
-        assert!(!preferences.resolve_output_zoom((3840, 2160).into()));
-        assert_eq!(preferences.zoom_percent, 225);
-
-        assert!(preferences.resolve_output_zoom((2560, 1440).into()));
-        assert_eq!(preferences.zoom_percent, 125);
-        assert_eq!(preferences.zoom_output, Some((2560, 1440)));
-    }
-
-    #[test]
     fn launched_gtk_clients_inherit_the_generated_mineral_theme() {
         let mut command = Command::new("true");
         configure_gtk_theme(&mut command);
@@ -18354,6 +18276,83 @@ mod tests {
     }
 
     #[test]
+    fn screensaver_check_count_controls_shuffling_and_rejects_empty_selection() {
+        let mut prefs = Preferences::default();
+        let policy = MachinePolicy::default();
+        prefs
+            .set_screensaver_included(ScreensaverKind::OutpostTide, true, &policy)
+            .unwrap();
+        assert!(prefs.screensaver_random);
+        assert_eq!(prefs.screensaver_pool.len(), 2);
+        assert_eq!(
+            Preferences::parse(&prefs.serialize()).screensaver_pool,
+            prefs.screensaver_pool
+        );
+        prefs
+            .set_screensaver_included(ScreensaverKind::OrbitGarden, false, &policy)
+            .unwrap();
+        assert!(!prefs.screensaver_random);
+        assert_eq!(prefs.screensaver, ScreensaverKind::OutpostTide);
+        assert_eq!(
+            Preferences::parse(&prefs.serialize()).screensaver,
+            ScreensaverKind::OutpostTide
+        );
+        let before = prefs.clone();
+        assert!(
+            prefs
+                .set_screensaver_included(ScreensaverKind::OutpostTide, false, &policy)
+                .is_err()
+        );
+        assert_eq!(before, prefs);
+        // Old single-mode preferences may retain an unused multi-scene pool.
+        prefs.screensaver_pool = ScreensaverKind::ALL.into_iter().collect();
+        prefs
+            .set_screensaver_included(ScreensaverKind::EmberField, true, &policy)
+            .unwrap();
+        assert_eq!(
+            prefs.screensaver_pool,
+            [ScreensaverKind::OutpostTide, ScreensaverKind::EmberField]
+                .into_iter()
+                .collect()
+        );
+    }
+
+    #[test]
+    fn solar_is_default_and_random_starts_with_the_current_single_selection() {
+        let mut prefs = Preferences::default();
+        assert_eq!(prefs.screensaver, ScreensaverKind::OrbitGarden);
+        assert_eq!(
+            prefs.screensaver_pool,
+            [ScreensaverKind::OrbitGarden].into_iter().collect()
+        );
+        let policy = MachinePolicy::default();
+        prefs.screensaver = ScreensaverKind::OutpostTide;
+        prefs.set_random_screensaver(true, &policy).unwrap();
+        assert_eq!(
+            prefs.screensaver_pool,
+            [ScreensaverKind::OutpostTide].into_iter().collect()
+        );
+        prefs
+            .screensaver_pool
+            .insert(ScreensaverKind::OutpostAurora);
+        prefs.set_random_screensaver(true, &policy).unwrap();
+        assert_eq!(prefs.screensaver_pool.len(), 2);
+        let restored = Preferences::parse(&prefs.serialize());
+        assert_eq!(restored.screensaver_pool, prefs.screensaver_pool);
+        prefs.set_random_screensaver(false, &policy).unwrap();
+        prefs.screensaver = ScreensaverKind::EmberField;
+        prefs.set_random_screensaver(true, &policy).unwrap();
+        assert_eq!(
+            prefs.screensaver_pool,
+            [ScreensaverKind::EmberField].into_iter().collect()
+        );
+        assert_eq!(
+            Preferences::parse("screensaver=outpost-drift\n").screensaver,
+            ScreensaverKind::OutpostDrift
+        );
+    }
+
+    #[test]
     fn random_screensaver_pool_round_trips_and_preserves_single_selection() {
         let saved = Preferences::parse(
             "screensaver=orbit-garden\nscreensaver-random=enabled\nscreensaver-pool=outpost-tide,outpost-aurora\n",
@@ -18369,7 +18368,7 @@ mod tests {
             Preferences::parse("screensaver-pool=unknown\n")
                 .screensaver_pool
                 .len(),
-            6
+            1
         );
         let mut single = saved.clone();
         single.screensaver_random = false;
@@ -18522,7 +18521,7 @@ mod tests {
     #[test]
     fn screensaver_preferences_are_bounded_persisted_and_safe_by_default() {
         let defaults = Preferences::default();
-        assert_eq!(defaults.screensaver, ScreensaverKind::OutpostDrift);
+        assert_eq!(defaults.screensaver, ScreensaverKind::OrbitGarden);
         assert_eq!(defaults.screensaver_idle_seconds, 300);
         assert_eq!(defaults.screensaver_lock_delay_seconds, Some(30));
 

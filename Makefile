@@ -1,3 +1,6 @@
+# Memory in MiB; override with make OUTPOST_QEMU_MEMORY=8192 qemu-test.
+export OUTPOST_QEMU_MEMORY ?= 16384
+
 .PHONY: solitaire-check pinball-check architecture-check editor-check minesweeper-check qemu-check qemu-redeploy qemu-test qemu-verify qemu-gui-test runtime-check
 
 architecture-check:

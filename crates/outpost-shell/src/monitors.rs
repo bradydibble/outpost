@@ -126,12 +126,18 @@ fn root_status(root: &GtkBox, text: &str) {
     info.set_wrap(true);
     root.append(&info);
 }
-fn load(root: &GtkBox) {
+#[derive(Clone)]
+struct Content {
+    text: GtkBox,
+    wallpaper: PathBuf,
+}
+fn load(root: &GtkBox, content: &Content) {
     if !root.is_sensitive() {
         return;
     }
     root_status(root, "Reading displays…");
     let weak = root.downgrade();
+    let content = content.clone();
     settings_work(
         root,
         || {
@@ -147,27 +153,21 @@ fn load(root: &GtkBox) {
         move |result| {
             let Some(root) = weak.upgrade() else { return };
             match result {
-                Ok(Some(list)) => editor(&root, list),
-                Ok(None) => confirmation(&root),
+                Ok(Some(list)) => editor(&root, list, &content),
+                Ok(None) => confirmation(&root, &content),
                 Err(e) => {
                     root_status(&root, &e);
-                    reload_button(&root, &root);
+                    root.append(&caption(
+                        "Select Display again to retry.",
+                        "outpost-card-detail",
+                    ));
                 }
             }
         },
     );
 }
-fn reload_button(root: &GtkBox, bar: &GtkBox) {
-    let b = settings_action("Refresh");
-    let weak = root.downgrade();
-    b.connect_clicked(move |_| {
-        if let Some(root) = weak.upgrade() {
-            load(&root);
-        }
-    });
-    bar.append(&b);
-}
-fn confirmation(root: &GtkBox) {
+fn confirmation(root: &GtkBox, content: &Content) {
+    let content = content.clone();
     root_status(root, "Applying display settings…");
     let label = root.first_child().unwrap().downcast::<Label>().unwrap();
     let bar = row();
@@ -183,17 +183,19 @@ fn confirmation(root: &GtkBox) {
     for (button, command) in [(&keep, "keep"), (&revert, "revert")] {
         let weak = root.downgrade();
         let failure = failure.clone();
+        let content = content.clone();
         button.connect_clicked(move |_| {
             let Some(root) = weak.upgrade() else { return };
             let weak = root.downgrade();
             let failure = failure.clone();
+            let content = content.clone();
             settings_work(
                 &root,
                 move || send_command(&format!("v1 monitors {command}\n")),
                 move |result| {
                     let Some(root) = weak.upgrade() else { return };
                     match result {
-                        Ok(()) => delayed_load(&root),
+                        Ok(()) => delayed_load(&root, &content),
                         Err(e) => failure.set_text(&e),
                     }
                 },
@@ -214,6 +216,7 @@ fn confirmation(root: &GtkBox) {
         let weak = root.downgrade();
         let keep = keep.clone();
         let label = label.clone();
+        let content = content.clone();
         settings_work(
             &label.clone(),
             || request_command("v1 monitors status\n"),
@@ -231,10 +234,13 @@ fn confirmation(root: &GtkBox) {
                         ));
                     }
                     Ok(lines) if lines.first().is_some_and(|s| s == "pending") => {}
-                    Ok(_) => delayed_load(&root),
+                    Ok(_) => delayed_load(&root, &content),
                     Err(e) => {
                         root_status(&root, &e);
-                        reload_button(&root, &root);
+                        root.append(&caption(
+                            "Select Display again to retry.",
+                            "outpost-card-detail",
+                        ));
                     }
                 }
             },
@@ -242,90 +248,232 @@ fn confirmation(root: &GtkBox) {
         glib::ControlFlow::Continue
     });
 }
-fn delayed_load(root: &GtkBox) {
+fn delayed_load(root: &GtkBox, content: &Content) {
+    let content = content.clone();
     root_status(root, "Refreshing displays…");
     let weak = root.downgrade();
     glib::timeout_add_local_once(Duration::from_millis(700), move || {
         if let Some(root) = weak.upgrade() {
-            load(&root);
+            load(&root, &content);
         }
     });
 }
 
+// Resolution and refresh rate are separate controls over the same supported modes.
+fn resolutions(modes: &[Mode]) -> Vec<(u16, u16)> {
+    let mut result = Vec::new();
+    for &(w, h, _) in modes {
+        if !result.contains(&(w, h)) {
+            result.push((w, h));
+        }
+    }
+    result
+}
+fn rates(modes: &[Mode], size: (u16, u16)) -> Vec<u32> {
+    modes
+        .iter()
+        .filter(|m| (m.0, m.1) == size)
+        .map(|m| m.2)
+        .collect()
+}
+fn mode_for_size(modes: &[Mode], size: (u16, u16), preferred_hz: u32) -> Mode {
+    let hz = rates(modes, size);
+    (
+        size.0,
+        size.1,
+        if hz.contains(&preferred_hz) {
+            preferred_hz
+        } else {
+            hz[0]
+        },
+    )
+}
+fn caption(text: &str, class: &str) -> Label {
+    let label = Label::new(Some(text));
+    label.add_css_class(class);
+    label.set_xalign(0.);
+    label
+}
+fn control_row(title: &str, detail: &str, control: &impl IsA<gtk::Widget>) -> GtkBox {
+    let r = row();
+    r.add_css_class("outpost-display-row");
+    let labels = GtkBox::new(Orientation::Vertical, 2);
+    labels.set_hexpand(true);
+    labels.append(&caption(title, "outpost-display-label"));
+    if !detail.is_empty() {
+        let detail = caption(detail, "outpost-card-detail");
+        detail.set_wrap(true);
+        labels.append(&detail);
+    }
+    r.append(&labels);
+    control.as_ref().set_valign(Align::Center);
+    control.as_ref().set_size_request(210, -1);
+    r.append(control);
+    r
+}
+fn group() -> GtkBox {
+    let g = GtkBox::new(Orientation::Vertical, 0);
+    g.add_css_class("outpost-display-group");
+    g
+}
+fn attach(parent: &GtkBox, child: &GtkBox) {
+    if let Some(old) = child.parent().and_downcast::<GtkBox>() {
+        old.remove(child);
+    }
+    parent.append(child);
+}
 struct Editor {
     list: RefCell<Vec<Display>>,
+    original: Vec<Display>,
     selected: Cell<usize>,
     area: gtk::DrawingArea,
+    preview: gtk::Fixed,
+    monitors: Vec<(GtkBox, gtk::Overlay, Label, Label)>,
     fields: GtkBox,
+    offsets: GtkBox,
     status: Label,
     apply: Button,
+    reset: Button,
     drag: Cell<Option<(Map, i32, i32)>>,
 }
 impl Editor {
-    fn update(&self) {
-        let mut screens = self
-            .list
+    fn preview_map(&self) -> Map {
+        map(
+            &self.list.borrow(),
+            self.area.width(),
+            self.area.height() - 32,
+        )
+    }
+    fn layout(&self) {
+        let list = self.list.borrow();
+        let m = self.drag.get().map_or_else(|| self.preview_map(), |d| d.0);
+        for (i, d) in list.iter().enumerate() {
+            let (frame, screen, badge, name) = &self.monitors[i];
+            name.set_text(&d.screen.name);
+            let (w, h) = d.screen.extent();
+            screen.set_size_request(
+                (f64::from(w) * m.scale).round() as i32,
+                (f64::from(h) * m.scale).round() as i32,
+            );
+            self.preview.move_(
+                frame,
+                m.x + f64::from(d.screen.x) * m.scale,
+                m.y + f64::from(d.screen.y) * m.scale,
+            );
+            if i == self.selected.get() {
+                screen.add_css_class("selected");
+            } else {
+                screen.remove_css_class("selected");
+            }
+            badge.set_visible(i == 0);
+        }
+    }
+    fn index_at(&self, x: f64, y: f64) -> Option<usize> {
+        let m = self.preview_map();
+        self.list
             .borrow()
             .iter()
-            .map(|d| d.screen.clone())
-            .collect::<Vec<_>>();
+            .enumerate()
+            .rev()
+            .find_map(|(i, d)| {
+                let (w, h) = d.screen.extent();
+                let u = (x - m.x) / m.scale - f64::from(d.screen.x);
+                let v = (y - m.y) / m.scale - f64::from(d.screen.y);
+                (u >= 0. && v >= 0. && u < f64::from(w) && v < f64::from(h)).then_some(i)
+            })
+    }
+    fn update(&self) {
+        let list = self.list.borrow();
+        let mut screens = list.iter().map(|d| d.screen.clone()).collect::<Vec<_>>();
+        let changed = list
+            .iter()
+            .map(|d| d.screen.encode())
+            .ne(self.original.iter().map(|d| d.screen.encode()));
         let result = normalize(&mut screens);
-        self.apply.set_sensitive(result.is_ok());
-        self.status.set_text(result.err().unwrap_or("Drag screens to arrange them. Shared edges snap together. Changes revert after 20 seconds unless kept."));
-        self.area.queue_draw();
+        self.apply.set_sensitive(changed && result.is_ok());
+        self.reset.set_sensitive(changed);
+        self.status.set_text(
+            result
+                .err()
+                .unwrap_or("Display changes revert after 20 seconds unless kept."),
+        );
+        self.status.set_css_classes(&[if result.is_err() {
+            "error"
+        } else {
+            "outpost-card-detail"
+        }]);
+        drop(list);
+        self.layout();
     }
     fn controls(self: &Rc<Self>) {
         clear(&self.fields);
+        clear(&self.offsets);
         let i = self.selected.get();
-        let list = self.list.borrow();
-        let d = &list[i];
+        let d = self.list.borrow()[i].clone();
         let s = &d.screen;
-        let chooser = row();
+        let heading = row();
+        let title = caption(&s.name, "outpost-section-title");
+        title.set_hexpand(true);
+        heading.append(&title);
+        if self.list.borrow().len() > 1 && i != 0 {
+            let primary = settings_action("Make primary");
+            let weak = Rc::downgrade(self);
+            primary.connect_clicked(move |_| {
+                if let Some(e) = weak.upgrade() {
+                    e.list.borrow_mut().swap(0, i);
+                    e.selected.set(0);
+                    e.controls();
+                }
+            });
+            heading.append(&primary);
+        }
+        self.fields.append(&heading);
+        self.fields
+            .append(&caption("Display settings", "outpost-card-detail"));
+        let settings = group();
+        let sizes = resolutions(&d.modes);
         let weak = Rc::downgrade(self);
-        chooser.append(&dropdown(
-            list.iter()
-                .enumerate()
-                .map(|(i, d)| format!("{}  {}", i + 1, d.screen.name))
-                .collect(),
-            i,
+        let modes = d.modes.clone();
+        let mode = dropdown(
+            sizes.iter().map(|(w, h)| format!("{w} × {h}")).collect(),
+            sizes
+                .iter()
+                .position(|p| *p == (s.mode.0, s.mode.1))
+                .unwrap(),
             move |j| {
                 if let Some(e) = weak.upgrade() {
-                    e.selected.set(j);
+                    let preferred = e.list.borrow()[i].screen.mode.2;
+                    e.list.borrow_mut()[i].screen.mode = mode_for_size(&modes, sizes[j], preferred);
                     e.controls();
                 }
             },
-        ));
-        let primary = settings_action(if i == 0 { "Primary" } else { "Make primary" });
-        primary.set_sensitive(i != 0);
+        );
+        settings.append(&control_row("Resolution", "", &mode));
+        let hz = rates(&d.modes, (s.mode.0, s.mode.1));
         let weak = Rc::downgrade(self);
-        primary.connect_clicked(move |_| {
-            if let Some(e) = weak.upgrade() {
-                e.list.borrow_mut().swap(0, i);
-                e.selected.set(0);
-                e.controls();
-            }
-        });
-        chooser.append(&primary);
-        self.fields.append(&chooser);
-        let modes = d.modes.clone();
-        let weak = Rc::downgrade(self);
-        let mode = dropdown(
-            modes
-                .iter()
-                .map(|(w, h, hz)| format!("{w} × {h} · {hz} Hz"))
-                .collect(),
-            modes.iter().position(|m| *m == s.mode).unwrap(),
+        let refresh = dropdown(
+            hz.iter().map(|hz| format!("{hz} Hz")).collect(),
+            hz.iter().position(|hz| *hz == s.mode.2).unwrap(),
             move |j| {
                 if let Some(e) = weak.upgrade() {
-                    e.list.borrow_mut()[i].screen.mode = modes[j];
+                    e.list.borrow_mut()[i].screen.mode.2 = hz[j];
                     e.update();
                 }
             },
         );
+        settings.append(&control_row("Refresh rate", "", &refresh));
         let angles = [0, 90, 180, 270];
         let weak = Rc::downgrade(self);
         let rotation = dropdown(
-            angles.iter().map(|a| format!("{a}°")).collect(),
+            [
+                "Landscape",
+                "Portrait right",
+                "Landscape flipped",
+                "Portrait left",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
             angles.iter().position(|a| *a == s.rotation).unwrap(),
             move |j| {
                 if let Some(e) = weak.upgrade() {
@@ -334,92 +482,144 @@ impl Editor {
                 }
             },
         );
-        let settings = row();
-        settings.append(&mode);
-        settings.append(&rotation);
-        self.fields.append(&settings);
-        let offsets = row();
-        for (field, v, min, max) in [
-            ("X", s.x, -16384, 16384),
-            ("Y", s.y, -16384, 16384),
-            ("Zoom %", s.zoom.into(), 100, 300),
-        ] {
-            let spin = gtk::SpinButton::with_range(min.into(), max.into(), 1.);
-            spin.set_value(v.into());
-            spin.set_width_chars(5);
-            let weak = Rc::downgrade(self);
-            spin.connect_value_changed(move |b| {
+        settings.append(&control_row("Orientation", "", &rotation));
+        // Retain arbitrary valid saved values as well as the convenient preset steps.
+        let mut scales = (100..=300).step_by(25).collect::<Vec<u16>>();
+        if !scales.contains(&s.zoom) {
+            scales.push(s.zoom);
+            scales.sort_unstable();
+        }
+        let weak = Rc::downgrade(self);
+        let scale = dropdown(
+            scales.iter().map(|v| format!("{v}%")).collect(),
+            scales.iter().position(|v| *v == s.zoom).unwrap(),
+            move |j| {
                 if let Some(e) = weak.upgrade() {
-                    {
-                        let mut list = e.list.borrow_mut();
-                        let s = &mut list[i].screen;
-                        let n = b.value_as_int();
-                        match field {
-                            "X" => s.x = n,
-                            "Y" => s.y = n,
-                            _ => s.zoom = n as u16,
-                        }
+                    e.list.borrow_mut()[i].screen.zoom = scales[j];
+                    e.update();
+                }
+            },
+        );
+        settings.append(&control_row(
+            "Display scale",
+            "Size of items on this display.",
+            &scale,
+        ));
+        self.fields.append(&settings);
+        for (field, value) in [("Horizontal position", s.x), ("Vertical position", s.y)] {
+            let spin = gtk::SpinButton::with_range(-16384., 16384., 1.);
+            spin.set_value(value.into());
+            spin.set_width_chars(6);
+            let weak = Rc::downgrade(self);
+            spin.connect_value_changed(move |spin| {
+                if let Some(e) = weak.upgrade() {
+                    let mut list = e.list.borrow_mut();
+                    if field == "Horizontal position" {
+                        list[i].screen.x = spin.value_as_int();
+                    } else {
+                        list[i].screen.y = spin.value_as_int();
                     }
+                    drop(list);
                     e.update();
                 }
             });
-            offsets.append(&Label::new(Some(field)));
-            offsets.append(&spin);
+            self.offsets
+                .append(&control_row(field, "Logical pixels", &spin));
         }
-        self.fields.append(&offsets);
         self.update();
     }
 }
-fn editor(root: &GtkBox, list: Vec<Display>) {
+fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
     clear(root);
+    let header = row();
+    let labels = GtkBox::new(Orientation::Vertical, 2);
+    labels.set_hexpand(true);
+    labels.append(&caption("Display", "outpost-section-title"));
+    labels.append(&caption(
+        "Manage your screens and how content appears.",
+        "outpost-card-detail",
+    ));
+    header.append(&labels);
+    root.append(&header);
+    let body = GtkBox::new(Orientation::Vertical, 8);
+    let scroll = ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_overlay_scrolling(false);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&body));
+    root.append(&scroll);
+    let card = GtkBox::new(Orientation::Vertical, 0);
+    card.add_css_class("outpost-display-preview");
+    card.append(&caption(
+        &format!(
+            "{} display{} connected",
+            list.len(),
+            if list.len() == 1 { "" } else { "s" }
+        ),
+        "outpost-display-label",
+    ));
+    let overlay = gtk::Overlay::new();
     let area = gtk::DrawingArea::new();
-    area.set_content_height(208);
+    area.set_content_height(150);
     area.set_hexpand(true);
+    overlay.set_child(Some(&area));
+    let preview = gtk::Fixed::new();
+    preview.set_can_target(false);
+    overlay.add_overlay(&preview);
+    overlay.set_measure_overlay(&preview, false);
+    let monitors = list
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let frame = GtkBox::new(Orientation::Vertical, 2);
+            let screen = gtk::Overlay::new();
+            screen.add_css_class("outpost-display-monitor");
+            screen.set_overflow(gtk::Overflow::Hidden);
+            let picture = background_preview::picture(content.wallpaper.clone());
+            picture.set_can_shrink(true);
+            // The native bounded wallpaper decoder is shared with Background settings.
+            screen.set_child(Some(&GtkBox::new(Orientation::Vertical, 0)));
+            screen.add_overlay(&picture);
+            screen.set_measure_overlay(&picture, false);
+            picture.set_keep_aspect_ratio(false);
+            let number = Label::new(Some(&(i + 1).to_string()));
+            number.add_css_class("outpost-display-number");
+            screen.add_overlay(&number);
+            frame.append(&screen);
+            let stem = GtkBox::new(Orientation::Vertical, 0);
+            stem.add_css_class("outpost-display-stand");
+            stem.set_halign(Align::Center);
+            frame.append(&stem);
+            let name = Label::new(Some(&d.screen.name));
+            name.add_css_class("outpost-card-detail");
+            name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            frame.append(&name);
+            let badge = Label::new(Some("Primary display"));
+            badge.add_css_class("outpost-display-primary");
+            badge.set_halign(Align::Center);
+            frame.append(&badge);
+            preview.put(&frame, 0., 0.);
+            (frame, screen, badge, name)
+        })
+        .collect();
     let e = Rc::new(Editor {
+        original: list.clone(),
         list: RefCell::new(list),
         selected: Cell::new(0),
         area: area.clone(),
-        fields: GtkBox::new(Orientation::Vertical, 6),
+        preview,
+        monitors,
+        fields: GtkBox::new(Orientation::Vertical, 5),
+        offsets: GtkBox::new(Orientation::Vertical, 0),
         status: Label::new(None),
-        apply: settings_action("Test layout"),
+        apply: settings_action("Apply changes"),
+        reset: settings_action("Reset changes"),
         drag: Cell::new(None),
     });
-    e.status.set_wrap(true);
-    e.status.set_xalign(0.);
     let weak = Rc::downgrade(&e);
-    area.set_draw_func(move |_, cr, w, h| {
-        let Some(e) = weak.upgrade() else { return };
-        let list = e.list.borrow();
-        let m = e.drag.get().map_or_else(|| map(&list, w, h), |d| d.0);
-        cr.set_source_rgb(0.09, 0.11, 0.15);
-        let _ = cr.paint();
-        for (i, d) in list.iter().enumerate() {
-            let s = &d.screen;
-            let (sw, sh) = s.extent();
-            let (x, y) = (m.x + s.x as f64 * m.scale, m.y + s.y as f64 * m.scale);
-            let (width, height) = (sw as f64 * m.scale, sh as f64 * m.scale);
-            if e.selected.get() == i {
-                cr.set_source_rgb(0.12, 0.44, 0.68)
-            } else {
-                cr.set_source_rgb(0.23, 0.30, 0.40)
-            }
-            cr.rectangle(x + 1., y + 1., (width - 2.).max(1.), (height - 2.).max(1.));
-            let _ = cr.fill();
-            cr.set_source_rgb(1., 1., 1.);
-            let name = if width > 100. {
-                format!("{}  {}", i + 1, s.name)
-            } else {
-                format!("{}", i + 1)
-            };
-            cr.set_font_size(14.);
-            if let Ok(ext) = cr.text_extents(&name) {
-                cr.move_to(x + (width - ext.width()) / 2., y + height / 2. + 5.);
-                let _ = cr.show_text(&name);
-            }
-            if i == 0 {
-                cr.rectangle(x + 2., y + 2., (width - 4.).max(1.), 3.);
-                let _ = cr.fill();
-            }
+    area.connect_resize(move |_, _, _| {
+        if let Some(e) = weak.upgrade() {
+            e.layout();
         }
     });
     let drag = gtk::GestureDrag::new();
@@ -427,7 +627,7 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
     drag.connect_drag_begin(move |_, x, y| {
         let Some(e) = weak.upgrade() else { return };
         let list = e.list.borrow();
-        let m = map(&list, e.area.width(), e.area.height());
+        let m = e.preview_map();
         for (i, d) in list.iter().enumerate().rev() {
             let s = &d.screen;
             let (w, h) = s.extent();
@@ -438,7 +638,7 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
             if u >= 0. && u < w as f64 && v >= 0. && v < h as f64 {
                 e.selected.set(i);
                 e.drag.set(Some((m, s.x, s.y)));
-                e.area.queue_draw();
+                e.layout();
                 break;
             }
         }
@@ -456,7 +656,8 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
         let (x, y) = snap(&list, i, offset(x, dx), offset(y, dy));
         list[i].screen.x = x;
         list[i].screen.y = y;
-        e.area.queue_draw();
+        drop(list);
+        e.layout();
     });
     let weak = Rc::downgrade(&e);
     drag.connect_drag_end(move |_, _, _| {
@@ -465,26 +666,101 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
             e.controls();
         }
     });
-    area.add_controller(drag);
-    root.append(&area);
-    root.append(&e.fields);
-    root.append(&e.status);
-    let bar = row();
-    let arrange = settings_action("Arrange in row");
+    area.set_tooltip_text(Some(
+        "Click a monitor to edit its settings. Drag to arrange.",
+    ));
+    let click = GestureClick::new();
+    click.set_button(1);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(&e);
-    arrange.connect_clicked(move |_| {
-        if let Some(e) = weak.upgrade() {
-            let mut x = 0;
-            for d in e.list.borrow_mut().iter_mut() {
-                d.screen.x = x;
-                d.screen.y = 0;
-                x += d.screen.extent().0;
-            }
+    click.connect_pressed(move |_, _, x, y| {
+        if let Some(e) = weak.upgrade()
+            && let Some(i) = e.index_at(x, y)
+        {
+            e.selected.set(i);
             e.controls();
         }
     });
-    bar.append(&arrange);
-    reload_button(root, &bar);
+    area.add_controller(drag.clone());
+    area.add_controller(click.clone());
+    click.group_with(&drag);
+    card.append(&overlay);
+    if e.list.borrow().len() > 1 {
+        card.append(&caption(
+            "Click a monitor to edit its settings. Drag to arrange.",
+            "outpost-card-detail",
+        ));
+    }
+    body.append(&card);
+    body.append(&e.fields);
+    body.append(&caption("Text & interface", "outpost-section-title"));
+    attach(&body, &content.text);
+    let advanced = GtkBox::new(Orientation::Vertical, 0);
+    advanced.add_css_class("outpost-display-advanced");
+    let summary = GtkBox::new(Orientation::Vertical, 2);
+    summary.append(&caption("Advanced", "outpost-display-label"));
+    summary.append(&caption(
+        "Precise positioning in logical pixels",
+        "outpost-card-detail",
+    ));
+    let disclosure = ToggleButton::new();
+    disclosure.add_css_class("outpost-display-disclosure");
+    let heading = row();
+    summary.set_hexpand(true);
+    heading.append(&summary);
+    let chevron = Image::from_icon_name("pan-down-symbolic");
+    heading.append(&chevron);
+    disclosure.set_child(Some(&heading));
+    advanced.append(&disclosure);
+    let details = GtkBox::new(Orientation::Vertical, 10);
+    details.append(&e.offsets);
+    if e.list.borrow().len() > 1 {
+        let arrange = settings_action("Arrange in row");
+        let weak = Rc::downgrade(&e);
+        arrange.connect_clicked(move |_| {
+            if let Some(e) = weak.upgrade() {
+                let mut x = 0;
+                for d in e.list.borrow_mut().iter_mut() {
+                    d.screen.x = x;
+                    d.screen.y = 0;
+                    x += d.screen.extent().0;
+                }
+                e.controls();
+            }
+        });
+        details.append(&arrange);
+    }
+    details.set_visible(false);
+    disclosure.connect_toggled({
+        let details = details.clone();
+        move |button| {
+            details.set_visible(button.is_active());
+            chevron.set_icon_name(Some(if button.is_active() {
+                "pan-up-symbolic"
+            } else {
+                "pan-down-symbolic"
+            }));
+        }
+    });
+    advanced.append(&details);
+    body.append(&advanced);
+    let bar = row();
+    bar.add_css_class("outpost-display-footer");
+    e.status.set_wrap(true);
+    e.status.set_xalign(0.);
+    e.status.set_hexpand(true);
+    bar.append(&e.status);
+    let weak = Rc::downgrade(&e);
+    e.reset.connect_clicked(move |_| {
+        if let Some(e) = weak.upgrade() {
+            e.list.replace(e.original.clone());
+            e.selected.set(0);
+            e.controls();
+        }
+    });
+    bar.append(&e.reset);
+    e.apply.add_css_class("suggested-action");
+    let content = content.clone();
     let weak = root.downgrade();
     let apply = e.apply.clone();
     let weak_editor = Rc::downgrade(&e);
@@ -500,9 +776,10 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
             .collect::<Vec<_>>()
             .join(" ");
         let weak = root.downgrade();
+        let content = content.clone();
         settings_command(&root, format!("v1 monitors test {items}\n"), move |ok| {
             if ok && let Some(root) = weak.upgrade() {
-                confirmation(&root);
+                confirmation(&root, &content);
             }
         });
     });
@@ -512,10 +789,24 @@ fn editor(root: &GtkBox, list: Vec<Display>) {
     bar.connect_map(move |_| e.update());
     root.append(&bar);
 }
-pub fn panel() -> GtkBox {
+pub fn panel(text: GtkBox, wallpaper: PathBuf) -> (GtkBox, Rc<dyn Fn()>) {
     let root = GtkBox::new(Orientation::Vertical, 8);
-    root.connect_map(load);
-    root
+    root.add_css_class("outpost-display-page");
+    root.set_vexpand(true);
+    let content = Content { text, wallpaper };
+    let weak = root.downgrade();
+    let refresh: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(root) = weak.upgrade()
+            && root.is_mapped()
+        {
+            load(&root, &content);
+        }
+    });
+    root.connect_map({
+        let refresh = Rc::clone(&refresh);
+        move |_| refresh()
+    });
+    (root, refresh)
 }
 #[test]
 fn snap_vertical_and_horizontal_edges() {
@@ -546,7 +837,7 @@ fn display_editor_round_trip() {
             stream.read_to_string(&mut command).unwrap();
             let response = match command.trim() {
                 "v1 monitors list" => {
-                    "ok\nDP-1,1920,1080,60,0,100,0,0 1280,720,60\nDP-2,1080,1920,60,0,100,1920,0\n"
+                    "ok\nDP-1,1920,1080,60,0,100,0,0 1920,1080,120 1280,720,60\nDP-2,1080,1920,60,0,100,1920,0\n"
                 }
                 "v1 monitors keep" => {
                     active = false;
@@ -559,7 +850,7 @@ fn display_editor_round_trip() {
                 }
                 "v1 monitors status" if active => "ok\nconfirm 19\n",
                 "v1 monitors status" => "ok\nidle\n",
-                "v1 monitors test DP-1,1920,1080,60,0,100,0,0 DP-2,1080,1920,60,0,100,1920,0" => {
+                "v1 monitors test DP-1,1920,1080,120,0,100,0,0 DP-2,1080,1920,60,0,100,1920,0" => {
                     active = true;
                     tests += 1;
                     "ok\n"
@@ -574,7 +865,10 @@ fn display_editor_round_trip() {
         0
     });
     gtk::init().unwrap();
-    let root = panel();
+    let (root, _) = panel(
+        GtkBox::new(Orientation::Vertical, 0),
+        PathBuf::from("/missing.png"),
+    );
     let window = gtk::Window::new();
     window.set_default_size(530, 550);
     window.set_child(Some(&root));
@@ -595,16 +889,78 @@ fn display_editor_round_trip() {
         }
         None
     }
+    fn control(w: &gtk::Widget, name: &str) -> Option<gtk::DropDown> {
+        if w.has_css_class("outpost-display-row") {
+            let mut child = w.first_child();
+            let mut matches = false;
+            while let Some(c) = child {
+                matches |= c
+                    .first_child()
+                    .and_downcast::<Label>()
+                    .is_some_and(|l| l.text() == name);
+                if matches && let Some(dropdown) = c.downcast_ref::<gtk::DropDown>() {
+                    return Some(dropdown.clone());
+                }
+                child = c.next_sibling();
+            }
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(d) = control(&c, name) {
+                return Some(d);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
     for name in [
-        "Test layout",
+        "Edit",
+        "Reset changes",
+        "Edit",
+        "Apply changes",
         "Remap",
         "Keep changes",
-        "Test layout",
+        "Edit",
+        "Apply changes",
         "Revert",
     ] {
         let start = std::time::Instant::now();
         loop {
             while glib::MainContext::default().iteration(false) {}
+            if name == "Edit" && control(root.upcast_ref(), "Refresh rate").is_some() {
+                assert!(button(root.upcast_ref(), "Apply changes").is_none());
+                control(root.upcast_ref(), "Resolution")
+                    .unwrap()
+                    .set_selected(1);
+                assert_eq!(
+                    control(root.upcast_ref(), "Refresh rate")
+                        .unwrap()
+                        .model()
+                        .unwrap()
+                        .n_items(),
+                    1
+                );
+                assert!(
+                    button(root.upcast_ref(), "Apply changes").is_none(),
+                    "a disconnected layout cannot be applied"
+                );
+                button(root.upcast_ref(), "Reset changes")
+                    .unwrap()
+                    .emit_clicked();
+                assert_eq!(
+                    control(root.upcast_ref(), "Refresh rate")
+                        .unwrap()
+                        .model()
+                        .unwrap()
+                        .n_items(),
+                    2
+                );
+                control(root.upcast_ref(), "Refresh rate")
+                    .unwrap()
+                    .set_selected(1);
+                assert!(button(root.upcast_ref(), "Apply changes").is_some());
+                break;
+            }
             if name == "Remap" && button(root.upcast_ref(), "Keep changes").is_some() {
                 root.set_visible(false);
                 root.set_visible(true);
@@ -620,5 +976,351 @@ fn display_editor_round_trip() {
     }
     assert_eq!(server.join().unwrap(), 2);
     window.close();
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn resolution_and_refresh_choices_stay_within_supported_modes() {
+    let modes = [
+        (1920, 1080, 60),
+        (1920, 1080, 120),
+        (1280, 720, 60),
+        (2560, 1440, 144),
+    ];
+    assert_eq!(
+        resolutions(&modes),
+        [(1920, 1080), (1280, 720), (2560, 1440)]
+    );
+    assert_eq!(rates(&modes, (1920, 1080)), [60, 120]);
+    assert_eq!(mode_for_size(&modes, (1920, 1080), 120), (1920, 1080, 120));
+    assert_eq!(mode_for_size(&modes, (1280, 720), 120), (1280, 720, 60));
+    for size in resolutions(&modes) {
+        for hz in [30, 60, 120, 144] {
+            assert!(modes.contains(&mode_for_size(&modes, size, hz)));
+        }
+    }
+}
+
+#[test]
+fn inventory_preserves_current_modes_and_rejects_missing_displays() {
+    let d = inventory(vec![
+        "DP-1,1920,1080,60,0,113,0,0 1920,1080,60 1920,1080,120".into(),
+    ])
+    .unwrap();
+    assert_eq!(d[0].modes, [(1920, 1080, 60), (1920, 1080, 120)]);
+    assert_eq!(d[0].screen.zoom, 113);
+    assert!(inventory(vec![]).is_err());
+    assert!(inventory(vec!["invalid".into()]).is_err());
+}
+
+#[test]
+#[ignore = "requires native GTK display; exports the real Global Settings display page"]
+fn native_display_page_review() {
+    use std::os::unix::net::UnixListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    let path = outpost_tokens::runtime_path(CONTROL_SOCKET_FILE);
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server_reads = reads.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_server = stop.clone();
+    let server = std::thread::spawn(move || {
+        while !stop_server.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut command = String::new();
+                    stream.read_to_string(&mut command).unwrap();
+                    let response = match command.trim() {
+                        "v1 monitors list" => {
+                            server_reads.fetch_add(1, Ordering::Relaxed);
+                            "ok\nVirtual-1,1280,800,120,0,100,0,0 1280,800,60\n"
+                        }
+                        "v1 monitors status" => "ok\nidle\n",
+                        other => panic!("unexpected display review command: {other}"),
+                    };
+                    stream.write_all(response.as_bytes()).unwrap();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    });
+    gtk::init().unwrap();
+    let app = Application::builder()
+        .application_id("org.resf.outpost.DisplayReview")
+        .build();
+    app.register(None::<&gio::Cancellable>).unwrap();
+    build_ui(&app, 0);
+    let window = app.windows().into_iter().next().unwrap();
+    fn descendants(w: &gtk::Widget) -> Vec<gtk::Widget> {
+        let mut all = vec![w.clone()];
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            all.extend(descendants(&c));
+            child = c.next_sibling();
+        }
+        all
+    }
+    let (workspace_settings, _) = settings_panel_for(1, false);
+    let workspace_widgets = descendants(workspace_settings.upcast_ref());
+    assert!(
+        workspace_widgets
+            .iter()
+            .filter_map(|w| w.downcast_ref::<gtk::Stack>())
+            .all(|s| s.child_by_name("display").is_none())
+    );
+    assert!(
+        !workspace_widgets
+            .iter()
+            .filter_map(|w| w.downcast_ref::<Label>())
+            .any(|l| l.text() == "Display" || l.text() == "Desktop zoom")
+    );
+    let widgets = descendants(window.upcast_ref());
+    let stack = widgets
+        .iter()
+        .find_map(|w| w.downcast_ref::<gtk::Stack>())
+        .unwrap();
+    for widget in &widgets {
+        if let Some(button) = widget.downcast_ref::<Button>()
+            && button.has_css_class("outpost-nav-row")
+            && descendants(widget).iter().any(|w| {
+                w.downcast_ref::<Label>()
+                    .is_some_and(|l| l.text() == "Display")
+            })
+        {
+            button.emit_clicked();
+        }
+    }
+    assert_eq!(stack.visible_child_name().as_deref(), Some("display"));
+    let panel = descendants(window.upcast_ref())
+        .into_iter()
+        .find(|w| w.has_css_class("outpost-display-page"))
+        .unwrap()
+        .downcast::<GtkBox>()
+        .unwrap();
+    // Render real widgets with deterministic monitor inventory, without changing hardware.
+    let content = Content {
+        text: setting_choice_row(
+            "Application text size",
+            "Text size in supported applications.",
+            [
+                (
+                    "Small",
+                    PreferenceCommand::ApplicationScale(85).encode(),
+                    false,
+                ),
+                (
+                    "Comfortable",
+                    PreferenceCommand::ApplicationScale(100).encode(),
+                    true,
+                ),
+                (
+                    "Large",
+                    PreferenceCommand::ApplicationScale(115).encode(),
+                    false,
+                ),
+            ],
+        ),
+        wallpaper: background_selection_display("aurora-fold", "workspace-background").1,
+    };
+    // Finish the original asynchronous inventory request before injecting the fixture.
+    for _ in 0..50 {
+        while glib::MainContext::default().iteration(false) {}
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let navigation = widgets
+        .iter()
+        .find_map(|w| {
+            w.downcast_ref::<Button>().filter(|b| {
+                b.has_css_class("outpost-nav-row")
+                    && descendants(w).iter().any(|c| {
+                        c.downcast_ref::<Label>()
+                            .is_some_and(|l| l.text() == "Display")
+                    })
+            })
+        })
+        .unwrap();
+    let previous = reads.load(Ordering::Relaxed);
+    assert!(previous > 0, "opening Display reads its inventory");
+    navigation.emit_clicked();
+    let started = std::time::Instant::now();
+    while reads.load(Ordering::Relaxed) == previous || !panel.is_sensitive() {
+        while glib::MainContext::default().iteration(false) {}
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "clicking the current Display page must reload"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        previous + 1,
+        "one page click issues one inventory read"
+    );
+    for (name, lines, width, height) in [
+        (
+            "single",
+            vec!["Virtual-1,1280,800,120,0,100,0,0 1280,800,60".into()],
+            1280,
+            960,
+        ),
+        (
+            "multiple",
+            vec![
+                "DP-1,1920,1080,60,0,100,0,0 1920,1080,120 1280,720,60".into(),
+                "DP-2,1920,1080,60,0,100,1920,0".into(),
+            ],
+            1280,
+            1000,
+        ),
+        (
+            "compact",
+            vec!["Virtual-1,1280,800,120,0,100,0,0".into()],
+            800,
+            700,
+        ),
+    ] {
+        window
+            .surface()
+            .unwrap()
+            .emit_by_name::<()>("layout", &[&width, &height]);
+        window.set_default_size(width, height);
+        let inventory = inventory(lines).unwrap();
+        editor(&panel, inventory.clone(), &content);
+        for _ in 0..60 {
+            while glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let widgets = descendants(panel.upcast_ref());
+        assert!(
+            !widgets
+                .iter()
+                .filter_map(|w| w.downcast_ref::<Label>())
+                .any(|l| l.text() == "Refresh")
+        );
+        assert!(
+            !widgets
+                .iter()
+                .filter_map(|w| w.downcast_ref::<Label>())
+                .any(|l| l.text() == "Desktop zoom")
+        );
+        assert_eq!(
+            widgets
+                .iter()
+                .filter(|w| w.has_css_class("outpost-display-row"))
+                .count(),
+            6
+        );
+        let apply = widgets
+            .iter()
+            .find_map(|w| {
+                w.downcast_ref::<Button>()
+                    .filter(|b| b.label().as_deref() == Some("Apply changes"))
+            })
+            .unwrap();
+        assert!(!apply.is_sensitive());
+        let footer_bounds = apply.compute_bounds(&window).unwrap();
+        assert!(
+            footer_bounds.y() >= 0.
+                && footer_bounds.y() + footer_bounds.height() <= window.height() as f32,
+            "{name}: Apply must remain visible"
+        );
+        if inventory.len() > 1 {
+            let area = widgets
+                .iter()
+                .find_map(|w| w.downcast_ref::<gtk::DrawingArea>())
+                .unwrap();
+            let m = map(&inventory, area.width(), area.height() - 32);
+            let controllers = area.observe_controllers();
+            let drag = (0..controllers.n_items())
+                .find_map(|i| controllers.item(i).and_downcast::<gtk::GestureDrag>())
+                .unwrap();
+            let x = m.x + 2880. * m.scale;
+            let y = m.y + 540. * m.scale;
+            let click = (0..controllers.n_items())
+                .find_map(|i| controllers.item(i).and_downcast::<GestureClick>())
+                .unwrap();
+            click.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+            assert!(
+                descendants(panel.upcast_ref())
+                    .iter()
+                    .filter_map(|w| w.downcast_ref::<Label>())
+                    .any(|l| l.has_css_class("outpost-section-title") && l.text() == "DP-2")
+            );
+            assert!(
+                !apply.is_sensitive(),
+                "selection alone must not stage changes"
+            );
+            drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+            drag.emit_by_name::<()>("drag-update", &[&(-1920. * m.scale), &(1080. * m.scale)]);
+            drag.emit_by_name::<()>("drag-end", &[&0., &0.]);
+            assert!(
+                apply.is_sensitive(),
+                "dragging to a connected layout enables Apply"
+            );
+            let find = |name: &str| {
+                descendants(panel.upcast_ref())
+                    .into_iter()
+                    .find_map(|w| {
+                        w.downcast::<Button>()
+                            .ok()
+                            .filter(|b| b.label().as_deref() == Some(name))
+                    })
+                    .unwrap()
+            };
+            find("Make primary").emit_clicked();
+            assert!(apply.is_sensitive());
+            find("Reset changes").emit_clicked();
+            assert!(!apply.is_sensitive());
+        }
+        let disclosure = widgets
+            .iter()
+            .find_map(|w| {
+                w.downcast_ref::<ToggleButton>()
+                    .filter(|b| b.has_css_class("outpost-display-disclosure"))
+            })
+            .unwrap();
+        disclosure.set_active(true);
+        assert!(
+            descendants(panel.upcast_ref())
+                .iter()
+                .filter_map(|w| w.downcast_ref::<gtk::SpinButton>())
+                .all(|w| w.is_visible())
+        );
+        disclosure.set_active(false);
+        let text = widgets
+            .iter()
+            .find(|w| w.has_css_class("outpost-segmented"))
+            .unwrap();
+        assert!(text.width() > 200 && text.width() < panel.width());
+        for _ in 0..20 {
+            while glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if let Some(directory) = env::var_os("OUTPOST_UI_REVIEW_DIR") {
+            fs::create_dir_all(&directory).unwrap();
+            let snapshot = gtk::Snapshot::new();
+            gtk::WidgetPaintable::new(Some(&window)).snapshot(
+                &snapshot,
+                f64::from(window.width()),
+                f64::from(window.height()),
+            );
+            window
+                .renderer()
+                .unwrap()
+                .render_texture(snapshot.to_node().unwrap(), None)
+                .save_to_png(PathBuf::from(directory).join(format!("display-{name}.png")))
+                .unwrap();
+        }
+    }
+    window.close();
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
     fs::remove_file(path).unwrap();
 }
