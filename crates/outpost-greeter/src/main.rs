@@ -21,6 +21,7 @@ use outpost_login_manager::{
     write_system_action_request,
 };
 
+mod banner;
 mod power;
 mod startup;
 
@@ -425,14 +426,7 @@ fn build_ui(application: &Application) {
     content.add_overlay(&authentication);
 
     if let Ok(banner_text) = env::var("OUTPOST_LOGIN_BANNER") {
-        let banner = Label::new(Some(&banner_text));
-        banner.add_css_class("administrator-banner");
-        banner.set_halign(Align::Center);
-        banner.set_valign(Align::Start);
-        banner.set_margin_top(88);
-        banner.set_max_width_chars(100);
-        banner.set_wrap(true);
-        content.add_overlay(&banner);
+        banner::install(&content, &banner_text, &center, &clock);
     }
 
     let footer = GtkBox::new(Orientation::Horizontal, 18);
@@ -821,7 +815,11 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .clock-time {{ font-size: 22px; font-weight: 800; }}\n\
          .clock-date {{ font-size: 14px; font-weight: 400; }}\n\
          .authentication-label {{ color: {text}; font-size: 13px; }}\n\
-         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 650; padding: 9px 18px; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; }}\n\
+         .administrator-banner {{ color: {text}; font-size: 14px; font-weight: 400; background: {surface}; border: 1px solid rgba(244,239,229,0.34); border-radius: 6px; padding: 9px 0; }}\n\
+         .administrator-banner label {{ padding: 0 18px; }}\n\
+         .administrator-banner scrollbar, .administrator-banner trough {{ background: transparent; border: none; }}\n\
+         .administrator-banner slider {{ background: {muted}; border-radius: 4px; }}\n\
+         .administrator-banner:focus-visible {{ outline: 2px solid {focus}; }}\n\
          .greeter-footer {{ color: {text}; }}\n\
          .login-settings-popover contents {{ min-width: 310px; background: {surface}; color: {text}; border: 1px solid rgba(244,239,229,0.30); border-radius: 8px; }}\n\
          .login-settings-title {{ color: {text}; font-size: 18px; font-weight: 750; }}\n\
@@ -873,9 +871,7 @@ mod tests {
         assert!(held.repeats(Key::KP_Enter, keypad));
     }
 
-    #[test]
-    #[ignore = "requires an isolated GTK display"]
-    fn login_feedback_keeps_the_button_and_form_geometry_stable() {
+    fn install_test_stylesheet() {
         gtk::init().unwrap();
         let provider = gtk::CssProvider::new();
         provider.load_from_data(&stylesheet());
@@ -884,6 +880,19 @@ mod tests {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_USER + 2,
         );
+    }
+
+    fn settle() {
+        for _ in 0..20 {
+            while glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display"]
+    fn login_feedback_keeps_the_button_and_form_geometry_stable() {
+        install_test_stylesheet();
         let (actions, button, progress, spinner, status) = login_actions();
         let window = gtk::Window::new();
         window.set_default_size(600, 500);
@@ -892,12 +901,6 @@ mod tests {
         actions.set_valign(Align::Center);
         window.set_child(Some(&actions));
         window.present();
-        let settle = || {
-            for _ in 0..20 {
-                while glib::MainContext::default().iteration(false) {}
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
         settle();
         let geometry = || (actions.allocation(), button.allocation());
         let baseline = geometry();
@@ -918,6 +921,80 @@ mod tests {
         settle();
         assert_eq!(geometry(), baseline);
         window.close();
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display"]
+    fn banner_line_breaks_scroll_inside_a_bounded_overlay() {
+        install_test_stylesheet();
+        let lines = ["Authorized use only. Activity may be monitored by the owner of this system.";
+            40]
+            .join("\n");
+        let word = "x".repeat(2048);
+        for (width, height, text) in [
+            (1280, 480, &lines),
+            (1024, 600, &lines),
+            (1024, 768, &lines),
+            (1280, 800, &lines),
+            (1024, 600, &word),
+            (1280, 800, &word),
+        ] {
+            let (form, _sign_in, _progress, _spinner, _status) = login_actions();
+            form.set_size_request(FORM_WIDTH, 420);
+            form.set_halign(Align::Center);
+            form.set_valign(Align::Center);
+            let clock = GtkBox::new(Orientation::Vertical, 1);
+            clock.append(&Label::new(Some("Wednesday, September 30")));
+            clock.set_halign(Align::End);
+            clock.set_valign(Align::Start);
+            clock.set_margin_end(24);
+            let content = Overlay::new();
+            content.set_size_request(width, height);
+            content.add_overlay(&form);
+            content.add_overlay(&clock);
+            let long = banner::install(&content, text, &form, &clock);
+            let window = gtk::Window::new();
+            window.set_child(Some(&content));
+            window.present();
+            settle();
+            let clear = || {
+                let banner = long.allocation();
+                // One line of text is the least that stays visible.
+                assert!(banner.height() > 30, "{width}x{height}: {banner:?}");
+                assert!(banner.width() > 300, "{width}x{height}: {banner:?}");
+                // The form and a line do not both fit on the lowest screen.
+                assert!(height > 480 || banner.height() < 45, "{banner:?}");
+                assert!(
+                    height == 480 || banner.y() + banner.height() < form.allocation().y(),
+                    "{width}x{height}: {banner:?} covers {:?}",
+                    form.allocation()
+                );
+                assert!(
+                    banner.x() + banner.width() < clock.allocation().x(),
+                    "{width}x{height}: {banner:?} covers {:?}",
+                    clock.allocation()
+                );
+            };
+            clear();
+            let viewport = long.child().and_downcast::<gtk::Viewport>().unwrap();
+            let label = viewport.child().and_downcast::<Label>().unwrap();
+            assert!(label.uses_markup());
+            assert!(long.grab_focus(), "a long banner takes the keyboard");
+            // The form can change its height while the banner is there.
+            form.set_size_request(FORM_WIDTH, 400);
+            settle();
+            clear();
+            content.remove_overlay(&long);
+            let short = banner::install(&content, "Authorized use only.", &form, &clock);
+            settle();
+            let adjustment = short.vadjustment();
+            assert_eq!(
+                short.is_focusable(),
+                adjustment.upper() > adjustment.page_size(),
+                "only clipped text needs a Tab stop at {width}x{height}"
+            );
+            window.close();
+        }
     }
 
     #[test]
