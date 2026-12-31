@@ -11881,7 +11881,7 @@ impl SelectionHandler for State {
         if clipboard_copy_notice(ty, mime_types.as_deref())
             && let Err(error) = self.add_notification(
                 "Copied to clipboard",
-                "Paste with Ctrl+V, or Ctrl+Shift+V in Terminal.",
+                "Terminal paste: Ctrl+Shift+V",
                 Instant::now(),
             )
         {

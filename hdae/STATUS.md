@@ -9,8 +9,19 @@ shortcut; never include clipboard contents. Add cross-client Editor-to-Ptyxis GU
 coverage, with a unique output file and exact text verification. Browser-specific
 manual validation remains separate from this native protocol regression.
 
-Harness unit tests: 26 passed. Linux build and GUI validation pending in an isolated
-Rocky VM on SSH 2223. Existing demo and laptop are unchanged. No push/PR authorized.
+Verification in an isolated Rocky VM on SSH 2223: 10 clipboard unit tests and
+26 harness unit tests passed. The new native cross-client GUI regression passed
+in 14.9 seconds. A VM-only Firefox variant passed in 18.8 seconds after allowing
+its initial window to become ready; Firefox is not a dependency of the CI lane.
+Both use Ctrl+Shift+V and verify actual terminal input against exact fixture text.
+Initial receiver attempts raced asynchronous paste with Return and captured
+bracketed-paste delimiters; the committed receiver explicitly configures its TTY,
+announces readiness, and waits for bytes without executing copied text.
+The captured native UI showed the generic copy toast; its detail was shortened to
+fit the existing notification width. Final clipboard tests and strict Clippy passed.
+Evidence: VM /tmp/clipboard-verified/result.json and /tmp/clipboard-final-tests.log.
+Existing demo and laptop are unchanged. No transfer defect was reproduced with
+the standard shortcut, and no shortcut remapping was introduced. No push/PR authorized.
 Active skill: `.agents/skills/hdae-development/SKILL.md` (bounded maintenance);
 reload after context shift. No gate opened or closed.
 

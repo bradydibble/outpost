@@ -15,6 +15,7 @@ def test_copy_from_another_application_to_terminal(desktop, report):
     desktop.wait(lambda: text in desktop.editor_text(), 'source text entered')
     desktop.key('ctrl-a')
     desktop.key('ctrl-c')
+    desktop.capture('copy-toast')
     # Remove the selection without copying again. The clipboard must retain it.
     desktop.key('backspace')
     desktop.wait(lambda: desktop.editor_text() == [''], 'source text removed')
@@ -24,17 +25,18 @@ def test_copy_from_another_application_to_terminal(desktop, report):
     desktop.wait(lambda: any('ptyxis' in line.lower() and '\tfocused\t' in line
                             for line in desktop.state()['windows'].get(
                                 'outpost-windows-v2-1', '').splitlines()), 'Terminal focused')
-    # cat treats the pasted bytes as data, never as a shell command. The unique
-    # output path prevents a stale file from turning a failed paste into a pass.
-    desktop.type('cat > ' + path)
+    # The receiver reads actual terminal input without executing clipboard text.
+    # Wait for it to be ready, then for asynchronous paste delivery, not a sleep
+    # followed by Return that could overtake the clipboard transfer.
+    desktop.type('python3 /home/outpost/src/tests/fixtures/clipboard/receive.py '
+                 + path + ' ' + str(len(text)))
     desktop.key('ret')
-    desktop.wait(lambda: desktop.guest('test -f ' + path + ' && echo ready || true').strip(),
-                 'Terminal is reading paste as data')
+    ready = directory + '/pasted.ready'
+    desktop.wait(lambda: desktop.guest('test -f ' + ready + ' && echo ready || true').strip(),
+                 'Terminal receiver ready')
     desktop.key('ctrl-shift-v')
-    desktop.key('ret')
-    desktop.key('ctrl-d')
     desktop.wait(lambda: desktop.guest('cat ' + path + ' 2>/dev/null || true')
-                 == text + '\n', 'exact cross-application clipboard contents')
+                 == text, 'exact cross-application clipboard contents')
     desktop.capture('terminal-pasted')
     desktop.logout()
     report['checks'].append('Ctrl+Shift+V transfers exact text from a separate client into Ptyxis')

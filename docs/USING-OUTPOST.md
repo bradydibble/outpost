@@ -37,6 +37,14 @@ Each Workspace independently owns:
 - its name, isolation profile, network access, root policy, and folder shares;
 - its private clipboard and persistence behavior when isolated.
 
+## Copy and paste
+
+Use Ctrl+C and Ctrl+V in ordinary applications. In Terminal, use Ctrl+Shift+C
+and Ctrl+Shift+V; Ctrl+C interrupts a command and Ctrl+V quotes the next character.
+An explicit copy displays a generic “Copied to clipboard” toast without its contents.
+Middle-click pastes the separate primary selection (usually highlighted text),
+which can differ from the clipboard copied with Ctrl+C.
+
 ## Workspace profiles
 
 ### Host Access
