@@ -19,7 +19,7 @@ active after it is published in GitHub; local validation is recorded separately.
 | --- | --- |
 | Sign in/out | Real wrong/correct password, consecutive sessions, descendant cleanup |
 | Lock/unlock | Real wrong/correct password, same session retained, usable desktop afterward |
-| Documents | Real Editor launch, typing, clipboard copy/paste, save dialog, close/reopen, exact file contents |
+| Documents | Real Editor launch, typing, clipboard copy/paste, save dialog, close/reopen, exact file contents; cross-client Editor-to-Ptyxis paste with Ctrl+Shift+V and exact file verification |
 | Workspaces | Real host/ephemeral/sandbox creation, app ownership, switching, close/cleanup, cancel and invalid-share recovery |
 | Workspace volumes | Real Ephemeral/Sandboxed RO and RW shares; Terminal-launched probe reads, denies RO writes, persists RW writes and checks namespace ownership |
 | Workspace capabilities | Real enabled/root-blocked controls; account/configuration/package write denial, camera/audio/USB exposure, document FUSE mount and network connection denial |

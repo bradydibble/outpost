@@ -11877,10 +11877,19 @@ impl SelectionHandler for State {
         else {
             return;
         };
+        let mime_types = source.map(|source| source.mime_types());
+        if clipboard_copy_notice(ty, mime_types.as_deref())
+            && let Err(error) = self.add_notification(
+                "Copied to clipboard",
+                "Paste with Ctrl+V, or Ctrl+Shift+V in Terminal.",
+                Instant::now(),
+            )
+        {
+            tracing::warn!(%error, "could not show clipboard notification");
+        }
         // The new copy is the current one, also when history does not keep it.
         self.clipboard_active_entries.remove(&context);
-        self.pending_clipboard_capture = source
-            .map(|source| source.mime_types())
+        self.pending_clipboard_capture = mime_types
             .filter(|mime_types| !selection_is_a_password(mime_types))
             .map(|mime_types| PendingClipboardCapture {
                 context,
@@ -11913,6 +11922,13 @@ impl SelectionHandler for State {
             let _ = file.write_all(&data);
         });
     }
+}
+
+// Notify only for explicit copies, never selection highlights or ownership clears.
+// The notice is generic even when a password manager excludes its copy from history.
+fn clipboard_copy_notice(target: SelectionTarget, mime_types: Option<&[String]>) -> bool {
+    selection_belongs_in_clipboard_history(target)
+        && mime_types.is_some_and(|types| !types.is_empty())
 }
 
 const fn selection_belongs_in_clipboard_history(target: SelectionTarget) -> bool {
@@ -17016,6 +17032,28 @@ mod tests {
         ));
         assert!(!selection_belongs_in_clipboard_history(
             SelectionTarget::Primary
+        ));
+    }
+
+    #[test]
+    fn clipboard_notice_requires_an_explicit_nonempty_offer() {
+        let types = vec!["text/plain;charset=utf-8".to_owned()];
+        assert!(clipboard_copy_notice(
+            SelectionTarget::Clipboard,
+            Some(&types)
+        ));
+        assert!(!clipboard_copy_notice(
+            SelectionTarget::Primary,
+            Some(&types)
+        ));
+        assert!(!clipboard_copy_notice(SelectionTarget::Clipboard, None));
+        assert!(!clipboard_copy_notice(
+            SelectionTarget::Clipboard,
+            Some(&[])
+        ));
+        assert!(clipboard_copy_notice(
+            SelectionTarget::Clipboard,
+            Some(&["x-kde-passwordManagerHint".to_owned()]),
         ));
     }
 

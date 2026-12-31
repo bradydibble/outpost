@@ -1,3 +1,19 @@
+# Clipboard feedback and Terminal paste regression
+
+Bounded maintenance on `fix/clipboard-transfer`, based on main `548d87f`.
+Owner reported browser-to-Terminal paste failure, then confirmed using Ctrl+V
+without Shift. Preserve Ptyxis standard Ctrl+Shift+V behavior and primary-selection
+middle-click semantics. No transfer failure has yet been reproduced with the
+correct shortcut. Add a generic explicit-copy toast, including the Terminal paste
+shortcut; never include clipboard contents. Add cross-client Editor-to-Ptyxis GUI
+coverage, with a unique output file and exact text verification. Browser-specific
+manual validation remains separate from this native protocol regression.
+
+Harness unit tests: 26 passed. Linux build and GUI validation pending in an isolated
+Rocky VM on SSH 2223. Existing demo and laptop are unchanged. No push/PR authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md` (bounded maintenance);
+reload after context shift. No gate opened or closed.
+
 # VM memory and combined PR delivery
 
 Owner requested more VM memory after a confirmed OOM kill of the isolated
