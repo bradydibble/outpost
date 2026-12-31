@@ -1066,6 +1066,19 @@ fn scale_for_area(area: Option<CoreRect>, outputs: impl Iterator<Item = (CoreRec
         .filter_map(|(bounds, scale)| area.is_some_and(|r| r.intersects(bounds)).then_some(scale))
         .fold(1., f64::max)
 }
+
+/// Every window once with its place. The general list also holds the windows of
+/// the native shell, but does not know their place.
+fn window_places<S: Clone + PartialEq>(
+    windows: impl Iterator<Item = (S, Option<CoreRect>)>,
+    shell: &[(S, CoreRect)],
+) -> Vec<(S, Option<CoreRect>)> {
+    windows
+        .filter(|(window, _)| shell.iter().all(|(own, _)| own != window))
+        .chain(shell.iter().map(|(own, place)| (own.clone(), Some(*place))))
+        .collect()
+}
+
 impl State {
     pub(super) fn sync_membership(&self) {
         let update = |surface: &WlSurface, area: Option<CoreRect>| {
@@ -1088,10 +1101,8 @@ impl State {
                 }
             }
         };
-        for record in &self.surfaces {
-            let Some(ws) = self.workspace_models.get(record.workspace) else {
-                continue;
-            };
+        let windows = self.surfaces.iter().filter_map(|record| {
+            let ws = self.workspace_models.get(record.workspace)?;
             let bounds = match record.role {
                 SurfaceRole::Client(id) => ws.window_geometry(id),
                 SurfaceRole::Rail => Some(ws.rail_geometry()),
@@ -1099,16 +1110,13 @@ impl State {
                 SurfaceRole::Modal(_) => ws.modal().map(|m| m.1),
                 SurfaceRole::Pending => None,
             };
-            update(&record.surface, bounds);
+            Some((record.surface.clone(), bounds))
+        });
+        for (surface, bounds) in window_places(windows, &self.native_shell.surfaces()) {
+            update(&surface, bounds);
         }
         for popup in &self.popups {
             update(&popup.surface, Some(popup.geometry))
-        }
-        for (window, rect) in &self.native_shell.windows {
-            update(window.wl_surface(), Some(*rect))
-        }
-        for (popup, rect) in &self.native_shell.popups {
-            update(popup.wl_surface(), Some(*rect))
         }
     }
 }
@@ -1599,6 +1607,24 @@ fn preferred_fractional_scale_follows_the_monitors_under_the_window() {
         1.75
     );
     assert_eq!(scale_for_area(None, outputs.into_iter()), 1.);
+}
+
+// Two places in turn mean two scales in turn, and the window draws without end.
+#[test]
+fn windows_of_the_native_shell_have_one_place() {
+    let (editor, footer) = (
+        CoreRect::new(0, 0, 900, 600),
+        CoreRect::new(300, 700, 500, 60),
+    );
+    let windows = [("editor", Some(editor)), ("footer", None), ("new", None)];
+    assert_eq!(
+        window_places(windows.into_iter(), &[("footer", footer)]),
+        [
+            ("editor", Some(editor)),
+            ("new", None),
+            ("footer", Some(footer))
+        ]
+    );
 }
 
 #[test]
