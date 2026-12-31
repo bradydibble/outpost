@@ -43,7 +43,8 @@ pub fn overview_viewports(area: Rect, count: usize) -> Vec<Rect> {
     let margin_x = (area.width * 82 / 1280).max(1);
     let preferred_gap_x = (area.width * 60 / 1280).max(1);
     let top = area.y + area.height * 96 / 800;
-    let bottom_reserved = (area.height * 128 / 800).max(1);
+    // The footer takes 84 pixels and a caption 28 under its card, on small outputs too.
+    let bottom_reserved = (area.height * 128 / 800).max(112);
     let preferred_row_gap = (area.height * 32 / 800).max(32);
     let content_height = (area.height - (top - area.y) - bottom_reserved).max(1);
 
