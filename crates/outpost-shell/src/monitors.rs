@@ -356,6 +356,11 @@ impl Editor {
         for (i, d) in list.iter().enumerate() {
             let screen = &self.monitors[i];
             let (x, y, w, h) = m.bounds(&d.screen);
+            if w < 32 || h < 40 {
+                screen.add_css_class("compact");
+            } else {
+                screen.remove_css_class("compact");
+            }
             screen.set_size_request(w, h);
             self.preview.move_(screen, x.into(), y.into());
             if i == self.selected.get() {
@@ -366,7 +371,7 @@ impl Editor {
         }
     }
     fn index_at(&self, x: f64, y: f64) -> Option<usize> {
-        let m = self.preview_map();
+        let m = self.drag.get().map_or_else(|| self.preview_map(), |d| d.0);
         self.list
             .borrow()
             .iter()
@@ -646,9 +651,22 @@ fn editor(root: &GtkBox, list: Vec<Display>, content: &Content) {
             e.controls();
         }
     });
-    area.set_tooltip_text(Some(
-        "Click a monitor to edit its settings. Drag to arrange.",
-    ));
+    area.set_has_tooltip(true);
+    let weak = Rc::downgrade(&e);
+    area.connect_query_tooltip(move |_, x, y, _, tooltip| {
+        let Some(e) = weak.upgrade() else {
+            return false;
+        };
+        let Some(i) = e.index_at(x.into(), y.into()) else {
+            return false;
+        };
+        tooltip.set_text(Some(&format!(
+            "Display {} · {}",
+            i + 1,
+            e.list.borrow()[i].screen.name
+        )));
+        true
+    });
     let click = GestureClick::new();
     click.set_button(1);
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1170,6 +1188,15 @@ fn native_display_page_review() {
             880,
         ),
         (
+            "mixed-scale",
+            vec![
+                "DP-1,3840,2160,60,270,100,0,0".into(),
+                "DP-2,640,480,60,0,300,2160,0".into(),
+            ],
+            1000,
+            800,
+        ),
+        (
             "compact",
             vec!["Virtual-1,1280,800,120,0,100,0,0".into()],
             800,
@@ -1260,6 +1287,14 @@ fn native_display_page_review() {
                     .unwrap();
                 assert_eq!(&target, area.upcast_ref::<gtk::Widget>());
             }
+            for pair in icons.windows(2) {
+                let a = pair[0].compute_bounds(area).unwrap();
+                let b = pair[1].compute_bounds(area).unwrap();
+                assert!(
+                    (a.x() + a.width() - b.x()).abs() < 0.01,
+                    "{name}: shared edge"
+                );
+            }
             let last = &inventory.last().unwrap().screen;
             let (left, top, w, h) = m.bounds(last);
             let x = f64::from(left + w / 2);
@@ -1289,6 +1324,12 @@ fn native_display_page_review() {
                 apply.is_sensitive(),
                 "dragging to a connected layout enables Apply"
             );
+            let positions: Vec<_> = descendants(panel.upcast_ref())
+                .iter()
+                .filter_map(|w| w.downcast_ref::<gtk::SpinButton>())
+                .map(|spin| spin.value_as_int())
+                .collect();
+            assert_eq!(positions, [0, inventory[0].screen.extent().1], "{name}");
             let find = |name: &str| {
                 descendants(panel.upcast_ref())
                     .into_iter()
