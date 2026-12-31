@@ -1,0 +1,137 @@
+name: Rocky 10 development RPMs
+on:
+  push:
+    branches: [main, poc/rocky-rpm-repository]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rpm-repository.yml
+      - tools/rpm/**
+      - tests/test-rpm-repository.py
+permissions:
+  contents: read
+jobs:
+  repository-test:
+    runs-on: ubuntu-24.04
+    container: rockylinux:10.3
+    timeout-minutes: 10
+    steps:
+      - run: dnf -y install git rpm-build createrepo_c python3
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: python3 tests/test-rpm-repository.py
+
+  build:
+    if: github.event_name != 'pull_request'
+    needs: repository-test
+    name: Rocky 10 / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: rockylinux:10.3
+    timeout-minutes: 120
+    steps:
+      - name: Install build tools in Rocky
+        run: |
+          dnf -y install dnf-plugins-core git rpm-build cpio tar gzip
+          dnf config-manager --set-enabled crb
+          dnf -y install epel-release
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the committed source as unsigned RPMs
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_ATTEMPT: ${{ github.run_attempt }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          dnf -y builddep packaging/outpost.spec
+          export OUTPOST_RPM_RELEASE="0.2.${BUILD_NUMBER}.${BUILD_ATTEMPT}.git$(git rev-parse --short=12 HEAD)"
+          sh tools/rpm/build.sh --binary
+          mkdir -p artifacts
+          cp outpost-*.rpm artifacts/
+          git rev-parse HEAD > artifacts/commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rpm-${{ matrix.arch }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+
+  repository:
+    name: Assemble unsigned DNF repository
+    needs: build
+    runs-on: ubuntu-24.04
+    container: rockylinux:10.3
+    timeout-minutes: 10
+    steps:
+      - run: dnf -y install git rpm createrepo_c python3
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: rpm-*
+          path: packages
+      - name: Generate metadata and DNF configuration
+        env:
+          REPOSITORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          for arch in aarch64 x86_64; do
+            test "$(cat "packages/rpm-$arch/commit.txt")" = "$GITHUB_SHA"
+          done
+          python3 tools/rpm/repository.py packages repository "$REPOSITORY_URL" --max-bytes 900000000
+          printf '%s\n' "$GITHUB_SHA" > repository/COMMIT
+          printf '%s\n' 'Unsigned repository assembled and validated for Pages deployment.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: outpost-dnf-repository
+          path: repository/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: repository/
+
+  deploy:
+    name: Publish latest DNF repository to Pages
+    concurrency:
+      group: outpost-rpm-pages
+      cancel-in-progress: false
+    needs: repository
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/poc/rocky-rpm-repository'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Skip superseded commits
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)
+          if [ "$current" = "$GITHUB_SHA" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'A newer commit exists; retaining this build as an artifact only.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        if: steps.current.outputs.deploy == 'true'
+        id: deployment

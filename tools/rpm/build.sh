@@ -12,7 +12,7 @@ version=0.1.0
 if [ -z "${OUTPOST_RPM_SOURCE_TAR:-}" ]; then
     cd "$root"
     git diff --quiet && git diff --cached --quiet || fail 'commit tracked changes before building RPM sources'
-    release="0.1.git$(git rev-parse --short=12 HEAD)"
+    release=${OUTPOST_RPM_RELEASE:-"0.1.git$(git rev-parse --short=12 HEAD)"}
 else
     release=${OUTPOST_RPM_RELEASE:?source archive requires OUTPOST_RPM_RELEASE}
 fi

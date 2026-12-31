@@ -102,3 +102,70 @@ binary RPMs, and installs in a separate raw-cloud-image VM. It does not reuse th
 build VM or the prepared desktop base for installation. See
 [QEMU laboratory](../tools/qemu/README.md#clean-rpm-installation) for review and
 headless startup verification.
+
+## Unsigned development repository POC
+
+`.github/workflows/rpm-repository.yml` builds every push to `main`, and supports
+manual dispatch. Native GitHub x86_64 and ARM64 runners execute the existing
+RPM build inside Rocky Linux 10.3 containers; QEMU is not involved in CI.
+The workflow first validates repository generation with small RPM fixtures,
+including real DNF HTTP installation and upgrades in disposable installroots.
+These fixtures test distribution, not the desktop runtime.
+
+Build releases use `0.2.RUN_NUMBER.ATTEMPT.gitCOMMIT`, so successive workflow
+runs and reruns sort after earlier builds and the existing `0.1.git...` packages.
+Keep this workflow identity stable so its run counter is not reset. If it is
+replaced, increase the `0.2` prefix before publishing from the replacement.
+Both architectures must have the same version before metadata is generated.
+No packages are signed in this POC; the repository explicitly uses `gpgcheck=0`
+and `repo_gpgcheck=0`, while retaining HTTPS certificate verification.
+
+The `outpost-dnf-repository` Actions artifact contains:
+
+```
+outpost.repo
+VERSION
+COMMIT
+rocky/10/aarch64/Packages/*.rpm
+rocky/10/aarch64/repodata/*
+rocky/10/x86_64/Packages/*.rpm
+rocky/10/x86_64/repodata/*
+```
+
+The repository is assembled in full before publishing through GitHub Pages
+Actions artifacts, not a Git branch. Enable Pages with **GitHub Actions** as the
+source. The URL is `https://OWNER.github.io/REPOSITORY/outpost.repo`; this POC
+assumes the default Pages domain (no custom domain). Deployment requires the
+`github-pages` environment to allow the publishing branch. The temporary
+`poc/rocky-rpm-repository` branch is also enabled for end-to-end qualification
+before merging; remove that trigger/condition after the POC is accepted.
+
+The site is capped at 900 MB before upload, leaving headroom below Pages' 1 GB
+limit. Publishing is serialized, does not cancel an in-progress build, and skips
+superseded commits. PRs only run the repository test and cannot publish.
+Both architecture builds must succeed before the existing site is replaced.
+Only the latest repository is served. Earlier builds remain downloadable as
+Actions artifacts for seven days, not as a persistent DNF history. Clients with
+cached old metadata should use `dnf --refresh` after a deployment. Use object
+storage with retained packages if continuous access to older builds is needed.
+
+Once hosted, download `outpost.repo` into `/etc/yum.repos.d/` and run
+`sudo dnf install outpost` or `sudo dnf upgrade --refresh outpost`.
+Rocky 10 clients also need CRB and EPEL enabled for Outpost's dependencies.
+The normal RPM installation side effects described above still apply.
+
+To validate repository tooling on a disposable Rocky machine:
+
+```
+sudo dnf install rpm-build createrepo_c python3
+sudo python3 tests/test-rpm-repository.py
+```
+
+To assemble a repository from matching binaries manually:
+
+```
+python3 tools/rpm/repository.py ./packages ./repository https://YOUR-HOST/outpost
+```
+
+The output directory must not already exist. Source RPMs are retained in the
+per-architecture build artifacts rather than in the binary DNF repository.
