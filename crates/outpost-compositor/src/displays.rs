@@ -4,6 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Preferences {
     card: Option<PathBuf>,
+    legacy_scale: Option<u16>,
     reverse: std::collections::BTreeSet<String>,
     zoom: std::collections::BTreeMap<String, u16>,
     refresh: std::collections::BTreeMap<String, u32>,
@@ -11,12 +12,14 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
-    pub fn load() -> io::Result<Self> {
-        match fs::read_to_string("/etc/outpost/displays.conf") {
+    pub fn load(legacy_scale: Option<u16>) -> io::Result<Self> {
+        let mut result = match fs::read_to_string("/etc/outpost/displays.conf") {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
-        }
+        }?;
+        result.legacy_scale = legacy_scale;
+        Ok(result)
     }
 
     fn parse(text: &str) -> io::Result<Self> {
@@ -321,7 +324,13 @@ impl Tile {
     }
     fn configure(&mut self, name: &str, prefs: &Preferences, left: i32) {
         self.reverse = prefs.reverse.contains(name);
-        self.zoom = prefs.zoom.get(name).copied().unwrap_or(100);
+        let saved = prefs.zoom.get(name).copied();
+        self.zoom = if let Some(legacy) = prefs.legacy_scale {
+            ((u32::from(saved.unwrap_or(100)) * u32::from(legacy) + 50) / 100).clamp(100, 750)
+                as u16
+        } else {
+            saved.unwrap_or_else(|| automatic_zoom_for_resolution(self.width, self.height))
+        };
         let scaled = |n: i32| (n * 100 / i32::from(self.zoom)).max(1);
         self.area.loc.x = left;
         self.area.size = (scaled(self.area.size.w), scaled(self.area.size.h)).into();
@@ -683,6 +692,19 @@ fn probe(
             output.4 = matches!(screens[output.0].rotation, 90 | 270);
         }
     }
+    if matched.is_none()
+        && let Some(screens) = custom
+    {
+        // A connector arriving or leaving must not discard the other monitors'
+        // saved scales and supported modes. Use a connected row as before.
+        for output in &mut outputs {
+            if let Some((i, s)) = screens.iter().enumerate().find(|(_, s)| s.name == output.1) {
+                output.0 = i;
+                output.3 = output.6.unwrap_or(output.3);
+                output.4 = matches!(s.rotation, 90 | 270);
+            }
+        }
+    }
     outputs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let routes: Vec<_> = outputs.iter().map(|o| o.5.clone()).collect();
     let crtcs = assign(&routes, |i| outputs[i].7)
@@ -720,6 +742,20 @@ fn probe(
     let mut size: Size<i32, Physical> = (0, 0).into();
     for (tile, output) in tiles.iter_mut().zip(&outputs) {
         tile.configure(&output.1, prefs, size.w);
+        if let Some(s) = custom.and_then(|screens| screens.iter().find(|s| s.name == output.1)) {
+            tile.zoom = s.zoom;
+            tile.reverse = matches!(s.rotation, 180 | 270);
+            let (w, h) = if tile.rotated {
+                (tile.height, tile.width)
+            } else {
+                (tile.width, tile.height)
+            };
+            tile.area.size = (
+                (w * 100 / i32::from(tile.zoom)).max(1),
+                (h * 100 / i32::from(tile.zoom)).max(1),
+            )
+                .into();
+        }
         size.w += tile.area.size.w;
         size.h = size.h.max(tile.area.size.h);
     }
@@ -1025,9 +1061,25 @@ pub(super) fn constrain(p: Point<f64, Logical>, monitors: &[Monitor]) -> Point<f
         .unwrap_or(p)
 }
 
+fn scale_for_area(area: Option<CoreRect>, outputs: impl Iterator<Item = (CoreRect, f64)>) -> f64 {
+    outputs
+        .filter_map(|(bounds, scale)| area.is_some_and(|r| r.intersects(bounds)).then_some(scale))
+        .fold(1., f64::max)
+}
 impl State {
     pub(super) fn sync_membership(&self) {
         let update = |surface: &WlSurface, area: Option<CoreRect>| {
+            let scale = scale_for_area(
+                area,
+                self.monitors
+                    .iter()
+                    .map(|m| (m.bounds, m.output.current_scale().fractional_scale())),
+            );
+            with_states(surface, |states| {
+                fractional_scale::with_fractional_scale(states, |scale_state| {
+                    scale_state.set_preferred_scale(scale);
+                })
+            });
             for m in &self.monitors {
                 if area.is_some_and(|r| r.intersects(m.bounds)) {
                     m.output.enter(surface)
@@ -1138,7 +1190,7 @@ impl State {
     }
 
     fn refresh_connectors(&mut self) -> DisplayResult<()> {
-        let prefs = Preferences::load()?;
+        let prefs = Preferences::load(self.display_settings.legacy_scale())?;
         let device = self
             .output
             .device
@@ -1279,10 +1331,10 @@ impl State {
             .collect::<DisplayResult<Vec<_>>>()?;
         let wallpaper = create_overview_wallpaper(size, &self.preferences.overview_background)?;
         let transition = create_session_transition_overlay(size)?;
-        let logical = logical_output_size(size, self.preferences.zoom_percent);
+        let logical = logical_output_size(size, 100);
         let chrome = create_overview_chrome(
             size,
-            logical_output_size(heads[0].tile.area.size, self.preferences.zoom_percent),
+            logical_output_size(heads[0].tile.area.size, 100),
             self.output.scale,
             &wallpaper,
             heads[0].tile.area.loc,
@@ -1384,8 +1436,6 @@ impl State {
         self.overview_hover_animation = None;
         self.output_dirty = true;
         self.full_output_damage = true;
-        let primary = out.heads[0].tile.area.size;
-        self.preferences.zoom_output = Some((primary.w, primary.h));
         for p in &self.popups {
             if let Some(popup) = self.popup_manager.find_popup(&p.surface)
                 && let Ok(root) = find_popup_root_surface(&popup)
@@ -1511,4 +1561,61 @@ mod modeset_tests {
             assert_eq!(failed.delay, Duration::from_secs(delay));
         }
     }
+}
+
+#[test]
+fn display_scale_is_per_monitor_and_legacy_defaults_are_folded_once() {
+    let (_, mut tiles) = layout(&[(3840, 2160, false), (1920, 1080, false)]).unwrap();
+    let mut prefs = Preferences::default();
+    tiles[0].configure("A", &prefs, 0);
+    let left = tiles[0].area.size.w;
+    tiles[1].configure("B", &prefs, left);
+    assert_eq!((tiles[0].zoom, tiles[1].zoom), (175, 100));
+    prefs.legacy_scale = Some(150);
+    prefs.zoom.insert("A".into(), 125);
+    let (_, mut tiles) = layout(&[(3840, 2160, false)]).unwrap();
+    tiles[0].configure("A", &prefs, 0);
+    assert_eq!(tiles[0].zoom, 188);
+}
+#[test]
+fn preferred_fractional_scale_follows_the_monitors_under_the_window() {
+    let outputs = [
+        (CoreRect::new(0, 0, 1000, 800), 1.),
+        (CoreRect::new(1000, 0, 1000, 800), 1.75),
+    ];
+    assert_eq!(
+        scale_for_area(Some(CoreRect::new(100, 100, 300, 200)), outputs.into_iter()),
+        1.
+    );
+    assert_eq!(
+        scale_for_area(
+            Some(CoreRect::new(1200, 100, 300, 200)),
+            outputs.into_iter()
+        ),
+        1.75
+    );
+    assert_eq!(
+        scale_for_area(Some(CoreRect::new(900, 100, 300, 200)), outputs.into_iter()),
+        1.75
+    );
+    assert_eq!(scale_for_area(None, outputs.into_iter()), 1.);
+}
+
+#[test]
+fn readable_defaults_never_override_explicit_monitor_scale() {
+    let mut prefs = Preferences::default();
+    for (mode, expected) in [
+        ((1920, 1080, false), 100),
+        ((2560, 1440, false), 125),
+        ((3840, 2160, false), 175),
+        ((3840, 2160, true), 175),
+    ] {
+        let (_, mut tiles) = layout(&[mode]).unwrap();
+        tiles[0].configure("panel", &prefs, 0);
+        assert_eq!(tiles[0].zoom, expected);
+    }
+    prefs.zoom.insert("panel".into(), 200);
+    let (_, mut tiles) = layout(&[(3840, 2160, false)]).unwrap();
+    tiles[0].configure("panel", &prefs, 0);
+    assert_eq!(tiles[0].zoom, 200);
 }

@@ -1522,17 +1522,6 @@ impl Preferences {
         std::fs::write(&temporary, self.serialize())?;
         std::fs::rename(temporary, path)
     }
-
-    fn resolve_output_zoom(&mut self, size: Size<i32, Physical>) -> bool {
-        let signature = (size.w, size.h);
-        if self.zoom_output == Some(signature) {
-            return false;
-        }
-        let recalculated = self.zoom_output.is_some();
-        self.zoom_percent = automatic_zoom_for_resolution(size.w, size.h);
-        self.zoom_output = Some(signature);
-        recalculated
-    }
 }
 
 fn preferences_path() -> PathBuf {
@@ -2018,7 +2007,6 @@ fn workspace_shell_command(
             preferences.notification_duration.label(),
         )
         .env("OUTPOST_CLOCK_FORMAT", preferences.clock_format.label())
-        .env("OUTPOST_ZOOM_PERCENT", preferences.zoom_percent.to_string())
         .env(
             "OUTPOST_LAYOUT",
             layout_mode_label(preferences.layouts[index]),
@@ -3653,16 +3641,6 @@ impl DirectOutput {
         for pending in &mut self.pending_damage {
             pending.push(Rectangle::from_size(self.physical_size));
         }
-        Ok(())
-    }
-
-    fn show_zoom_notice(&mut self, message: &str) -> Result<(), Box<dyn std::error::Error>> {
-        self.zoom_notice = Some(create_zoom_notice(
-            self.physical_size,
-            self.primary_size(),
-            self.scale,
-            message,
-        )?);
         Ok(())
     }
 
@@ -5649,27 +5627,7 @@ impl State {
         Ok(())
     }
 
-    fn apply_zoom(&mut self, zoom_percent: u16) -> Result<(), String> {
-        self.cancel_touch();
-        if !ZOOM_STEPS.contains(&zoom_percent) {
-            return Err("The requested desktop zoom is not available.".to_owned());
-        }
-        if self.preferences.zoom_percent == zoom_percent {
-            return Ok(());
-        }
-        self.preferences.zoom_percent = zoom_percent;
-        self.preferences.zoom_output = Some((
-            self.output.primary_area().size.w,
-            self.output.primary_area().size.h,
-        ));
-        self.output
-            .set_zoom(zoom_percent)
-            .map_err(|error| format!("Desktop zoom could not be applied: {error}"))?;
-        self.reconfigure_monitors()
-    }
-
     fn reconfigure_monitors(&mut self) -> Result<(), String> {
-        let zoom_percent = self.preferences.zoom_percent;
         displays::publish(&mut self.monitors, &self.output, &self.display_handle);
         self.interactive_action = None;
         self.snap_preview = None;
@@ -5685,21 +5643,6 @@ impl State {
             && let Some((id, _)) = self.workspace_models[0].modal()
         {
             self.workspace_models[0].set_modal(Some((id, self.output.primary_rect())));
-        }
-        let scale = self.output.scale;
-        for record in &self.surfaces {
-            with_states(&record.surface, |states| {
-                fractional_scale::with_fractional_scale(states, |fractional_scale| {
-                    fractional_scale.set_preferred_scale(scale);
-                });
-            });
-        }
-        for popup in &self.popups {
-            with_states(&popup.surface, |states| {
-                fractional_scale::with_fractional_scale(states, |fractional_scale| {
-                    fractional_scale.set_preferred_scale(scale);
-                });
-            });
         }
         for index in 0..self.workspace_models.len() {
             let rail_geometry = self.workspace_models[index].rail_geometry();
@@ -5730,12 +5673,13 @@ impl State {
                 .damage(self.workspace_models[index].id(), output, true);
         }
         self.clamp_pointer();
+        self.sync_membership();
         self.persist_preferences();
         self.rebuild_notification_toasts()
             .map_err(|error| format!("Notification placement could not be updated: {error}"))?;
         self.output_dirty = true;
         self.full_output_damage = true;
-        tracing::info!(zoom_percent, "shell changed desktop zoom");
+        tracing::info!("display configuration updated");
         Ok(())
     }
 
@@ -7546,9 +7490,9 @@ impl State {
                 self.permission_broker.fail_pending_unavailable();
                 Ok(())
             }
-            ["v1", "zoom", percent] => parse_zoom_percent(percent)
-                .ok_or_else(|| "The requested desktop zoom is not available.".to_owned())
-                .and_then(|percent| self.apply_zoom(percent)),
+            ["v1", "zoom", _] => {
+                Err("Select a monitor in Global Settings > Display to change its scale.".into())
+            }
             ["v1", "audio-feedback"] => {
                 self.hardware_keys.audio_feedback();
                 Ok(())
@@ -12040,7 +11984,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = display.handle();
 
     let greeter_mode = env::var_os("OUTPOST_GREETER_MODE").is_some();
-    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode);
+    let mut display_settings = display_settings::DisplaySettings::load(greeter_mode, &preferences);
     let headless_size = headless::requested_size()?;
     let (output, output_notifier, session, session_notifier) = if let Some(size) = headless_size {
         (
@@ -12056,11 +12000,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut session,
             &preferences.overview_background,
             display_settings.selected(),
+            display_settings.legacy_scale(),
         ) {
             Err(error) if display_settings.selected().is_some() => {
                 tracing::warn!(%error, "retrying with the system display layout");
                 display_settings = Default::default();
-                create_direct_output(&mut session, &preferences.overview_background, None)?
+                create_direct_output(&mut session, &preferences.overview_background, None, None)?
             }
             result => result?,
         };
@@ -12078,14 +12023,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
     let mut output = output;
-    let zoom_recalculated = preferences.resolve_output_zoom(output.primary_area().size);
-    output.set_zoom(preferences.zoom_percent)?;
-    if zoom_recalculated {
-        output.show_zoom_notice(&format!(
-            "Display resolution changed. Zoom was recalculated to {}%.",
-            preferences.zoom_percent
-        ))?;
+    output.set_zoom(100)?;
+    if !greeter_mode {
+        display_settings.save_current(&output)?;
     }
+    // Old global zoom is read only for the one-time per-monitor migration.
+    preferences.zoom_percent = 100;
+    preferences.zoom_output = None;
     preferences.save(&preferences_path)?;
     if let Some(output_notifier) = output_notifier {
         event_loop
@@ -12535,7 +12479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         disconnected_clients,
         input_devices: Vec::new(),
         wheel_animation: None,
-        zoom_notice_until: zoom_recalculated.then(|| Instant::now() + Duration::from_secs(6)),
+        zoom_notice_until: None,
     };
 
     tracing::info!(socket = ?socket_name, "Outpost owns the direct Wayland session");
@@ -13500,8 +13444,9 @@ fn create_direct_output(
     session: &mut LibSeatSession,
     overview_background: &str,
     screens: Option<&[outpost_platform::monitors::Screen]>,
+    legacy_scale: Option<u16>,
 ) -> Result<(DirectOutput, drm::DrmDeviceNotifier), Box<dyn std::error::Error>> {
-    let prefs = displays::Preferences::load()?;
+    let prefs = displays::Preferences::load(legacy_scale)?;
     let mut errors = Vec::new();
     for path in displays::candidates(session, &prefs)? {
         let fd = match session.open(
@@ -16155,50 +16100,6 @@ fn create_overview_context_menu(
     ))
 }
 
-fn create_zoom_notice(
-    physical_size: Size<i32, Physical>,
-    size: Size<i32, Physical>,
-    scale: f64,
-    message: &str,
-) -> Result<MemoryRenderBuffer, Box<dyn std::error::Error>> {
-    let mut surface =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, physical_size.w, physical_size.h)?;
-    {
-        let context = cairo::Context::new(&surface)?;
-        context.scale(scale, scale);
-        let width = 460.min(size.w.saturating_sub(32)).max(1);
-        let frame = CoreRect::new((size.w - width) / 2, size.h.saturating_sub(78), width, 52);
-        rounded_rectangle(&context, frame, 10.0);
-        context.set_source_rgba(0.025, 0.055, 0.058, 0.97);
-        context.fill()?;
-        rounded_rectangle(&context, frame, 10.0);
-        context.set_source_rgba(1.0, 0.70, 0.26, 0.82);
-        context.set_line_width(1.25);
-        context.stroke()?;
-        context.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-        context.set_font_size(14.0);
-        context.set_source_rgb(0.96, 0.94, 0.90);
-        let extents = context.text_extents(message)?;
-        context.move_to(
-            (f64::from(size.w) - extents.width()) / 2.0 - extents.x_bearing(),
-            f64::from(frame.y + 31),
-        );
-        context.show_text(message)?;
-    }
-    surface.flush();
-    let data = surface.data()?;
-    Ok(MemoryRenderBuffer::from_slice(
-        &data,
-        Fourcc::Argb8888,
-        (physical_size.w, physical_size.h),
-        1,
-        Transform::Normal,
-        Some(vec![Rectangle::from_size(
-            (physical_size.w, physical_size.h).into(),
-        )]),
-    ))
-}
-
 fn decode_hex_text(value: &str, maximum_bytes: usize) -> Option<String> {
     String::from_utf8(decode_hex_bytes(value, maximum_bytes)?).ok()
 }
@@ -18066,22 +17967,6 @@ mod tests {
                 expected.into()
             );
         }
-    }
-
-    #[test]
-    fn manual_zoom_survives_until_the_physical_output_changes() {
-        let mut preferences = Preferences::default();
-        assert!(!preferences.resolve_output_zoom((3840, 2160).into()));
-        assert_eq!(preferences.zoom_percent, 175);
-        assert_eq!(preferences.zoom_output, Some((3840, 2160)));
-
-        preferences.zoom_percent = 225;
-        assert!(!preferences.resolve_output_zoom((3840, 2160).into()));
-        assert_eq!(preferences.zoom_percent, 225);
-
-        assert!(preferences.resolve_output_zoom((2560, 1440).into()));
-        assert_eq!(preferences.zoom_percent, 125);
-        assert_eq!(preferences.zoom_output, Some((2560, 1440)));
     }
 
     #[test]

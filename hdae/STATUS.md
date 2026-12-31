@@ -1,3 +1,50 @@
+# Display scaling — one global page and one scale per monitor
+
+Owner approved consolidating Display scale and Desktop zoom into one
+compositor-owned scale per physical monitor, shared across all Workspaces.
+Clicking the monitor diagram selects its settings; dragging arranges monitors.
+Owner also explicitly directed that UI changes must always be redeployed to the
+running evaluation VM. This supersedes the earlier deployment boundary below.
+No push, merge or PR publication is requested.
+
+Implemented on `fix/screensaver-default-and-random-selection`: remove the Zoom
+control and its live command, remove construction of unused Workspace display
+controls, remove the redundant monitor dropdown, and add explicit click
+selection alongside drag. The per-monitor transaction still owns Apply,
+Keep/Revert and saved modes/rotation/position/scale. Surface fractional scale
+follows occupied monitors, including windows spanning mixed-scale displays.
+
+Legacy global zoom folds once into saved monitor scales and logical positions;
+rounding reconnects shared edges. Atomic `monitors.conf` writes include
+`scale-version=2` to prevent repeated multiplication. Existing disconnected
+monitor records are retained; connector changes retain known per-monitor scales
+and supported modes while rebuilding a connected layout. Unknown displays use
+the existing readable resolution defaults. Migrated percentages can exceed the
+normal 100–300 presets; those saved values remain selectable. If an old layout
+cannot be converted safely, the existing system-layout fallback keeps a usable
+output rather than committing an invalid arrangement.
+
+Evidence: compositor release suite 316 passed / 15 optional tests ignored;
+Shell release suite 80 passed / 34 optional GTK tests ignored; four focused
+native GTK checks passed, including monitor click/drag/primary selection,
+Workspace-page absence, and Keep/Revert. Platform suite 37 library + 3 tool tests
+passed, including legacy folding and shared-edge geometry. Strict compositor,
+Shell and Platform Clippy passed. Four focused persistence/trial tests passed
+against the final atomic save helper. An additional readability regression passed:
+1080p defaults to 100%, 1440p to 125%, 4K to 175% in either orientation, and an
+explicit 200% choice stays 200%. Final deployment is the exact next action.
+Native GTK fixtures use private Weston and a fake monitor socket. Physical
+mixed-DPI, hotplug and assistive-technology acceptance remain separate from this
+automated evidence.
+
+Implementation and evidence are committed together with sign-off. Next: run
+`make qemu-redeploy` and verify the installed RPM and running binaries before
+returning the VM for owner evaluation. Reload active skill
+`.agents/skills/hdae-development/SKILL.md` and required project records after
+context shifts. No additional design decision is pending.
+
+---
+
 # Display settings — approved mockup implemented
 
 Owner explicitly approved the Display-page mockup and requested its native

@@ -85,13 +85,23 @@ the platform libgbm build dependency, maintained with Smithay; removing the GPU
 backend leaves shared drawing and Pixman intact. Hardware performance and driver
 qualification are recorded in the active gate, not inferred from compilation.
 
-Output zoom follows the Wayland/Mutter logical-monitor model rather than
-bitmap magnification. The compositor retains one physical scanout, derives a
-logical output size, advertises fractional preferred scale plus viewporter
-support, and renders surfaces at the output scale. Supported choices are 100
-through 250 percent in 25-percent steps. A persisted physical-output signature
-selects a readable default for a new environment and preserves a manual choice
-until that signature changes.
+Display scaling has one compositor-owned percentage for each physical monitor,
+shared by every Workspace. Global Settings selects a monitor by clicking its
+diagram; there is no separate session-wide Zoom control or Workspace Display
+page. Resolution, rotation, position and scale use the same guarded monitor
+transaction, with timed Keep/Revert and durable per-connector settings. New
+monitors get the existing readable resolution-based default; saved choices win.
+Wayland output scale and fractional preferred scale follow the monitors occupied
+by each surface, choosing the larger scale for a surface spanning outputs.
+
+Legacy session zoom is folded once into absolute monitor percentages and logical
+positions. Shared edges are reconnected after integer rounding. The atomic
+`monitors.conf` format marker `scale-version=2` prevents repeated multiplication;
+legacy global preference keys remain readable only for migration and the old
+Zoom command directs clients to Global Settings. Normal presets are 100 through
+300 percent in 25-percent steps, retaining larger migrated values when needed.
+The existing renderer, monitor geometry, input and output-membership paths remain
+shared; no additional rendering or preview pipeline is introduced.
 
 The shell's running-window rail is a projection of compositor-owned WindowIds,
 not a process or application grouping. Each visible item activates one exact

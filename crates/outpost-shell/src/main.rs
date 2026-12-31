@@ -51,7 +51,6 @@ const CONTROL_SOCKET_FILE: &str = "outpost-shell-v1.sock";
 const WINDOW_STATE_PREFIX: &str = "outpost-windows-v2-";
 const APPLICATION_SCALE_STEPS: [u16; 3] = [85, 100, 115];
 const APPLICATION_SCALE_LABELS: [&str; 3] = ["Small", "Comfortable", "Large"];
-const ZOOM_STEPS: [u16; 7] = [100, 125, 150, 175, 200, 225, 250];
 const APPEARANCE_CHOICES: [(&str, &str); 2] = [("Light", "light"), ("Dark", "dark")];
 const LAYOUT_CHOICES: [(&str, &str); 2] = [("Tiled", "tiled"), ("Floating", "floating")];
 const FOCUS_CHOICES: [(&str, &str); 2] = [("Click", "click"), ("Pointer", "pointer")];
@@ -207,7 +206,6 @@ enum PreferenceCommand {
     NotificationLocation(&'static str),
     NotificationDuration(&'static str),
     ClockFormat(&'static str),
-    Zoom(u16),
     Layout(usize, &'static str),
     Focus(usize, &'static str),
     Placement(usize, &'static str),
@@ -236,7 +234,6 @@ impl PreferenceCommand {
                 format!("v1 notification-duration {duration}\n")
             }
             Self::ClockFormat(format) => format!("v1 clock-format {format}\n"),
-            Self::Zoom(percent) => format!("v1 zoom {percent}\n"),
             Self::Layout(workspace, mode) => format!("v1 layout {workspace} {mode}\n"),
             Self::Focus(workspace, policy) => format!("v1 focus {workspace} {policy}\n"),
             Self::Placement(workspace, placement) => {
@@ -820,20 +817,6 @@ fn imported_background_selection_into(
     Ok(format!("imported:{name}"))
 }
 
-fn scale_from_preferences(contents: &str, key: &str, steps: &[u16]) -> Option<u16> {
-    contents.lines().find_map(|line| {
-        let (candidate, value) = line.split_once('=')?;
-        (candidate.trim() == key)
-            .then(|| value.trim().parse::<u16>().ok())
-            .flatten()
-            .filter(|percent| steps.contains(percent))
-    })
-}
-
-fn zoom_from_preferences(contents: &str) -> Option<u16> {
-    scale_from_preferences(contents, "zoom-percent", &ZOOM_STEPS)
-}
-
 fn clock_format_from_preferences(contents: &str) -> Option<ClockFormat> {
     contents.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
@@ -841,22 +824,6 @@ fn clock_format_from_preferences(contents: &str) -> Option<ClockFormat> {
             .then(|| ClockFormat::parse(value.trim()))
             .flatten()
     })
-}
-
-fn nearest_step(steps: &[u16], value: f64) -> u16 {
-    steps
-        .iter()
-        .copied()
-        .min_by(|left, right| {
-            (f64::from(*left) - value)
-                .abs()
-                .total_cmp(&(f64::from(*right) - value).abs())
-        })
-        .unwrap_or(100)
-}
-
-fn nearest_zoom_step(value: f64) -> u16 {
-    nearest_step(&ZOOM_STEPS, value)
 }
 
 fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
@@ -3435,10 +3402,6 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         env::var("OUTPOST_NOTIFICATION_LOCATION").unwrap_or_else(|_| "top-right".to_owned());
     let notification_duration =
         env::var("OUTPOST_NOTIFICATION_DURATION").unwrap_or_else(|_| "standard".to_owned());
-    let zoom_percent = env::var("OUTPOST_ZOOM_PERCENT")
-        .ok()
-        .and_then(|value| value.parse::<u16>().ok())
-        .unwrap_or(100);
     let layout = env::var("OUTPOST_LAYOUT").unwrap_or_else(|_| "floating".to_owned());
     let focus = env::var("OUTPOST_FOCUS").unwrap_or_else(|_| "pointer".to_owned());
     let placement = env::var("OUTPOST_PLACEMENT").unwrap_or_else(|_| "efficient".to_owned());
@@ -3529,43 +3492,37 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             Rc::clone(&background_items),
         ));
     }
-    let text_size = setting_choice_row(
-        "Application text size",
-        "Text size in supported applications.",
-        [
-            (
-                APPLICATION_SCALE_LABELS[0],
-                PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[0]).encode(),
-                application_scale_percent == APPLICATION_SCALE_STEPS[0],
-            ),
-            (
-                APPLICATION_SCALE_LABELS[1],
-                PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[1]).encode(),
-                application_scale_percent == APPLICATION_SCALE_STEPS[1],
-            ),
-            (
-                APPLICATION_SCALE_LABELS[2],
-                PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[2]).encode(),
-                application_scale_percent == APPLICATION_SCALE_STEPS[2],
-            ),
-        ],
-    );
-    let display_page = if system {
+    let display_page = system.then(|| {
+        let text_size = setting_choice_row(
+            "Application text size",
+            "Text size in supported applications.",
+            [
+                (
+                    APPLICATION_SCALE_LABELS[0],
+                    PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[0]).encode(),
+                    application_scale_percent == APPLICATION_SCALE_STEPS[0],
+                ),
+                (
+                    APPLICATION_SCALE_LABELS[1],
+                    PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[1]).encode(),
+                    application_scale_percent == APPLICATION_SCALE_STEPS[1],
+                ),
+                (
+                    APPLICATION_SCALE_LABELS[2],
+                    PreferenceCommand::ApplicationScale(APPLICATION_SCALE_STEPS[2]).encode(),
+                    application_scale_percent == APPLICATION_SCALE_STEPS[2],
+                ),
+            ],
+        );
         monitors::panel(
             text_size,
-            zoom_setting_row(zoom_percent),
             background_selection_display(
                 &current_background(&saved, workspace, false),
                 "workspace-background",
             )
             .1,
         )
-    } else {
-        let page = settings_page("Display", "Manage how content appears.");
-        page.append(&text_size);
-        page.append(&zoom_setting_row(zoom_percent));
-        page
-    };
+    });
     let input_page = settings_page(
         "Keyboard & Input",
         "Pointer and scrolling choices are saved automatically.",
@@ -3766,7 +3723,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
     let privacy_page = privacy_settings_page();
     let about_page = about_settings_page();
     if system {
-        stack.add_named(&display_page, Some("display"));
+        stack.add_named(display_page.as_ref().unwrap(), Some("display"));
         stack.add_named(&audio_page, Some("audio"));
         stack.add_named(&network_page, Some("network"));
         stack.add_named(&printers::page(), Some("printers"));
@@ -4884,120 +4841,6 @@ fn accessibility_toggle_row(
     row
 }
 
-fn zoom_setting_row(zoom_percent: u16) -> GtkBox {
-    let row = GtkBox::new(Orientation::Vertical, 8);
-    row.add_css_class("outpost-setting-row");
-    let heading = GtkBox::new(Orientation::Horizontal, 12);
-    let labels = GtkBox::new(Orientation::Vertical, 2);
-    labels.set_hexpand(true);
-    let title = Label::new(Some("Desktop zoom"));
-    title.add_css_class("outpost-card-title");
-    title.set_halign(Align::Start);
-    let detail = Label::new(Some(
-        "Scale the complete Outpost desktop while keeping applications crisp.",
-    ));
-    detail.add_css_class("outpost-card-detail");
-    detail.set_halign(Align::Start);
-    detail.set_wrap(true);
-    labels.append(&title);
-    labels.append(&detail);
-    let value_label = Label::new(Some(&format!("{zoom_percent}%")));
-    value_label.add_css_class("outpost-card-title");
-    heading.append(&labels);
-    heading.append(&value_label);
-    row.append(&heading);
-
-    let scale = GtkScale::with_range(Orientation::Horizontal, 100.0, 250.0, 25.0);
-    scale.set_draw_value(false);
-    scale.set_round_digits(0);
-    scale.set_value(f64::from(zoom_percent));
-    scale.set_hexpand(true);
-    scale.set_margin_start(20);
-    scale.set_margin_end(20);
-    for percent in ZOOM_STEPS {
-        let label = match percent {
-            100 => Some("100%"),
-            175 => Some("175%"),
-            250 => Some("250%"),
-            _ => None,
-        };
-        scale.add_mark(f64::from(percent), PositionType::Bottom, label);
-    }
-    let accepted = std::rc::Rc::new(Cell::new(zoom_percent));
-    let syncing = std::rc::Rc::new(Cell::new(false));
-    scale.connect_value_changed({
-        let accepted = std::rc::Rc::clone(&accepted);
-        let syncing = std::rc::Rc::clone(&syncing);
-        let value_label = value_label.clone();
-        move |scale| {
-            if syncing.get() {
-                return;
-            }
-            let percent = nearest_zoom_step(scale.value());
-            if (scale.value() - f64::from(percent)).abs() > f64::EPSILON {
-                syncing.set(true);
-                scale.set_value(f64::from(percent));
-                syncing.set(false);
-            }
-            value_label.set_text(&format!("{percent}%"));
-            if percent == accepted.get() {
-                return;
-            }
-            let accepted = accepted.clone();
-            let syncing = syncing.clone();
-            let control = scale.clone();
-            let value_label = value_label.clone();
-            settings_command(
-                scale,
-                PreferenceCommand::Zoom(percent).encode(),
-                move |ok| {
-                    if ok {
-                        accepted.set(percent);
-                    }
-                    syncing.set(true);
-                    control.set_value(f64::from(accepted.get()));
-                    value_label.set_text(&format!("{}%", accepted.get()));
-                    syncing.set(false);
-                },
-            );
-        }
-    });
-
-    let preference_path = preferences_path();
-    if let Some(directory) = preference_path.parent() {
-        let file = gtk::gio::File::for_path(directory);
-        if let Ok(monitor) = file.monitor_directory(
-            gtk::gio::FileMonitorFlags::NONE,
-            None::<&gtk::gio::Cancellable>,
-        ) {
-            let scale = scale.clone();
-            let value_label = value_label.clone();
-            let accepted = std::rc::Rc::clone(&accepted);
-            let syncing = std::rc::Rc::clone(&syncing);
-            let keep_alive = monitor.clone();
-            monitor.connect_changed(move |_, changed, _, _| {
-                let _ = &keep_alive;
-                if changed.path().as_deref() != Some(preference_path.as_path()) {
-                    return;
-                }
-                let Some(percent) = fs::read_to_string(&preference_path)
-                    .ok()
-                    .and_then(|contents| zoom_from_preferences(&contents))
-                else {
-                    return;
-                };
-                accepted.set(percent);
-                syncing.set(true);
-                scale.set_value(f64::from(percent));
-                value_label.set_text(&format!("{percent}%"));
-                syncing.set(false);
-            });
-        }
-    }
-    row.append(&scale);
-    row
-}
-
 fn run_system_command(arguments: &[&str], callback: impl FnOnce(Result<String, String>) + 'static) {
     let arguments = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
     let flags = gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE;
@@ -5786,9 +5629,8 @@ mod tests {
         clock_format_from_preferences, completion_directory, decode_hex_bytes, decode_hex_preview,
         ellipsize_clipboard_preview, file_drag_uri_list, file_operation_error_notification,
         finish_file_open, format_bytes, format_rail_time, image_kind,
-        imported_background_selection_into, matching_path_suggestions, nearest_zoom_step,
-        parse_command_response, parse_file_clipboard, parse_running_windows,
-        scale_from_preferences, ui, workspace_argument, zoom_from_preferences,
+        imported_background_selection_into, matching_path_suggestions, parse_command_response,
+        parse_file_clipboard, parse_running_windows, ui, workspace_argument,
     };
 
     #[test]
@@ -6029,7 +5871,6 @@ mod tests {
             PreferenceCommand::Placement(2, "stacked").encode(),
             "v1 placement 2 stacked\n"
         );
-        assert_eq!(PreferenceCommand::Zoom(175).encode(), "v1 zoom 175\n");
         assert_eq!(
             PreferenceCommand::ApplicationScale(115).encode(),
             "v1 application-scale 115\n"
@@ -6071,36 +5912,6 @@ mod tests {
     fn application_scale_uses_the_three_named_density_presets() {
         assert_eq!(APPLICATION_SCALE_STEPS, [85, 100, 115]);
         assert_eq!(APPLICATION_SCALE_LABELS, ["Small", "Comfortable", "Large"]);
-        assert_eq!(
-            scale_from_preferences(
-                "version=1\napplication-scale-percent=115\nzoom-percent=175\n",
-                "application-scale-percent",
-                &APPLICATION_SCALE_STEPS,
-            ),
-            Some(115)
-        );
-        assert_eq!(
-            scale_from_preferences(
-                "application-scale-percent=80\n",
-                "application-scale-percent",
-                &APPLICATION_SCALE_STEPS,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn desktop_zoom_snaps_and_synchronizes_only_supported_steps() {
-        assert_eq!(nearest_zoom_step(100.0), 100);
-        assert_eq!(nearest_zoom_step(112.0), 100);
-        assert_eq!(nearest_zoom_step(113.0), 125);
-        assert_eq!(nearest_zoom_step(238.0), 250);
-        assert_eq!(nearest_zoom_step(250.0), 250);
-        assert_eq!(
-            zoom_from_preferences("version=1\nzoom-percent=175\n"),
-            Some(175)
-        );
-        assert_eq!(zoom_from_preferences("zoom-percent=110\n"), None);
     }
 
     #[test]

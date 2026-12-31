@@ -5,6 +5,8 @@ use outpost_platform::monitors::{Screen, normalize};
 #[derive(Default)]
 pub(super) struct DisplaySettings {
     confirmed: Option<Vec<Screen>>,
+    legacy_scale: Option<u16>,
+    unified: bool,
     trial: Option<Trial>,
     error: Option<String>,
     pub(super) restoring: bool,
@@ -39,7 +41,7 @@ pub(super) fn rotation(tile: displays::Tile) -> u16 {
     }
 }
 
-fn read_layout(file: &Path) -> Option<Vec<Screen>> {
+fn read_layout(file: &Path) -> Option<(bool, Vec<Screen>)> {
     use std::os::unix::fs::OpenOptionsExt;
     const LIMIT: u64 = 16 * 1024;
     let input = fs::OpenOptions::new()
@@ -55,16 +57,113 @@ fn read_layout(file: &Path) -> Option<Vec<Screen>> {
     if saved.len() > LIMIT as usize {
         return None;
     }
-    parse_layout(saved.split_whitespace()).ok()
+    let (unified, layout) = saved
+        .strip_prefix("scale-version=2\n")
+        .map_or((false, saved.as_str()), |s| (true, s));
+    parse_layout(layout.split_whitespace())
+        .ok()
+        .map(|s| (unified, s))
 }
 
+fn save_layout(file: &Path, screens: &[Screen]) -> io::Result<()> {
+    let contents = format!(
+        "scale-version=2\n{}",
+        screens
+            .iter()
+            .map(Screen::encode)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    fs::create_dir_all(file.parent().unwrap())?;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let saved = out
+        .write_all(contents.as_bytes())
+        .and_then(|_| fs::rename(&tmp, file));
+    if saved.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    saved
+}
 impl DisplaySettings {
-    pub(super) fn load(greeter: bool) -> Self {
-        let mut result = Self::default();
-        if !greeter {
-            result.confirmed = read_layout(&path());
+    pub(super) fn load(greeter: bool, preferences: &Preferences) -> Self {
+        if greeter {
+            return Self::default();
         }
-        result
+        Self::from_saved(read_layout(&path()), preferences)
+    }
+    fn from_saved(saved: Option<(bool, Vec<Screen>)>, preferences: &Preferences) -> Self {
+        let unified = saved.as_ref().is_some_and(|s| s.0);
+        let legacy_scale = (!unified)
+            .then(|| {
+                preferences
+                    .zoom_output
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    .map(|_| preferences.zoom_percent)
+            })
+            .flatten()
+            .or_else(|| {
+                (!unified)
+                    .then(|| {
+                        saved.as_ref().map(|(_, s)| {
+                            let (w, h) = s[0].extent();
+                            automatic_zoom_for_resolution(w, h)
+                        })
+                    })
+                    .flatten()
+            });
+        let confirmed = saved
+            .map(|(_, screens)| {
+                legacy_scale.map_or_else(
+                    || screens.clone(),
+                    |scale| {
+                        outpost_platform::monitors::merge_legacy_scale(&screens, scale)
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(
+                                    error,
+                                    "using the system layout while migrating display scales"
+                                );
+                                Vec::new()
+                            })
+                    },
+                )
+            })
+            .filter(|s| !s.is_empty());
+        Self {
+            confirmed,
+            legacy_scale,
+            unified,
+            ..Self::default()
+        }
+    }
+    pub(super) fn legacy_scale(&self) -> Option<u16> {
+        self.legacy_scale
+    }
+    pub(super) fn save_current(&mut self, output: &DirectOutput) -> io::Result<()> {
+        if self.unified || output.heads.is_empty() {
+            return Ok(());
+        }
+        let screens = output
+            .heads
+            .iter()
+            .map(|head| Screen {
+                name: head.name.clone(),
+                mode: mode_key(&head.mode),
+                rotation: rotation(head.tile),
+                zoom: head.tile.zoom,
+                x: head.tile.area.loc.x,
+                y: head.tile.area.loc.y,
+            })
+            .collect::<Vec<_>>();
+        let screens = self.confirmed.clone().unwrap_or(screens);
+        save_layout(&path(), &screens)?;
+        self.confirmed = Some(screens);
+        self.legacy_scale = None;
+        self.unified = true;
+        Ok(())
     }
     fn expire(&mut self, now: Instant, visible: bool) -> bool {
         let expired = self
@@ -232,29 +331,11 @@ impl State {
                     .as_ref()
                     .filter(|t| t.applied && Instant::now() < t.deadline)
                     .ok_or("Display test expired.")?;
-                let contents = t
-                    .layout
-                    .iter()
-                    .map(Screen::encode)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let file = path();
-                fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-                let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-                let mut out = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp)
-                    .map_err(|e| e.to_string())?;
-                let saved = out
-                    .write_all(contents.as_bytes())
-                    .and_then(|_| fs::rename(&tmp, &file));
-                if let Err(e) = saved {
-                    let _ = fs::remove_file(tmp);
-                    return Err(e.to_string());
-                }
+                save_layout(&path(), &t.layout).map_err(|e| e.to_string())?;
                 self.display_settings.confirmed = Some(t.layout.clone());
                 self.display_settings.trial = None;
+                self.display_settings.legacy_scale = None;
+                self.display_settings.unified = true;
                 self.persist_preferences();
                 Ok(())
             }
@@ -275,6 +356,8 @@ fn expired_or_hidden_trial_restores_the_last_confirmed_layout() {
     for visible in [true, false] {
         let mut settings = DisplaySettings {
             confirmed: Some(saved.clone()),
+            legacy_scale: None,
+            unified: true,
             trial: Some(Trial {
                 layout: parse_layout(["DP-1,1920,1080,60,0,100,0,0"].into_iter()).unwrap(),
                 deadline: now + Duration::from_secs(20),
@@ -303,6 +386,8 @@ fn keep_rechecks_link_before_saving_an_applied_trial() {
     let saved = parse_layout(["DP-1,3840,2160,30,270,100,0,0"].into_iter()).unwrap();
     let mut settings = DisplaySettings {
         confirmed: Some(saved.clone()),
+        legacy_scale: None,
+        unified: true,
         trial: Some(Trial {
             layout: parse_layout(["DP-1,1920,1080,60,0,100,0,0"].into_iter()).unwrap(),
             deadline: Instant::now() + Duration::from_secs(20),
@@ -333,17 +418,32 @@ fn saved_layout_rejects_links_and_oversized_files() {
     fs::write(&file, layout).unwrap();
     std::os::unix::fs::symlink(&file, &link).unwrap();
     assert!(read_layout(&link).is_none());
-    let primary = read_layout(&file).unwrap()[0].extent();
-    let mut prefs = Preferences {
-        zoom_output: Some(primary),
-        zoom_percent: 150,
-        ..Default::default()
-    };
-    assert!(!prefs.resolve_output_zoom(primary.into()));
-    assert_eq!(prefs.zoom_percent, 150);
+    assert_eq!(read_layout(&file).unwrap().1[0].extent(), (1440, 2560));
+    let expected = read_layout(&file).unwrap().1;
+    save_layout(&file, &expected).unwrap();
+    assert_eq!(read_layout(&file), Some((true, expected)));
     fs::write(&file, format!("{layout}{}", " ".repeat(16384))).unwrap();
     assert!(read_layout(&file).is_none());
     fs::remove_file(link).unwrap();
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn legacy_scale_migration_is_idempotent_and_retains_disconnected_monitors() {
+    let old = parse_layout(["A,1920,1080,60,0,125,0,0", "B,1920,1080,60,0,125,1536,0"].into_iter())
+        .unwrap();
+    let prefs = Preferences {
+        zoom_percent: 125,
+        zoom_output: Some((1536, 864)),
+        ..Default::default()
+    };
+    let migrated = DisplaySettings::from_saved(Some((false, old)), &prefs);
+    let screens = migrated.confirmed.unwrap();
+    assert_eq!(screens.len(), 2);
+    assert_eq!(screens[0].zoom, 156);
+    let again = DisplaySettings::from_saved(Some((true, screens.clone())), &prefs);
+    assert_eq!(again.confirmed, Some(screens));
+    assert_eq!(again.legacy_scale, None);
+    assert!(again.unified);
 }
