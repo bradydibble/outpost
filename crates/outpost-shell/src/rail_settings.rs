@@ -395,7 +395,7 @@ mod tests {
         let second = first.next_sibling().unwrap();
         assert!(first.has_css_class("window-focused"));
         assert!(!second.has_css_class("window-focused"));
-        fs::write(&path, "v2\n1\toutpost-files-symbolic\tminimized\tFiles\n2\toutpost-search-symbolic\tfocused\tSearch\n").unwrap();
+        fs::write(&path, "v2\n2\toutpost-search-symbolic\tfocused\tSearch\n1\toutpost-files-symbolic\tminimized\tFiles\n").unwrap();
         refresh_running_windows(1, &container, &path);
         assert_eq!(container.first_child(), Some(first.clone()));
         assert_eq!(first.next_sibling(), Some(second.clone()));

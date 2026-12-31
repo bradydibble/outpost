@@ -846,7 +846,7 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
     if lines.next() != Some("v2") {
         return Vec::new();
     }
-    lines
+    let mut entries: Vec<_> = lines
         .filter_map(|line| {
             let mut fields = line.splitn(4, '\t');
             let id = fields.next()?.parse().ok()?;
@@ -864,7 +864,12 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
                 title: fields.next()?.to_owned(),
             })
         })
-        .collect()
+        .collect();
+    // The compositor publishes stacking order, which changes on activation.
+    // Window IDs increase on creation: preserve opening order in the rail so
+    // focusing/minimizing a window never moves its button under the pointer.
+    entries.sort_by_key(|entry| entry.id);
+    entries
 }
 
 fn update_running_windows(
@@ -884,19 +889,21 @@ fn update_running_windows(
         child = widget.next_sibling();
         existing.push(widget.downcast::<Button>().unwrap());
     }
-    let reuse = existing.len() == entries.len()
-        && existing
+    for button in &existing {
+        if !entries
             .iter()
-            .zip(&entries)
-            .all(|(button, entry)| button.widget_name() == entry.id.to_string());
-    if !reuse {
-        for button in &existing {
+            .any(|entry| button.widget_name() == entry.id.to_string())
+        {
             container.remove(button);
         }
     }
-    for (index, entry) in entries.into_iter().enumerate() {
-        let button = if reuse {
-            existing[index].clone()
+    let mut previous: Option<Button> = None;
+    for entry in entries {
+        let button = if let Some(button) = existing
+            .iter()
+            .find(|button| button.widget_name() == entry.id.to_string())
+        {
+            button.clone()
         } else {
             let button = ui::icon_button(&entry.icon, &entry.title);
             button.set_widget_name(&entry.id.to_string());
@@ -919,6 +926,10 @@ fn update_running_windows(
             container.append(&button);
             button
         };
+        if button.prev_sibling().as_ref() != previous.as_ref().map(|b| b.upcast_ref()) {
+            container.reorder_child_after(&button, previous.as_ref());
+        }
+        previous = Some(button.clone());
         button.set_tooltip_text(Some(&entry.title));
         if let Some(image) = button.child().and_downcast::<Image>() {
             image.set_icon_name(Some(&entry.icon));
@@ -6024,6 +6035,31 @@ mod tests {
         );
         assert!(parse_running_windows("v1\n41\tfirefox\tResearch\n").is_empty());
         assert!(parse_running_windows("v2\n41\tfirefox\thidden\tResearch\n").is_empty());
+    }
+
+    #[test]
+    fn running_window_rail_order_survives_focus_title_and_minimize_changes() {
+        let first = parse_running_windows(
+            "v2\n41\tfirefox\tvisible\tBrowser\n42\tptyxis\tfocused\tTerminal\n",
+        );
+        let raised = parse_running_windows(
+            "v2\n42\tptyxis\tminimized\tChanged title\n41\tfirefox\tfocused\tBrowser\n",
+        );
+        let ids =
+            |entries: &[RunningWindow]| entries.iter().map(|entry| entry.id).collect::<Vec<_>>();
+        assert_eq!(ids(&first), vec![41, 42]);
+        assert_eq!(ids(&raised), ids(&first));
+        assert!(raised[0].focused);
+        assert!(raised[1].minimized);
+        assert_eq!(raised[1].title, "Changed title");
+        let opened = parse_running_windows(
+            "v2\n43\teditor\tfocused\tEditor\n42\tptyxis\tvisible\tTerminal\n41\tfirefox\tvisible\tBrowser\n",
+        );
+        assert_eq!(ids(&opened), vec![41, 42, 43]);
+        let closed = parse_running_windows(
+            "v2\n43\teditor\tvisible\tEditor\n41\tfirefox\tfocused\tBrowser\n",
+        );
+        assert_eq!(ids(&closed), vec![41, 43]);
     }
 
     #[test]
