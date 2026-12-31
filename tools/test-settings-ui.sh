@@ -41,6 +41,7 @@ checked_test shortcuts::tests::recorder_captures_saves_clears_and_restores --ign
 checked_test system_settings::tests::audio_refreshes_without_reopening --ignored --nocapture
 if [ "$#" -ge 2 ]; then export OUTPOST_UI_REVIEW_DIR="$2/interaction"; fi
 checked_test wifi::tests::native_wifi_journey --ignored --nocapture
+checked_test power_profiles::tests::choices_follow_the_service_and_keep_a_press_during_a_read
 checked_test panel_tests::settings_restore_page_and_scroll_after_reconstruction --ignored --nocapture
 checked_test panel_tests::files_restore_folder_sort_selection_and_scroll --ignored --nocapture
 checked_test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture

@@ -406,12 +406,7 @@ fn activation_timeout() -> Duration {
     }
 }
 pub(super) fn configuration_allowed() -> bool {
-    match outpost_platform::load_machine_policy(Path::new("/etc/outpost/policy.conf"), 0) {
-        Ok(policy) => {
-            policy.capability_allowed(outpost_platform::WorkspaceCapability::NetworkConfiguration)
-        }
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-    }
+    capability_allowed(outpost_platform::WorkspaceCapability::NetworkConfiguration)
 }
 
 enum Action {
