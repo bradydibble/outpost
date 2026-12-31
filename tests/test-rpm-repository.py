@@ -53,11 +53,11 @@ printf '{number}' > %{{buildroot}}/usr/share/outpost-poc/version
                         (packages / package.name).write_bytes(package.read_bytes())
             old = work / 'old'
             new = work / 'new'
-            repository.create(work / '10', old, 'https://example.invalid/outpost')
-            repository.create(work / '11', new, 'https://example.invalid/outpost')
+            repository.create(work / '10', old, 'https://example.invalid/outpost/repo')
+            repository.create(work / '11', new, 'https://example.invalid/outpost/repo')
             config = (new / 'outpost.repo').read_text()
             self.assertIn('gpgcheck=0\nrepo_gpgcheck=0\nsslverify=1', config)
-            self.assertIn('/rocky/10/$basearch/', config)
+            self.assertIn('baseurl=https://example.invalid/outpost/repo/rocky/10/$basearch/', config)
             server = http.server.ThreadingHTTPServer(
                 ('127.0.0.1', 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(work)))
             worker = threading.Thread(target=server.serve_forever, daemon=True)

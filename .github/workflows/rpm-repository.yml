@@ -85,24 +85,24 @@ jobs:
           path: packages
       - name: Generate metadata and DNF configuration
         env:
-          REPOSITORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          REPOSITORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/repo
         run: |
           for arch in aarch64 x86_64; do
             test "$(cat "packages/rpm-$arch/commit.txt")" = "$GITHUB_SHA"
           done
-          python3 tools/rpm/repository.py packages repository "$REPOSITORY_URL" --max-bytes 900000000
-          printf '%s\n' "$GITHUB_SHA" > repository/COMMIT
+          python3 tools/rpm/repository.py packages site/repo "$REPOSITORY_URL" --max-bytes 900000000
+          printf '%s\n' "$GITHUB_SHA" > site/repo/COMMIT
           printf '%s\n' 'Unsigned repository assembled and validated for Pages deployment.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: outpost-dnf-repository
-          path: repository/
+          path: site/repo/
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
-          path: repository/
+          path: site/
 
   deploy:
     name: Publish latest DNF repository to Pages

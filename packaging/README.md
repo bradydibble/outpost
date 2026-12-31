@@ -133,8 +133,9 @@ rocky/10/x86_64/repodata/*
 ```
 
 The repository is assembled in full before publishing through GitHub Pages
-Actions artifacts, not a Git branch. Enable Pages with **GitHub Actions** as the
-source. The URL is `https://OWNER.github.io/REPOSITORY/outpost.repo`; this POC
+Actions artifacts, not a Git branch. Repository files live under `/repo/`,
+leaving the site root available for a future landing page. Enable Pages with **GitHub Actions** as the
+source. The URL is `https://OWNER.github.io/REPOSITORY/repo/outpost.repo`; this POC
 assumes the default Pages domain (no custom domain). Deployment requires the
 `github-pages` environment to allow the publishing branch. The temporary
 `poc/rocky-rpm-repository` branch is also enabled for end-to-end qualification
