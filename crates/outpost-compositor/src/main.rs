@@ -2745,6 +2745,14 @@ struct PopupRecord {
     workflow_panel: bool,
 }
 
+impl PopupRecord {
+    /// A panel of the bar, not one of its tooltips.
+    fn is_panel(&self) -> bool {
+        let CoreRect { width, height, .. } = self.geometry;
+        self.workflow_panel || is_status_popup(self.role, true, width, height)
+    }
+}
+
 struct PopupPlacement {
     workspace: usize,
     role: PopupRole,
@@ -5400,12 +5408,7 @@ impl State {
             }
         }
         self.configure_workspace(workspace);
-        let focus = self.workspace_models[workspace].focused().and_then(|id| {
-            self.surfaces
-                .iter()
-                .find(|r| r.workspace == workspace && r.role == SurfaceRole::Client(id))
-                .map(|r| r.surface.clone())
-        });
+        let focus = self.focused_window_surface(workspace);
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
         }
@@ -5478,17 +5481,7 @@ impl State {
         }
         self.configure_workspace(workspace);
         if was_focused && let Some(keyboard) = self.seat.get_keyboard() {
-            let next_surface = self.workspace_models[workspace]
-                .focused()
-                .and_then(|focused| {
-                    self.surfaces
-                        .iter()
-                        .find(|record| {
-                            record.workspace == workspace
-                                && record.role == SurfaceRole::Client(focused)
-                        })
-                        .map(|record| record.surface.clone())
-                });
+            let next_surface = self.focused_window_surface(workspace);
             keyboard.set_focus(self, next_surface, SERIAL_COUNTER.next_serial());
         }
         self.damage_workspace(workspace, true);
@@ -6012,6 +6005,69 @@ impl State {
         self.surfaces.iter().find(|record| record.surface == root)
     }
 
+    /// The window of this Workspace that gets the keys while the Workspace is in use.
+    fn focused_window_surface(&self, workspace: usize) -> Option<WlSurface> {
+        let window = self.workspace_models[workspace].focused()?;
+        self.surfaces
+            .iter()
+            .find(|record| {
+                record.workspace == workspace && record.role == SurfaceRole::Client(window)
+            })
+            .map(|record| record.surface.clone())
+    }
+
+    /// The surface with the keyboard has closed. The dialog of the Workspace in use
+    /// gets the keys, or its focused window.
+    fn focus_window_in_use(&mut self) {
+        let ViewMode::Workspace(workspace) = self.view_mode else {
+            return;
+        };
+        if self.session_lock.is_some() {
+            return;
+        }
+        // A grab refuses another focus until its closed popups are cleared.
+        self.popup_manager.cleanup();
+        let dialog = self.workspace_models[workspace]
+            .modal()
+            .and_then(|(id, _)| {
+                self.surfaces
+                    .iter()
+                    .find(|record| record.role == SurfaceRole::Modal(id))
+            })
+            .map(|record| record.surface.clone());
+        let next = dialog.or_else(|| self.focused_window_surface(workspace));
+        if next.is_some()
+            && let Some(keyboard) = self.seat.get_keyboard()
+        {
+            keyboard.set_focus(self, next, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Whether this popup of the bar takes the keyboard with it when it closes.
+    /// A tooltip never has the keyboard, and another open panel keeps it.
+    fn closes_with_keyboard(&self, surface: &WlSurface) -> bool {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return false;
+        };
+        let Some(closing) = self
+            .popups
+            .iter()
+            .find(|popup| popup.surface == *surface && popup.role == PopupRole::Overlay)
+        else {
+            return false;
+        };
+        let tooltip = !closing.is_panel() && !keyboard.is_grabbed();
+        let another_panel = self.popups.iter().any(|popup| {
+            popup.workspace == closing.workspace && popup.id != closing.id && popup.is_panel()
+        });
+        if tooltip || another_panel {
+            return false;
+        }
+        let focus = keyboard.current_focus();
+        focus.as_ref() == Some(surface)
+            || self.direct_surface_role(focus.as_ref()) == Some(SurfaceRole::Rail)
+    }
+
     fn focused_client_window(&self) -> Option<(usize, WindowId)> {
         let surface = self.seat.get_keyboard()?.current_focus()?;
         self.client_window_for_surface(&surface)
@@ -6140,6 +6196,11 @@ impl State {
         else {
             return;
         };
+        let had_keyboard = self
+            .seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus())
+            .is_some_and(|focus| Self::root_surface(&focus) == *surface);
         let record = self.surfaces.remove(index);
         let modal_changed = matches!(record.role, SurfaceRole::Modal(_));
         match record.role {
@@ -6160,6 +6221,9 @@ impl State {
             // dialog surface. Refresh both scanout buffers in full instead of
             // waiting for later pointer damage to repair the stale buffer.
             self.full_output_damage = true;
+        }
+        if had_keyboard {
+            self.focus_window_in_use();
         }
         self.publish_all_window_state();
     }
@@ -8647,17 +8711,7 @@ impl State {
             self.workspace_title_edit = None;
             self.view_mode = view_mode;
             if let ViewMode::Workspace(workspace) = view_mode {
-                let focus = self.workspace_models[workspace]
-                    .focused()
-                    .and_then(|window| {
-                        self.surfaces
-                            .iter()
-                            .find(|record| {
-                                record.workspace == workspace
-                                    && record.role == SurfaceRole::Client(window)
-                            })
-                            .map(|record| record.surface.clone())
-                    });
+                let focus = self.focused_window_surface(workspace);
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
                 }
@@ -11734,7 +11788,11 @@ impl XdgShellHandler for State {
             self.full_output_damage = true;
             return;
         }
+        let had_keyboard = self.closes_with_keyboard(surface.wl_surface());
         self.remove_popup_surface(surface.wl_surface());
+        if had_keyboard {
+            self.focus_window_in_use();
+        }
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
