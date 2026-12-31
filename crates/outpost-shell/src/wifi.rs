@@ -54,7 +54,7 @@ impl Security {
         matches!(self, Self::Personal | Self::Sae)
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Network {
     path: ObjectPath,
     device: ObjectPath,
@@ -71,14 +71,14 @@ impl Network {
             .collect()
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Saved {
     path: ObjectPath,
     name: String,
     ssid: Vec<u8>,
     security: Security,
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Snapshot {
     enabled: bool,
     hardware: bool,
@@ -172,7 +172,7 @@ impl Manager {
         let mut state = snapshot_objects(&objects)?;
         for (object, interfaces) in &objects {
             if std::time::Instant::now() > deadline {
-                return Err("Network list timed out. Try Refresh.".into());
+                return Err("Network list timed out. Reopen Network settings to try again.".into());
             }
             if !interfaces.contains_key(PROFILE) {
                 continue;
@@ -268,12 +268,12 @@ impl Manager {
                 .await
                 .is_err()
             {
-                result=Err("Connection cleanup could not be confirmed. Refresh to check its current state.".into());
+                result=Err("Connection cleanup could not be confirmed. Reopen Network settings to check its current state.".into());
             }
             if let Some(profile) = created
                 && self.call(&profile, PROFILE, "Delete", None).await.is_err()
             {
-                result=Err("The connection did not complete and its saved profile could not be removed. Refresh, then use Saved networks to forget it.".into());
+                result=Err("The connection did not complete and its saved profile could not be removed. Reopen Network settings, then use Saved networks to forget it.".into());
             }
         }
         result
@@ -416,7 +416,6 @@ pub(super) fn configuration_allowed() -> bool {
 
 enum Action {
     Refresh,
-    Scan,
     Radio(bool),
     Connect(Network, Option<ObjectPath>, String, bool),
     Disconnect(ObjectPath),
@@ -428,6 +427,9 @@ struct Panel {
     list: GtkBox,
     form: GtkBox,
     busy: Cell<bool>,
+    polling: Cell<bool>,
+    generation: Cell<u64>,
+    last_scan: Cell<Option<std::time::Instant>>,
     cancel: Rc<Cell<bool>>,
     snapshot: RefCell<Snapshot>,
 }
@@ -458,12 +460,36 @@ pub(super) fn panel() -> (GtkBox, Rc<dyn Fn()>) {
         list,
         form,
         busy: Cell::new(false),
+        polling: Cell::new(false),
+        generation: Cell::new(0),
+        last_scan: Cell::new(None),
         cancel: Rc::new(Cell::new(false)),
         snapshot: RefCell::new(Snapshot::default()),
     });
+    let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
+    root.connect_map({
+        let panel = panel.clone();
+        let timer = timer.clone();
+        move |_| {
+            panel.start(Action::Refresh);
+            let weak = Rc::downgrade(&panel);
+            *timer.borrow_mut() =
+                Some(glib::timeout_add_local(Duration::from_secs(4), move || {
+                    let Some(panel) = weak.upgrade() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    panel.poll();
+                    glib::ControlFlow::Continue
+                }));
+        }
+    });
     let weak = Rc::downgrade(&panel);
     root.connect_unmap(move |_| {
+        if let Some(timer) = timer.borrow_mut().take() {
+            timer.remove();
+        }
         if let Some(panel) = weak.upgrade() {
+            panel.generation.set(panel.generation.get().wrapping_add(1));
             panel.cancel.set(true);
             clear(&panel.form);
             panel.list.set_visible(true);
@@ -474,7 +500,6 @@ pub(super) fn panel() -> (GtkBox, Rc<dyn Fn()>) {
             panel.start(Action::Refresh);
         }
     });
-    refresh();
     (root, refresh)
 }
 fn clear(container: &GtkBox) {
@@ -523,7 +548,6 @@ impl Panel {
             move |p| p.start(Action::Radio(!enabled)),
         )
         .set_sensitive(state.hardware && !state.devices.is_empty() && configuration_allowed());
-        self.button("Refresh", &self.controls, |p| p.start(Action::Scan));
         if state.devices.is_empty() {
             self.list.append(&label("No wireless adapter found."));
         } else if !state.hardware {
@@ -536,7 +560,7 @@ impl Panel {
         } else {
             if state.networks.is_empty() {
                 self.list.append(&label(
-                    "No networks found. Try Refresh or join a hidden network.",
+                    "Looking for networks automatically. You can also join a hidden network.",
                 ));
             }
             for network in &state.networks {
@@ -729,17 +753,95 @@ impl Panel {
             p.list.set_visible(true);
         });
     }
+    // Read live state without disabling controls or replacing an open connection form.
+    fn poll(self: &Rc<Self>) {
+        if !self.status.is_mapped()
+            || self.busy.get()
+            || self.form.first_child().is_some()
+            || self.polling.replace(true)
+        {
+            return;
+        }
+        let generation = self.generation.get();
+        let panel = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = async {
+                let manager = Manager::connect().await?;
+                let devices = {
+                    let state = panel.snapshot.borrow();
+                    if state.enabled
+                        && state.hardware
+                        && configuration_allowed()
+                        && panel
+                            .last_scan
+                            .get()
+                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
+                    {
+                        state.devices.clone()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                if !devices.is_empty() {
+                    panel.last_scan.set(Some(std::time::Instant::now()));
+                }
+                for (device, _) in devices {
+                    // NetworkManager rate-limits active scans; cached state is still useful.
+                    let _ = manager
+                        .call(
+                            &device,
+                            WIRELESS,
+                            "RequestScan",
+                            Some(&(Properties::new(),).to_variant()),
+                        )
+                        .await;
+                }
+                manager.snapshot().await
+            }
+            .await;
+            panel.polling.set(false);
+            if generation != panel.generation.get()
+                || panel.busy.get()
+                || !panel.status.is_mapped()
+                || panel.form.first_child().is_some()
+            {
+                return;
+            }
+            match result {
+                Ok(snapshot) => {
+                    let changed = snapshot != *panel.snapshot.borrow();
+                    let connected = snapshot
+                        .networks
+                        .iter()
+                        .find(|n| n.connected)
+                        .map(Network::name);
+                    panel.status.set_text(&connected.map_or_else(
+                        || "Select a network below.".into(),
+                        |n| format!("Connected to {n}"),
+                    ));
+                    if changed {
+                        *panel.snapshot.borrow_mut() = snapshot;
+                        panel.render();
+                    }
+                }
+                Err(error) => {
+                    panel.status.set_text(&error);
+                }
+            }
+        });
+    }
     fn start(self: &Rc<Self>, action: Action) {
         if self.busy.replace(true) {
             return;
         }
+        self.generation.set(self.generation.get().wrapping_add(1));
         self.cancel.set(false);
         self.controls.set_sensitive(false);
         self.list.set_sensitive(false);
         clear(&self.form);
         self.list.set_visible(true);
         self.status.set_text(match action {
-            Action::Refresh | Action::Scan => "Checking networks…",
+            Action::Refresh => "Checking networks…",
             Action::Connect(..) => "Connecting…",
             _ => "Updating network settings…",
         });
@@ -763,27 +865,6 @@ impl Panel {
                 }
                 match action {
                     Action::Refresh => {}
-                    Action::Scan => {
-                        let devices = {
-                            let state = panel.snapshot.borrow();
-                            if state.enabled && state.hardware {
-                                state.devices.clone()
-                            } else {
-                                Vec::new()
-                            }
-                        };
-                        for (device, _) in &devices {
-                            manager
-                                .call(
-                                    device,
-                                    WIRELESS,
-                                    "RequestScan",
-                                    Some(&(Properties::new(),).to_variant()),
-                                )
-                                .await?;
-                        }
-                        glib::timeout_future(Duration::from_secs(2)).await;
-                    }
                     Action::Radio(enabled) => {
                         manager
                             .call(

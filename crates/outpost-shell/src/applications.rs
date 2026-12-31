@@ -131,9 +131,40 @@ impl Drop for Worker {
         let _ = self.0.wait();
     }
 }
+#[cfg(test)]
+thread_local! {
+    static TEST_CATALOG: RefCell<Option<Vec<App>>> = const { RefCell::new(None) };
+}
 fn worker(args: Vec<String>) -> (mpsc::Sender<String>, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::channel::<String>();
     let (et, er) = mpsc::sync_channel(128);
+    #[cfg(test)]
+    if let Some(apps) = TEST_CATALOG.with(|catalog| catalog.borrow().clone()) {
+        assert_eq!(args, ["discover", "user", ""]);
+        std::thread::spawn(move || {
+            for app in apps {
+                if et
+                    .send(Event::App {
+                        scope: app.scope,
+                        reference: app.reference,
+                        origin: app.origin,
+                        name: app.name,
+                        summary: app.summary,
+                        installed: app.installed,
+                        categories: app.categories,
+                        icon: app.icon,
+                        description: app.description,
+                        screenshots: app.screenshots,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = et.send(Event::Done);
+        });
+        return (tx, er);
+    }
     std::thread::spawn(move || {
         let result = (|| -> std::io::Result<()> {
             let mut child = Worker(
@@ -425,11 +456,6 @@ impl State {
             return;
         }
         self.invalidate_load();
-        if self.view.borrow().as_str() != "sources" && self.cache.borrow().contains_key(&self.key())
-        {
-            self.render();
-            return;
-        }
         let generation = self.generation.get();
         let key = self.key();
         let view = self.view.borrow().clone();
@@ -895,7 +921,7 @@ impl State {
                     Err(mpsc::TryRecvError::Disconnected) => {
                         if !failed {
                             s.status.set_text(
-                                "Operation interrupted. Refresh to check installed state.",
+                                "Operation interrupted. Reopen Installed to check its current state.",
                             );
                         }
                         s.finish(true);
@@ -1016,15 +1042,12 @@ impl State {
             self.content.append(&label(url, "outpost-card-detail"));
         }
         let actions = row(8);
-        for (title, cmd) in [
-            ("Refresh catalog", "refresh"),
-            ("Enable Flathub", "enable-flathub"),
-        ] {
-            let b = action(title);
-            let s = self.clone();
-            b.connect_clicked(move |_| s.transact(vec![cmd.into(), s.scope()], title));
-            actions.append(&b);
-        }
+        let enable = action("Enable Flathub");
+        let s = self.clone();
+        enable.connect_clicked(move |_| {
+            s.transact(vec!["enable-flathub".into(), s.scope()], "Enable Flathub")
+        });
+        actions.append(&enable);
         let add = action("Add source…");
         let s = self.clone();
         add.connect_clicked(move |b| {
@@ -1259,7 +1282,11 @@ mod tests {
                 screenshots: String::new(),
             })
             .collect();
-        s.cache.borrow_mut().insert("discover:user".into(), apps);
+        TEST_CATALOG.with(|catalog| *catalog.borrow_mut() = Some(apps));
+        // A stale in-process cache must not prevent a page-entry inventory read.
+        s.cache
+            .borrow_mut()
+            .insert("discover:user".into(), Vec::new());
         let panel = crate::ui::large_panel("Applications", "");
         panel.add_css_class("outpost-panel-surface");
         manager.attach_to(&panel);
@@ -1420,6 +1447,18 @@ mod tests {
                 .is_ok_and(|l| l.text() == "Description from catalog metadata")
         }));
         capture(&window, "details");
+        // Subsequent visits read again, including external changes to the catalog.
+        TEST_CATALOG.with(|catalog| catalog.borrow_mut().as_mut().unwrap().truncate(1));
+        manager.discover();
+        settle();
+        assert_eq!(s.cache.borrow()["discover:user"].len(), 1);
+        s.render_sources(&[]);
+        assert!(!descendants(s.content.upcast_ref()).iter().any(|w| {
+            w.downcast_ref::<Button>()
+                .and_then(|b| b.label())
+                .is_some_and(|label| label.contains("Refresh"))
+        }));
+        TEST_CATALOG.with(|catalog| *catalog.borrow_mut() = None);
         manager.reset();
         assert!(manager.is_launcher());
         assert!(search.text().is_empty());

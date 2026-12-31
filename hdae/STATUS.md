@@ -1,3 +1,40 @@
+# Automatic Settings updates and toast feedback
+
+Owner approved removing remaining GUI Refresh controls, reloading on page entry,
+checking visible Wi-Fi every 3–5 seconds, and replacing the layout-shifting global
+error banner with a toast. This is bounded maintenance on
+`fix/screensaver-default-and-random-selection`; no publication is authorized.
+
+Implemented: Ethernet, printers and audio reload on mapping/sidebar selection;
+Wi-Fi reads every four seconds while mapped, pauses for forms/operations, ignores
+obsolete replies and avoids rebuilding unchanged lists. Active scans have a
+thirty-second limit. Software inventories reload on entry and enabled catalogs
+update hourly with cached offline fallback and missing-catalog retry backoff.
+Shared Settings failures use the existing compositor toast command off-thread,
+with duplicate-error suppression and no header banner. Scroll restoration now
+waits for GTK layout, protecting reopening after the cleanup.
+
+Evidence: strict Shell Clippy on macOS/Linux and Flatpak Clippy on Linux passed;
+Linux Shell unit suite 80 passed / 34 optional tests ignored; Flatpak 5 passed.
+Twenty-three native GTK interaction checks and four Settings layout reviews
+(compact, standard, high-DPI and managed) passed on private Weston. Checks cover
+nonblocking toast delivery and unchanged page bounds, rollback after rejected
+changes, automatic Wi-Fi scans, preserved password forms, zero hidden polling,
+page-entry catalog reloads despite cached data, and absence of Refresh buttons.
+Native Printers capture inspected: no top error banner or Refresh control.
+The test fixture now accepts toast commands separately from shortcut commands;
+an obsolete Display-menu assertion was aligned with approved diagram selection.
+AT-SPI activation is blocked by the VM's existing service permissions; these
+checks establish native GTK behavior, not assistive-technology qualification.
+
+Next: install the matching source RPM in the active VM, restart the session via
+the documented redeploy target, verify package/service/running binary identity,
+and return to the owner for visual evaluation under the standing deploy direction.
+Active skill `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after any context shift. No new gate is opened or closed by this work.
+
+---
+
 # Display inventory — refresh on page selection
 
 Owner requested removing Display's Refresh button and reloading when the page

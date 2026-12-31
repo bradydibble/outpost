@@ -537,6 +537,8 @@ mod tests {
         assert!(!socket.exists(), "never replace a compositor socket");
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
+        let toasts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let toast_count = toasts.clone();
         let server = std::thread::spawn(move || {
             let mut commands = Vec::new();
             let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -548,6 +550,12 @@ mod tests {
                             .unwrap();
                         let mut command = String::new();
                         stream.read_to_string(&mut command).unwrap();
+                        if command.starts_with("v1 application-notification ") {
+                            assert!(command.contains(&hex_text("Test rejection", 240)));
+                            toast_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            stream.write_all(b"ok\n").unwrap();
+                            continue;
+                        }
                         commands.push(command);
                         std::thread::sleep(Duration::from_millis(120));
                         stream
@@ -573,6 +581,12 @@ mod tests {
         app.register(None::<&gio::Cancellable>).unwrap();
         build_ui(&app, 0);
         let window = app.windows().into_iter().next().unwrap();
+        settle();
+        let stack = descendants(window.upcast_ref())
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::Stack>().ok())
+            .unwrap();
+        let before = stack.compute_bounds(&window).unwrap();
         let row = setting_choice_row(
             "Speed",
             "",
@@ -601,11 +615,27 @@ mod tests {
         assert!(heartbeat.get());
         assert!(row.is_sensitive());
         assert!(choices[0].is_active());
-        SETTINGS_FEEDBACK.with(|slot| assert!(slot.borrow().upgrade().unwrap().is_visible()));
+        assert_eq!(
+            toasts.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "failed settings use a desktop toast"
+        );
+        assert!(
+            !descendants(window.upcast_ref())
+                .iter()
+                .filter_map(|w| w.downcast_ref::<Label>())
+                .any(|l| l.text() == "Test rejection"),
+            "errors must not create layout-shifting banners"
+        );
+        assert_eq!(
+            stack.compute_bounds(&window).unwrap(),
+            before,
+            "an error toast must not move or resize the settings page"
+        );
         choices[1].emit_clicked();
         settle();
         assert!(choices[1].is_active());
-        SETTINGS_FEEDBACK.with(|slot| assert!(!slot.borrow().upgrade().unwrap().is_visible()));
+        assert_eq!(toasts.load(std::sync::atomic::Ordering::Relaxed), 1);
         let row = natural_scrolling_toggle_row(true);
         let switch = descendants(row.upcast_ref())
             .into_iter()
@@ -684,6 +714,8 @@ mod tests {
         fs::write(directory.join("commands"), "").unwrap();
         gtk::init().unwrap();
         let (audio, _) = audio_panel();
+        let window = gtk::Window::builder().child(&audio).build();
+        window.present();
         settle();
         let children = descendants(audio.upcast_ref());
         let volume = children
@@ -721,6 +753,7 @@ mod tests {
         settle();
         assert_eq!(volume.value(), 65.0);
         fs::remove_file(directory.join("reject")).unwrap();
+        window.close();
     }
 
     #[test]
@@ -775,22 +808,13 @@ mod tests {
                 window.width()
             );
             let children = descendants(&page);
-            if matches!(name, "network" | "printers") {
-                let refresh = if name == "network" {
-                    "Refresh Ethernet"
-                } else {
-                    "Refresh printers"
-                };
-                assert!(
-                    children.iter().any(|w| {
-                        w.downcast_ref::<Button>().is_some_and(|b| {
-                            b.label().as_deref() == Some(refresh)
-                                && b.has_css_class("outpost-setting-action")
-                        })
-                    }),
-                    "{refresh} must use the Settings action style"
-                );
-            }
+            assert!(
+                !children.iter().any(|w| w
+                    .downcast_ref::<Button>()
+                    .and_then(|b| b.label())
+                    .is_some_and(|text| text.to_lowercase().contains("refresh"))),
+                "{name}: settings update automatically"
+            );
             for text in match name {
                 "input" => vec![
                     "Hot Corners",
@@ -819,7 +843,9 @@ mod tests {
                 );
             }
             if name == "display" {
-                assert!(children.iter().any(|w| w.is::<gtk::MenuButton>()));
+                // Monitor selection is in the diagram, not a duplicate menu.
+                // The populated editor is covered by native_display_page_review.
+                assert!(!children.iter().any(|w| w.is::<gtk::MenuButton>()));
             }
             if name == "input" {
                 assert!(children.iter().any(|w| w.is::<gtk::Switch>()));

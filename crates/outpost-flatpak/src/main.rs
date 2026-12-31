@@ -209,10 +209,7 @@ fn run(cancel: &gio::Cancellable, rx: mpsc::Receiver<bool>) -> Result<()> {
                     .and_then(|f| f.path())
                     .ok_or("Repository catalog path unavailable")?;
                 let path = directory.join("appstream.xml.gz");
-                if !path.exists() {
-                    progress(format!("Downloading {origin} catalog…"));
-                    install.update_appstream_sync(&origin, None, Some(cancel))?;
-                }
+                refresh_catalog(&install, scope, &origin, &path, cancel)?;
                 for entry in metadata::read(&path, cancel)? {
                     if !valid_ref(&entry.reference)
                         || !outpost_platform::flatpak::matches_query(
@@ -344,4 +341,62 @@ fn run(cancel: &gio::Cancellable, rx: mpsc::Receiver<bool>) -> Result<()> {
         _ => return Err("Unknown or invalid operation".into()),
     }
     Ok(())
+}
+
+// Catalog reads update stale metadata automatically; failures keep an existing offline catalog.
+fn refresh_catalog(
+    install: &libflatpak::Installation,
+    scope: &str,
+    origin: &str,
+    path: &std::path::Path,
+    cancel: &gio::Cancellable,
+) -> Result<()> {
+    use std::time::SystemTime;
+    if !valid_name(origin) {
+        return Err("Invalid repository name".into());
+    }
+    let age = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|m| SystemTime::now().duration_since(m).ok());
+    let attempts = glib::user_cache_dir()
+        .join("outpost/catalog-checks")
+        .join(scope);
+    let stamp = attempts.join(origin);
+    let retry_age = std::fs::metadata(&stamp)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|m| SystemTime::now().duration_since(m).ok());
+    if catalog_refresh_due(age, retry_age) {
+        std::fs::create_dir_all(&attempts)?;
+        std::fs::write(&stamp, b"")?;
+        progress(format!("Updating {origin} catalog…"));
+        if let Err(error) = install.update_appstream_sync(origin, None, Some(cancel)) {
+            if cancel.is_cancelled() || !path.exists() {
+                return Err(error.into());
+            }
+            progress(format!(
+                "Using saved {origin} catalog while the source is unavailable."
+            ));
+        }
+    }
+    if !path.exists() {
+        return Err("Catalog unavailable. Reopening Software will retry automatically.".into());
+    }
+    Ok(())
+}
+fn catalog_refresh_due(age: Option<Duration>, retry_age: Option<Duration>) -> bool {
+    age.is_none_or(|age| age >= Duration::from_secs(3600))
+        && retry_age
+            .is_none_or(|retry| retry >= Duration::from_secs(if age.is_some() { 3600 } else { 60 }))
+}
+#[test]
+fn catalogs_update_when_stale_and_back_off_after_failures() {
+    let seconds = |s| Some(Duration::from_secs(s));
+    assert!(catalog_refresh_due(None, None));
+    assert!(!catalog_refresh_due(seconds(3599), None));
+    assert!(catalog_refresh_due(seconds(3600), seconds(3600)));
+    assert!(!catalog_refresh_due(seconds(7200), seconds(60)));
+    assert!(!catalog_refresh_due(None, seconds(59)));
+    assert!(!catalog_refresh_due(seconds(7200), seconds(0)));
 }

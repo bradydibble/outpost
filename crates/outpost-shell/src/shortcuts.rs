@@ -265,6 +265,10 @@ mod tests {
                             .unwrap();
                         let mut command = String::new();
                         stream.read_to_string(&mut command).unwrap();
+                        if command.starts_with("v1 application-notification ") {
+                            stream.write_all(b"ok\n").unwrap();
+                            continue;
+                        }
                         let response: &[u8] = if command == "v1 shortcut volume-up ffc6:8\n" {
                             b"error Shortcut already assigned.\n"
                         } else {

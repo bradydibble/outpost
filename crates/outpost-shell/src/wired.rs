@@ -149,27 +149,17 @@ pub fn page() -> (GtkBox, Rc<dyn Fn()>) {
     );
     let (wifi, update) = wifi_panel();
     let list = GtkBox::new(Orientation::Vertical, 6);
-    let button = settings_action("Refresh Ethernet");
-    list.bind_property("sensitive", &button, "sensitive")
-        .sync_create()
-        .build();
-    button.set_halign(Align::Start);
-    let weak = list.downgrade();
-    button.connect_clicked(move |_| {
-        if let Some(list) = weak.upgrade() {
-            refresh(&list, None);
-        }
-    });
     page.append(&list);
-    page.append(&button);
     page.append(&wifi);
-    (
-        page,
-        Rc::new(move || {
-            refresh(&list, None);
-            update();
-        }),
-    )
+    let reload: Rc<dyn Fn()> = Rc::new(move || {
+        refresh(&list, None);
+        update();
+    });
+    page.connect_map({
+        let reload = reload.clone();
+        move |_| reload()
+    });
+    (page, reload)
 }
 #[test]
 fn filters_unmanaged_and_wireless_adapters() {

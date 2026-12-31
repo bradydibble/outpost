@@ -117,7 +117,21 @@ impl SettingsNavigator {
     fn restore_scroll(&self, page: &str) {
         let value = self.state.borrow().number(&format!("scroll-{page}"));
         let adjustment = self.adjustment.clone();
-        glib::idle_add_local_once(move || adjustment.set_value(value));
+        let page = page.to_owned();
+        let frames = Cell::new(0);
+        // A newly mapped page has no scroll range until GTK completes layout.
+        // Restore on the next frame, rather than clamping the saved value to zero.
+        self.stack.add_tick_callback(move |stack, _| {
+            if stack.visible_child_name().as_deref() != Some(page.as_str()) {
+                return glib::ControlFlow::Break;
+            }
+            frames.set(frames.get() + 1);
+            if frames.get() < 2 {
+                return glib::ControlFlow::Continue;
+            }
+            adjustment.set_value(value);
+            glib::ControlFlow::Break
+        });
     }
 }
 
@@ -3371,13 +3385,6 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
     panel.add_css_class("outpost-wide-panel");
     panel.add_css_class("outpost-settings-panel");
     panel.add_css_class("outpost-fixed-panel");
-    let feedback = Label::new(None);
-    feedback.set_wrap(true);
-    feedback.set_halign(Align::Start);
-    feedback.add_css_class("error");
-    feedback.set_visible(false);
-    SETTINGS_FEEDBACK.with(|slot| *slot.borrow_mut() = feedback.downgrade());
-    panel.append(&feedback);
     panel.append(&ui::divider());
     let body = GtkBox::new(Orientation::Horizontal, 28);
     body.set_vexpand(true);
@@ -3703,6 +3710,14 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
     } else {
         wired::page()
     };
+    let (printers_page, refresh_printers) = if system {
+        printers::page()
+    } else {
+        (
+            GtkBox::new(Orientation::Vertical, 0),
+            Rc::new(|| {}) as Rc<dyn Fn()>,
+        )
+    };
     let (power_page, refresh_power) = if !system {
         (
             GtkBox::new(Orientation::Vertical, 0),
@@ -3731,7 +3746,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         stack.add_named(&display_page, Some("display"));
         stack.add_named(&audio_page, Some("audio"));
         stack.add_named(&network_page, Some("network"));
-        stack.add_named(&printers::page(), Some("printers"));
+        stack.add_named(&printers_page, Some("printers"));
         stack.add_named(&date_time_page, Some("date-time"));
         stack.add_named(&input_page, Some("input"));
         stack.add_named(&power_page, Some("power"));
@@ -3804,6 +3819,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
             let refresh_display = Rc::clone(&refresh_display);
             let refresh_audio = Rc::clone(&refresh_audio);
             let refresh_network = Rc::clone(&refresh_network);
+            let refresh_printers = Rc::clone(&refresh_printers);
             let refresh_power = Rc::clone(&refresh_power);
             let settings_navigator = settings_navigator.clone();
             move |selected| {
@@ -3821,6 +3837,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
                     "display" if display_was_visible => refresh_display(),
                     "audio" => refresh_audio(),
                     "network" => refresh_network(),
+                    "printers" => refresh_printers(),
                     "power" => refresh_power(),
                     _ => {}
                 }
@@ -3878,6 +3895,7 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
                 "display" if display_was_visible => refresh_display(),
                 "audio" => refresh_audio(),
                 "network" => refresh_network(),
+                "printers" => refresh_printers(),
                 "power" => refresh_power(),
                 _ => {}
             }
@@ -4029,7 +4047,34 @@ fn about_settings_page() -> GtkBox {
 }
 
 thread_local! {
-    static SETTINGS_FEEDBACK: std::cell::RefCell<glib::WeakRef<Label>> = std::cell::RefCell::new(glib::WeakRef::new());
+    static SETTINGS_LAST_ERROR: std::cell::RefCell<Option<(String, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn report_settings_error(message: &str) {
+    let show = SETTINGS_LAST_ERROR.with(|last| {
+        let mut last = last.borrow_mut();
+        if last
+            .as_ref()
+            .is_some_and(|(text, when)| text == message && when.elapsed() < Duration::from_secs(30))
+        {
+            return false;
+        }
+        *last = Some((message.to_owned(), std::time::Instant::now()));
+        true
+    });
+    if show {
+        let command = application_notification_command(
+            4_293_000_000u32.saturating_add(std::process::id() % 1_000_000),
+            "Settings",
+            message,
+        );
+        // Use the compositor's existing toast renderer; socket waits never block GTK.
+        std::thread::spawn(move || {
+            if let Err(error) = send_command(&command) {
+                eprintln!("Could not show settings notification: {error}");
+            }
+        });
+    }
 }
 
 // Socket I/O never runs on GTK's event loop. Disable the affected control until
@@ -4112,12 +4157,9 @@ fn settings_work<T: Send + 'static>(
         if let Some(widget) = owner.upgrade() {
             widget.set_sensitive(true);
         }
-        SETTINGS_FEEDBACK.with(|feedback| {
-            if let Some(label) = feedback.borrow().upgrade() {
-                label.set_text(result.as_ref().err().map_or("", String::as_str));
-                label.set_visible(result.is_err());
-            }
-        });
+        if let Err(error) = &result {
+            report_settings_error(error);
+        }
         done.take().unwrap()(result);
         glib::ControlFlow::Break
     });
@@ -5125,15 +5167,10 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
             );
         }
     });
-    let retry = Button::with_label("Refresh audio status");
-    retry.add_css_class("outpost-setting-action");
-    retry.set_halign(Align::Start);
-    retry.connect_clicked({
+    panel.connect_map({
         let refresh = refresh.clone();
         move |_| refresh()
     });
-    panel.append(&retry);
-    refresh();
     (panel, refresh)
 }
 

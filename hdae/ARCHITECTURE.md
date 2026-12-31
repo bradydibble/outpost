@@ -474,6 +474,26 @@ session user creates the empty account store before private Workspace setup,
 allowing later installs to appear through the existing read-only mount. No
 host-launch fallback or document-portal privilege change is introduced here.
 
+## Automatic Settings inventory and feedback
+
+Display, Ethernet, printers and audio reload on page entry and sidebar selection.
+There are no manual Refresh controls. Wi-Fi reads live NetworkManager state every
+four seconds only while mapped, pausing during connection forms and operations.
+Background replies are discarded after foreground changes; unchanged snapshots do
+not rebuild the list. Active radio scans are rate-limited to thirty seconds while
+ordinary state reads remain on the four-second cadence. Unmapping cancels the timer.
+
+Settings operation failures use the existing compositor application-notification
+command and toast renderer, dispatched off the GTK thread. Identical repeated
+errors are suppressed for thirty seconds. No shared error banner occupies space
+above the settings pages. A page may retain a useful unavailable-service state.
+
+Software inventories reload on entry. Discover updates enabled sources' stale
+AppStream metadata automatically (hourly), retaining cached metadata when offline.
+Missing-catalog failures have a one-minute retry backoff. This does not enable
+sources or authorize installation. Catalogs and transactions retain their existing
+asynchronous worker, cancellation and authorization paths.
+
 ## Wi-Fi configuration
 
 The rail, Overview and Global Settings share one native GTK Wi-Fi panel. Existing
