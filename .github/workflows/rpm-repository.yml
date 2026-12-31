@@ -1,12 +1,15 @@
 name: Rocky 10 development RPMs
 on:
   push:
-    branches: [main, poc/rocky-rpm-repository]
+    branches: [main]
   workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/rpm-repository.yml
       - tools/rpm/**
+      - packaging/**
+      - platform/login-manager/**
+      - tests/check-rpm*.sh
       - tests/test-rpm-repository.py
 permissions:
   contents: read
@@ -16,10 +19,14 @@ jobs:
     container: rockylinux:10.3
     timeout-minutes: 10
     steps:
-      - run: dnf -y install git rpm-build createrepo_c python3
+      - run: dnf -y install git make rpm-build createrepo_c python3
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Verify staged runtime paths
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh tests/check-rpm.sh
       - run: python3 tests/test-rpm-repository.py
 
   build:
@@ -110,7 +117,7 @@ jobs:
       group: outpost-rpm-pages
       cancel-in-progress: false
     needs: repository
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/poc/rocky-rpm-repository'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

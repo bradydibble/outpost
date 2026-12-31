@@ -36,13 +36,13 @@ class SessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
             desktop.olm_sha256 = 'a' * 64
-            drift = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/local/sbin/outpost-login-manager\n')
+            drift = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/sbin/outpost-login-manager\n')
             with patch.object(desktop, 'guest', side_effect=[drift, 'a'*64+' file']):
                 desktop.verify_installation()
             with patch.object(desktop, 'guest', side_effect=[drift, 'b'*64+' file']):
                 with self.assertRaisesRegex(AssertionError, 'checksum'):
                     desktop.verify_installation()
-            other = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/local/bin/outpost-shell\n')
+            other = session.subprocess.CalledProcessError(1, 'rpm', output='S.5....T. /usr/bin/outpost-shell\n')
             with patch.object(desktop, 'guest', side_effect=other):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
                     desktop.verify_installation()
@@ -52,14 +52,14 @@ class SessionTests(unittest.TestCase):
             desktop = session.SessionDesktop('unused', 'unused', 2226, directory)
             desktop.launcher_sha256 = 'c' * 64
             drift = session.subprocess.CalledProcessError(1, 'rpm', output=
-                'S.5....T. /usr/local/bin/outpost-workspace-launcher\n')
+                'S.5....T. /usr/bin/outpost-workspace-launcher\n')
             with patch.object(desktop, 'guest', side_effect=[drift, 'c'*64+' file']):
                 desktop.verify_installation()
             with patch.object(desktop, 'guest', side_effect=[drift, 'd'*64+' file']):
                 with self.assertRaisesRegex(AssertionError, 'checksum'):
                     desktop.verify_installation()
             other = session.subprocess.CalledProcessError(1, 'rpm', output=
-                'S.5....T. /usr/local/bin/outpost-shell\n')
+                'S.5....T. /usr/bin/outpost-shell\n')
             with patch.object(desktop, 'guest', side_effect=other):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected RPM drift'):
                     desktop.verify_installation()

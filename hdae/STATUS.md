@@ -1,3 +1,30 @@
+# Main-branch RPM publication and /usr runtime installation
+
+Owner requested fixing the stale laptop RPM repository urgently and moving all
+packaged executables from /usr/local into /usr. The publishing workflow was only
+on `poc/rocky-rpm-repository`; main had no RPM workflow. Merge current main
+548d87f into that POC branch, restrict automatic builds and Pages publication to
+main, and retain manual build dispatch plus unsigned /repo/ publication for both
+native ARM64 and x86_64 runners. Live read-only GitHub checks confirm Pages uses
+Actions and its environment permits main. Publishing still requires an authorized
+push/merge; neither has been performed.
+
+Runtime migration covers package staging/inventory, OLM service and sleep helper,
+session entry, privileged launcher, trusted runtime PATH, SELinux context rules,
+and native/QEMU harness contracts. Rocky SELinux canonicalizes /usr/sbin policy
+paths to /usr/bin even with separate directories: install canonical context rules
+and restore labels on the actual /usr/sbin executables. No live laptop changes.
+
+Evidence: packaging staging/scriptlet and QEMU contract checks passed; 12 session
+harness tests and 36 Linux OLM library tests passed. The privileged launcher and
+all runtime products built on Rocky ARM64. Real DNF fixture installs/upgrades for
+both architectures passed, including removal of old /usr/local payload files.
+The final /usr-only candidate passed GUI bad-password rejection, login, Editor
+launch/close and logout (15.05 seconds) after verified old test binaries were
+removed. OLM and broker SELinux labels matched their intended types. Workflow
+YAML parses. Full dual-architecture production RPM builds and Pages publication
+will run after the workflow is merged; fixture tests do not claim that evidence.
+
 # VM memory and combined PR delivery
 
 Owner requested more VM memory after a confirmed OOM kill of the isolated

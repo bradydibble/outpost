@@ -953,7 +953,7 @@ mod linux {
         if configuration.presentation.high_contrast_locked {
             command.push("OUTPOST_LOGIN_HIGH_CONTRAST_LOCKED=1".into());
         }
-        command.push("/usr/local/bin/outpost-compositor".into());
+        command.push("/usr/bin/outpost-compositor".into());
         if headless_test() {
             command.extend(["--test-headless".into(), "1280x800".into()]);
         }
@@ -1226,7 +1226,7 @@ mod linux {
     }
 
     fn spawn_network_broker(uid: u32) -> io::Result<Child> {
-        Command::new("/usr/local/sbin/outpost-network-broker")
+        Command::new("/usr/sbin/outpost-network-broker")
             .env("OUTPOST_NETWORK_BROKER_UID", uid.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())

@@ -872,14 +872,14 @@ mod tests {
     fn session_entry_uses_an_argv_without_shell_interpretation() {
         let session = parse_session_entry(
             "outpost",
-            "[Desktop Entry]\nName=Outpost\nExec=/usr/local/bin/outpost-session --mode \"normal user\";touch /tmp/no\n",
+            "[Desktop Entry]\nName=Outpost\nExec=/usr/bin/outpost-session --mode \"normal user\";touch /tmp/no\n",
         )
         .unwrap();
         assert_eq!(session.name, "Outpost");
         assert_eq!(
             session.command,
             [
-                OsString::from("/usr/local/bin/outpost-session"),
+                OsString::from("/usr/bin/outpost-session"),
                 OsString::from("--mode"),
                 OsString::from("normal user;touch"),
                 OsString::from("/tmp/no")

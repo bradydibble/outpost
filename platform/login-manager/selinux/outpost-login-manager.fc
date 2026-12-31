@@ -1,5 +1,5 @@
-/usr/local/sbin/outpost-login-manager    --    system_u:object_r:xdm_exec_t:s0
-/usr/local/sbin/outpost-network-broker   --    system_u:object_r:outpost_network_broker_exec_t:s0
+/usr/bin/outpost-login-manager    --    system_u:object_r:xdm_exec_t:s0
+/usr/bin/outpost-network-broker   --    system_u:object_r:outpost_network_broker_exec_t:s0
 /run/outpost(/.*)?                      --    system_u:object_r:xdm_var_run_t:s0
 /var/lib/outpost(/.*)?                  --    system_u:object_r:xdm_var_lib_t:s0
 /var/lib/outpost-greeter(/.*)?          --    system_u:object_r:xdm_var_lib_t:s0

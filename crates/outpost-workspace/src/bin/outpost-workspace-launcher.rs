@@ -176,9 +176,7 @@ fn supervisor_program() -> Result<OsString, Box<dyn std::error::Error>> {
         }
         return Ok(program);
     }
-    Ok(OsString::from(
-        "/usr/local/bin/outpost-workspace-supervisor",
-    ))
+    Ok(OsString::from("/usr/bin/outpost-workspace-supervisor"))
 }
 fn wait_status_code(status: i32) -> i32 {
     if libc::WIFEXITED(status) {

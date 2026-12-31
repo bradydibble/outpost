@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Outpost
 Comment=Outpost native Wayland desktop
-Exec=/usr/local/bin/outpost-compositor
-TryExec=/usr/local/bin/outpost-compositor
+Exec=/usr/bin/outpost-compositor
+TryExec=/usr/bin/outpost-compositor
 Type=Application
 DesktopNames=Outpost

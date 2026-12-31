@@ -35,7 +35,7 @@ install -d /run/systemd/system/outpost-login-manager.service.d
 cat > /run/systemd/system/outpost-login-manager.service.d/headless-test.conf <<'EOF'
 [Service]
 ExecStart=
-ExecStart=/usr/local/sbin/outpost-login-manager --test-headless
+ExecStart=/usr/sbin/outpost-login-manager --test-headless
 StandardInput=null
 TTYPath=
 TTYReset=no

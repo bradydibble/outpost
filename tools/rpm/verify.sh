@@ -10,10 +10,13 @@ binary_rpm=$2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0 HUP INT TERM
 rpm -qpl "$binary_rpm" > "$work/files"
-for file in /usr/local/bin/outpost-flatpak /usr/local/bin/outpost-compositor /usr/local/bin/outpost-shell \
-    /usr/local/bin/outpost-editor /usr/local/bin/outpost-minesweeper \
-    /usr/local/bin/outpost-pinball /usr/local/bin/outpost-solitaire \
-    /usr/local/sbin/outpost-login-manager /etc/pam.d/outpost \
+if grep -q '^/usr/local/' "$work/files"; then
+    echo 'RPM must not install files under /usr/local' >&2; exit 1
+fi
+for file in /usr/bin/outpost-flatpak /usr/bin/outpost-compositor /usr/bin/outpost-shell \
+    /usr/bin/outpost-editor /usr/bin/outpost-minesweeper \
+    /usr/bin/outpost-pinball /usr/bin/outpost-solitaire \
+    /usr/sbin/outpost-login-manager /etc/pam.d/outpost \
     /usr/lib/systemd/system/outpost-login-manager.service; do
     grep -Fxq "$file" "$work/files"
 done
@@ -22,7 +25,7 @@ grep -Fxq '/usr/share/licenses/outpost/NOTICE' "$work/files"
 grep -Fxq '/usr/share/licenses/outpost/THIRD-PARTY-NOTICES.md' "$work/files"
 grep -q '^/usr/share/licenses/outpost/vendor/' "$work/files"
 rpm -qp --qf '[%{FILENAMES} %{FILEMODES:perms}\n]' "$binary_rpm" > "$work/modes"
-grep -Fxq '/usr/local/bin/outpost-workspace-launcher -rwsr-xr-x' "$work/modes"
+grep -Fxq '/usr/bin/outpost-workspace-launcher -rwsr-xr-x' "$work/modes"
 rpm2cpio "$source_rpm" > "$work/source.cpio"
 (cd "$work" && cpio -idm --quiet < source.cpio)
 tar -tzf "$work/outpost-0.1.0.tar.gz" > "$work/sources"

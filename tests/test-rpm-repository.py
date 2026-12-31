@@ -34,6 +34,7 @@ class RepositoryTest(unittest.TestCase):
                 for arch in repository.ARCHES:
                     top = work / f'build-{number}-{arch}'
                     top.mkdir()
+                    prefix = '/usr/local/bin' if number == 10 else '/usr/bin'
                     fixture = top / 'fixture.spec'
                     fixture.write_text(f'''Name: outpost
 Version: 0.1.0
@@ -45,8 +46,11 @@ Small package to test metadata and DNF upgrade ordering.
 %install
 mkdir -p %{{buildroot}}/usr/share/outpost-poc
 printf '{number}' > %{{buildroot}}/usr/share/outpost-poc/version
+mkdir -p %{{buildroot}}{prefix}
+printf 'fixture' > %{{buildroot}}{prefix}/outpost-fixture
 %files
 /usr/share/outpost-poc/version
+{prefix}/outpost-fixture
 ''')
                     run('rpmbuild', '-ba', '--target', arch, '--define', f'_topdir {top}', str(fixture))
                     for package in top.rglob('*.rpm'):
@@ -71,6 +75,10 @@ printf '{number}' > %{{buildroot}}/usr/share/outpost-poc/version
                         url = f'http://127.0.0.1:{server.server_port}/{location}/rocky/10/{arch}'
                         run(*common, f'--repofrompath=poc-{location},{url}', operation, 'outpost')
                         self.assertEqual((installroot / 'usr/share/outpost-poc/version').read_text(), expected)
+                        installed = 'usr/local/bin' if expected == '10' else 'usr/bin'
+                        self.assertTrue((installroot / installed / 'outpost-fixture').exists())
+                        if expected == '11':
+                            self.assertFalse((installroot / 'usr/local/bin/outpost-fixture').exists())
                         self.assertEqual(run('rpm', '--root', str(installroot), '-q', '--qf', '%{ARCH}', 'outpost'), arch)
             finally:
                 server.shutdown()

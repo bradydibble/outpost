@@ -50,14 +50,17 @@ apply_context() {
 
 # Reuse the operating system's display-manager policy. Outpost does not install
 # allow rules, allocate MLS/MCS labels, or alter administrator user mappings.
-apply_context xdm_exec_t /usr/local/sbin/outpost-login-manager
-apply_context outpost_network_broker_exec_t /usr/local/sbin/outpost-network-broker
+# Rocky's SELinux equivalency maps /usr/sbin to /usr/bin even when both
+# are real directories. Register the canonical policy path; restorecon below
+# applies it to the installed /usr/sbin executable through that equivalency.
+apply_context xdm_exec_t /usr/bin/outpost-login-manager
+apply_context outpost_network_broker_exec_t /usr/bin/outpost-network-broker
 apply_context xdm_var_run_t '/run/outpost(/.*)?'
 apply_context xdm_var_lib_t '/var/lib/outpost(/.*)?'
 apply_context xdm_var_lib_t '/var/lib/outpost-greeter(/.*)?'
 
-restorecon -RF /usr/local/sbin/outpost-login-manager \
-    /usr/local/sbin/outpost-network-broker /var/lib/outpost /var/lib/outpost-greeter
+restorecon -RF /usr/sbin/outpost-login-manager \
+    /usr/sbin/outpost-network-broker /var/lib/outpost /var/lib/outpost-greeter
 if [ -e /run/outpost ]; then
     restorecon -RF /run/outpost
 fi

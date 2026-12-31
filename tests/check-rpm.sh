@@ -28,12 +28,23 @@ for binary in outpost-flatpak outpost-compositor outpost-shell outpost-greeter o
     printf '#!/bin/sh\nexit 0\n' > "$work/target/release/$binary"
 done
 DESTDIR="$work/root" CARGO_TARGET_DIR="$work/target" sh tools/rpm/install.sh
+test ! -e "$work/root/usr/local"
+# Every absolute Outpost executable referenced by a staged unit/session exists.
+python3 - "$work/root" <<'PYTEST'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+for directory in ('usr/lib/systemd/system', 'usr/share/wayland-sessions'):
+    for path in (root / directory).rglob('*'):
+        if path.is_file():
+            for executable in re.findall(r'/usr/(?:s?bin)/outpost-[a-z-]+', path.read_text()):
+                assert (root / executable.lstrip('/')).is_file(), (path, executable)
+PYTEST
 case "$(uname -s)" in
-    Linux) test -u "$work/root/usr/local/bin/outpost-workspace-launcher" ;;
-    *) test -x "$work/root/usr/local/bin/outpost-workspace-launcher" ;;
+    Linux) test -u "$work/root/usr/bin/outpost-workspace-launcher" ;;
+    *) test -x "$work/root/usr/bin/outpost-workspace-launcher" ;;
 esac
-test -x "$work/root/usr/local/sbin/outpost-login-manager"
-grep -Fxq 'ExecStartPre=/usr/local/sbin/outpost-login-manager --prepare-sleep' "$work/root/usr/lib/systemd/system/systemd-suspend.service.d/50-outpost-sleep.conf"
+test -x "$work/root/usr/sbin/outpost-login-manager"
+grep -Fxq 'ExecStartPre=/usr/sbin/outpost-login-manager --prepare-sleep' "$work/root/usr/lib/systemd/system/systemd-suspend.service.d/50-outpost-sleep.conf"
 test -f "$work/root/usr/lib/systemd/system/outpost-login-manager.service"
 test -f "$work/root/etc/pam.d/outpost"
 test -f "$work/root/usr/share/outpost/backgrounds/frontier-signal.png"

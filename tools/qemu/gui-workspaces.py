@@ -332,7 +332,7 @@ class Desktop:
         report["checks"].append("invalid share: visible failure, correction, root-blocked retry and cleanup")
 
     def installation_identity_command(self):
-        return "rpm -q outpost; uname -a; sha256sum /usr/local/bin/outpost-compositor /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-network-broker; rpm -V --noconfig outpost"
+        return "rpm -q outpost; uname -a; sha256sum /usr/bin/outpost-compositor /usr/bin/outpost-workspace-launcher /usr/sbin/outpost-network-broker; rpm -V --noconfig outpost"
 
     def evidence(self):
         commands = {

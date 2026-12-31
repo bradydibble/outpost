@@ -118,10 +118,10 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         info = manifest.stat()
         assert info.st_uid == 0 and info.st_mode & 0o022 == 0, 'Untrusted installation manifest'
         entries = json.loads(manifest.read_text())
-        required = {'/usr/local/bin/' + name for name in (
+        required = {'/usr/bin/' + name for name in (
             'outpost-compositor', 'outpost-shell', 'outpost-greeter', 'outpost-editor',
             'outpost-workspace-launcher', 'outpost-workspace-supervisor')}
-        required.add('/usr/local/sbin/outpost-login-manager')
+        required.add('/usr/sbin/outpost-login-manager')
         assert required <= entries.keys(), 'Incomplete installation manifest'
         for path, digest in entries.items():
             assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest, 'Installed drift: ' + path

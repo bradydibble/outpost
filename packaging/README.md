@@ -71,8 +71,11 @@ choose another `OUTPOST_QEMU_SSH_PORT` if needed. The build log remains at
 `.cache/outpost-rpm/build.*`; remove those directories manually when no build
 is running. Nothing under the live system root is touched during staging.
 
-The package retains the current `/usr/local/bin` and `/usr/local/sbin` runtime
-contracts; moving those paths is separate work. The systemd unit is installed
+The package installs executables into `/usr/bin` and `/usr/sbin`; systemd,
+session launchers and SELinux contexts use those same paths. An RPM upgrade
+removes the old package-owned `/usr/local` executables. Log out and reboot after
+upgrading; active sessions are not restarted by the package transaction.
+The systemd unit is installed
 under `/usr/lib/systemd/system`. Administrator configuration is marked
 `%config(noreplace)`. Installation creates the greeter account and applies the
 existing SELinux policy, refreshes desktop associations and, on a fresh system or a GDM
@@ -137,9 +140,10 @@ Actions artifacts, not a Git branch. Repository files live under `/repo/`,
 leaving the site root available for a future landing page. Enable Pages with **GitHub Actions** as the
 source. The URL is `https://OWNER.github.io/REPOSITORY/repo/outpost.repo`; this POC
 assumes the default Pages domain (no custom domain). Deployment requires the
-`github-pages` environment to allow the publishing branch. The temporary
-`poc/rocky-rpm-repository` branch is also enabled for end-to-end qualification
-before merging; remove that trigger/condition after the POC is accepted.
+`github-pages` environment to allow the publishing branch. Only `main` may
+publish; manually dispatched builds on other branches cannot
+replace the live repository. The workflow must be merged into `main` to enable
+automatic builds there.
 
 The site is capped at 900 MB before upload, leaving headroom below Pages' 1 GB
 limit. Publishing is serialized, does not cancel an in-progress build, and skips
