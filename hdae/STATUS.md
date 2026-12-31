@@ -1,3 +1,28 @@
+# PR 83 CI repair (in progress)
+
+Owner authorized repairing the failed/slow checks and pushing the PR branch.
+Keep GitHub-hosted Ubuntu for headless execution: the briefly requested Rocky
+container migration was withdrawn to avoid unnecessary infrastructure. Rocky RPM
+builds and separate SELinux/hardware qualification remain unchanged.
+
+Run 52994525280 failed only the primary-selection Terminal paste journey; the
+GUI step took 655.51 seconds and the desktop job 14m28s. Explicitly publish
+primary paste enabled for host and private Workspace GTK settings; newer GNOME
+defaults disable it. The regression now seeds that disabled setting before login.
+
+Reuse bounded read-only AT-SPI observers per user/session instead of spawning
+Python/GI for every poll; refresh widget caches and retire helpers at session/bus
+changes. Optimize only the compositor test crate, retaining debug assertions,
+serial tests and the entire existing suite. No retries or reduced coverage.
+Local harness checks passed, including five new observer transport tests. Rocky
+real login/logout, lock/unlock, explicit clipboard and primary paste passed
+(5 cases, 70.73s). The optimized compositor passed all 321 tests (53.00s on Rocky ARM64). Full GUI
+verification is underway; actual Ubuntu Actions results and timings remain
+required before completion.
+Active skill: .agents/skills/hdae-development/SKILL.md, maintenance; reload it and
+this checkpoint after context changes. Next: finish verification, signed commits,
+push PR83 and inspect the exact new CI head. No merge or laptop deployment.
+
 # Combined RPM and clipboard PR delivery
 
 Owner authorized one PR containing the tested RPM publishing/path fixes and
