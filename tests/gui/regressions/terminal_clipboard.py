@@ -35,6 +35,11 @@ def transfer_to_terminal(desktop, report, primary):
     desktop.type(text)
     desktop.wait(lambda: text in desktop.editor_text(), 'source text entered')
     desktop.key('ctrl-a')
+    # Input acknowledgement is not a GTK completion barrier. Keep Editor
+    # focused until it has processed Select All before opening Applications.
+    desktop.wait(lambda: any(text in row.get('selection', [])
+                            for row in desktop.observe(desktop.user_uid, ['editor-text'])),
+                 'source text visibly selected before focus changes')
     if not primary:
         desktop.key('ctrl-c')
         desktop.capture('copy-toast')
@@ -72,12 +77,8 @@ def transfer_to_terminal(desktop, report, primary):
                       (float(y) + float(height) / 2) * scale, button='middle')
     else:
         desktop.key('ctrl-shift-v')
-    try:
-        desktop.wait(lambda: desktop.guest('cat ' + path + ' 2>/dev/null || true')
-                     == text, 'exact cross-application clipboard contents')
-    finally:
-        print('Terminal paste settings: ' + desktop.guest(
-            'cat ' + directory + '/pasted.settings.json'), flush=True)
+    desktop.wait(lambda: desktop.guest('cat ' + path + ' 2>/dev/null || true')
+                 == text, 'exact cross-application clipboard contents')
     desktop.capture('terminal-pasted')
     desktop.logout()
     report['checks'].append(

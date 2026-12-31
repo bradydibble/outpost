@@ -38,6 +38,11 @@ def visit(node, path, depth=0, editor=False):
             text = node.get_text_iface()
             if text is not None:
                 row['text'] = Atspi.Text.get_text(text, 0, min(Atspi.Text.get_character_count(text), 4096))
+                row['selection'] = []
+                for index in range(min(Atspi.Text.get_n_selections(text), 8)):
+                    selection = Atspi.Text.get_selection(text, index)
+                    row['selection'].append(Atspi.Text.get_text(
+                        text, selection.start_offset, min(selection.end_offset, selection.start_offset + 4096)))
         rows.append(row)
         # Hidden widget descendants cannot be actionable. Keep desktop and
         # application roots, which need not expose SHOWING themselves.

@@ -11899,8 +11899,6 @@ impl SelectionHandler for State {
         source: Option<SelectionSource>,
         _seat: Seat<Self>,
     ) {
-        #[cfg(feature = "test-headless")]
-        tracing::info!(?ty, offered = source.is_some(), "test selection ownership changed");
         if !selection_belongs_in_clipboard_history(ty) {
             return;
         }

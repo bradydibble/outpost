@@ -31,9 +31,17 @@ experiment saved 16 seconds of execution but added about 20 seconds compiling;
 remove it and preserve the previous test profile. The five-minute target remains
 unmet; full-session startup/teardown and build/install costs remain material.
 
+Run 53004034048 passed observer lifecycle checks but still timed out on primary
+paste. Diagnostic run 53012835745 passed all checks (30 GUI cases, 564.05 seconds)
+and confirmed both GTK and GSettings primary paste enabled in Terminal. Its extra
+client initialization changed timing. The permanent test correction observes the
+actual selected text through AT-SPI before opening Applications: acknowledging a
+keyboard event does not mean GTK has finished Select All. Remove the temporary
+client/settings probe and compositor diagnostics so they cannot mask this race.
+
 Active skill: .agents/skills/hdae-development/SKILL.md, maintenance; reload it and
-this checkpoint after context changes. Next: verify and push the observer repair,
-then inspect the exact new CI head. No merge or laptop deployment.
+this checkpoint after context changes. Next: push the selection-readiness change
+and monitor its complete CI run until passing. No merge or laptop deployment.
 
 # Combined RPM and clipboard PR delivery
 
