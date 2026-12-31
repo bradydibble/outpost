@@ -1258,7 +1258,7 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-display-page .outpost-setting-row {{ min-height: 0; padding: 10px 14px; border-radius: 9px; border-color: alpha({muted}, 0.25); }}
         .outpost-display-page .outpost-setting-row .outpost-card-title {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-page .outpost-segmented button {{ min-width: 60px; min-height: 26px; padding: 0 12px; font-size: 12px; }}
-        .outpost-display-page .outpost-segmented button:checked {{ background: linear-gradient(alpha({accent}, 0.65), alpha({accent}, 0.4)); color: {text}; }}
+        .outpost-display-page .outpost-segmented button:checked {{ background: {selected}; color: {text}; }}
         .outpost-display-advanced {{ padding: 10px 14px; }}
         button.outpost-display-disclosure, button.outpost-display-disclosure:checked {{ min-width: 0; padding: 0; border: none; background: transparent; box-shadow: none; }}
         button.outpost-display-disclosure:focus-visible {{ outline: 2px solid {accent}; outline-offset: 4px; }}
@@ -1266,8 +1266,8 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-display-footer {{ margin-top: 8px; padding-top: 8px; border-top: 1px solid alpha({muted}, 0.25); }}
         .outpost-display-page button.outpost-setting-action {{ min-height: 28px; min-width: 0; padding: 2px 14px; font-size: 12px; }}
         .outpost-display-page button.outpost-setting-action.flat {{ background: transparent; border-color: transparent; box-shadow: none; }}
-        .outpost-display-page button.suggested-action {{ background: linear-gradient(alpha({accent}, 0.65), alpha({accent}, 0.4)); color: {text}; border-color: alpha({accent}, 0.6); }}
-        .outpost-display-page button.suggested-action:disabled {{ background: alpha({accent}, 0.12); color: alpha({text}, 0.45); border-color: alpha({muted}, 0.22); }}
+        .outpost-display-page button.suggested-action {{ background: {selected}; color: {text}; border-color: alpha({accent}, 0.6); }}
+        .outpost-display-page button.suggested-action:disabled {{ background: alpha({accent}, 0.12); color: alpha({text}, 0.45); opacity: 1; border-color: alpha({muted}, 0.22); }}
         .outpost-setting-row {{ background: alpha({text}, 0.025); border-color: alpha({muted}, 0.13); }}
         .outpost-files-list, columnview.outpost-files-column-view, columnview.outpost-files-column-view listview {{ background: transparent; }}
         .outpost-files-toolbar, .outpost-files-footer {{ background: alpha({text}, 0.018); }}
@@ -2028,6 +2028,41 @@ mod tests {
                     Some(WorkspaceTint(170, 100, 45))
                 )
             );
+        }
+    }
+
+    #[test]
+    fn text_on_a_selected_control_is_readable_in_every_theme() {
+        fn luminance(rgb: [f64; 3]) -> f64 {
+            let [r, g, b] = rgb.map(|part| {
+                let part = part / 255.;
+                if part <= 0.040_45 {
+                    part / 12.92
+                } else {
+                    ((part + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        let rgb = |c: Color| [f64::from(c.0), f64::from(c.1), f64::from(c.2)];
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for theme in Theme::ALL {
+                for accent in Accent::ALL {
+                    let colors = palette(theme, accent, appearance);
+                    let (soft, under) = (rgb(colors.accent_soft), rgb(colors.surface));
+                    let alpha = f64::from(colors.accent_soft.3) / 255.;
+                    let fill: [f64; 3] =
+                        std::array::from_fn(|i| soft[i] * alpha + under[i] * (1. - alpha));
+                    let (a, b) = (luminance(rgb(colors.text)), luminance(fill));
+                    let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(
+                        contrast >= 4.5,
+                        "{appearance:?} {} {}: {contrast:.1}",
+                        theme.name(),
+                        accent.name()
+                    );
+                }
+            }
         }
     }
 
