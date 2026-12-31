@@ -9,6 +9,10 @@ def test_copy_from_another_application_to_terminal(desktop, report):
 
 
 def test_highlighted_text_middle_click_to_terminal(desktop, report):
+    # Reproduce distributions where selection paste is disabled by default.
+    # Outpost must publish its own behavior when the real session starts.
+    desktop.guest('dbus-run-session -- gsettings set org.gnome.desktop.interface '
+                  'gtk-enable-primary-paste false')
     transfer_to_terminal(desktop, report, primary=True)
 
 

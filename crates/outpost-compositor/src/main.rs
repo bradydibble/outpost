@@ -1702,6 +1702,12 @@ fn publish_desktop_settings(
     let application_scale = application_scale_value(application_scale_percent);
     for (schema, key, value) in [
         ("org.gnome.desktop.interface", "color-scheme", color_scheme),
+        // GNOME 50 disables this by default; Outpost supports selection paste.
+        (
+            "org.gnome.desktop.interface",
+            "gtk-enable-primary-paste",
+            "true",
+        ),
         (
             "org.gnome.desktop.interface",
             "font-name",

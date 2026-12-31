@@ -1070,7 +1070,7 @@ fn private_application_settings(
     application_style: &str,
 ) -> String {
     format!(
-        "[org/gnome/desktop/interface]\ncolor-scheme='{color_scheme}'\ngtk-theme='{gtk_theme}'\n\
+        "[org/gnome/desktop/interface]\ncolor-scheme='{color_scheme}'\ngtk-enable-primary-paste=true\ngtk-theme='{gtk_theme}'\n\
          \n[org/gnome/Ptyxis]\ninterface-style='{application_style}'\n\
          \n[org/gnome/TextEditor]\nstyle-variant='{application_style}'\n"
     )
@@ -1362,6 +1362,7 @@ Recommended applications:\n\
         let settings = private_application_settings("prefer-dark", "Outpost", "dark");
         assert!(settings.contains("[org/gnome/desktop/interface]"));
         assert!(settings.contains("gtk-theme='Outpost'"));
+        assert!(settings.contains("gtk-enable-primary-paste=true"));
         assert!(settings.contains("[org/gnome/Ptyxis]"));
         assert!(settings.contains("interface-style='dark'"));
         assert!(settings.contains("[org/gnome/TextEditor]"));
