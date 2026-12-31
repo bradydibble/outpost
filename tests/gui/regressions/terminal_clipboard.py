@@ -72,8 +72,12 @@ def transfer_to_terminal(desktop, report, primary):
                       (float(y) + float(height) / 2) * scale, button='middle')
     else:
         desktop.key('ctrl-shift-v')
-    desktop.wait(lambda: desktop.guest('cat ' + path + ' 2>/dev/null || true')
-                 == text, 'exact cross-application clipboard contents')
+    try:
+        desktop.wait(lambda: desktop.guest('cat ' + path + ' 2>/dev/null || true')
+                     == text, 'exact cross-application clipboard contents')
+    finally:
+        print('Terminal paste settings: ' + desktop.guest(
+            'cat ' + directory + '/pasted.settings.json'), flush=True)
     desktop.capture('terminal-pasted')
     desktop.logout()
     report['checks'].append(
