@@ -5002,6 +5002,18 @@ fn watch_audio_icon(button: &Button) {
 }
 
 fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
+    audio_panel_with_devices(None)
+}
+
+fn audio_panel_with_devices(devices: Option<&GtkBox>) -> (GtkBox, Rc<dyn Fn()>) {
+    // Keep the default sink stable from the first slider event through readback.
+    let standalone = devices.is_none();
+    let devices = devices.map(|group| group.downgrade());
+    let allow_switch = move |enabled| {
+        if let Some(group) = devices.as_ref().and_then(|weak| weak.upgrade()) {
+            group.set_sensitive(enabled);
+        }
+    };
     let panel = ui::small_panel("Audio", "Output volume");
     let value = Label::new(Some("Checking…"));
     value.add_css_class("outpost-status-value");
@@ -5020,7 +5032,10 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
     let syncing = Rc::new(Cell::new(false));
     let busy = Rc::new(Cell::new(false));
     let accepted = Rc::new(Cell::new(0u8));
+    let debounce = Rc::new(std::cell::RefCell::new(None::<glib::SourceId>));
     let refresh: Rc<dyn Fn()> = Rc::new({
+        let debounce = debounce.clone();
+        let allow_switch = allow_switch.clone();
         let value = value.clone();
         let volume = volume.clone();
         let mute = mute.clone();
@@ -5028,9 +5043,11 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
         let busy = busy.clone();
         let accepted = accepted.clone();
         move || {
-            if busy.replace(true) {
+            if debounce.borrow().is_some() || busy.replace(true) {
                 return;
             }
+            allow_switch(false);
+            let allow_switch = allow_switch.clone();
             volume.set_sensitive(false);
             mute.set_sensitive(false);
             run_system_command(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], {
@@ -5042,6 +5059,7 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
                 let accepted = accepted.clone();
                 move |result| {
                     busy.set(false);
+                    allow_switch(true);
                     match result.ok().and_then(|output| parse_audio_state(&output)) {
                         Some(state) => {
                             accepted.set(state.percent);
@@ -5066,8 +5084,8 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
     });
     // Coalesce slider motion; only the last position after a short quiet interval
     // reaches PipeWire. Never launch one process for every pointer event.
-    let debounce = Rc::new(std::cell::RefCell::new(None::<glib::SourceId>));
     volume.connect_value_changed({
+        let allow_switch = allow_switch.clone();
         let syncing = syncing.clone();
         let value = value.clone();
         let mute = mute.clone();
@@ -5087,6 +5105,8 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
             let mute = mute.clone();
             let refresh = refresh.clone();
             let busy = busy.clone();
+            allow_switch(false);
+            let allow_switch = allow_switch.clone();
             let pending = debounce.clone();
             let accepted = accepted.clone();
             let syncing = syncing.clone();
@@ -5119,6 +5139,7 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
                                     refresh();
                                 }
                                 Err(error) => {
+                                    allow_switch(true);
                                     syncing.set(true);
                                     slider.set_value(f64::from(accepted.get()));
                                     syncing.set(false);
@@ -5142,6 +5163,8 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
             if busy.replace(true) {
                 return;
             }
+            allow_switch(false);
+            let allow_switch = allow_switch.clone();
             button.set_sensitive(false);
             volume.set_sensitive(false);
             let volume = volume.clone();
@@ -5159,6 +5182,7 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
                             refresh();
                         }
                         Err(error) => {
+                            allow_switch(true);
                             value.set_text(&format!("Mute could not be changed · {error}"));
                             volume.set_sensitive(true);
                             button.set_sensitive(true);
@@ -5168,10 +5192,14 @@ fn audio_panel() -> (GtkBox, Rc<dyn Fn()>) {
             );
         }
     });
-    panel.connect_map({
-        let refresh = refresh.clone();
-        move |_| refresh()
-    });
+    // Global Settings refreshes from its parent after inventory or switch
+    // completion. A child map during a switch must not read the old sink.
+    if standalone {
+        panel.connect_map({
+            let refresh = refresh.clone();
+            move |_| refresh()
+        });
+    }
     (panel, refresh)
 }
 

@@ -722,7 +722,6 @@ mod tests {
         let (audio, refresh) = audio_devices::page();
         let window = gtk::Window::builder().child(&audio).build();
         window.present();
-        settle();
         let children = descendants(audio.upcast_ref());
         let volume = children
             .iter()
@@ -742,19 +741,44 @@ mod tests {
             .filter_map(|w| w.downcast_ref::<gtk::DropDown>())
             .collect();
         assert_eq!(selectors.len(), 2);
+        let wait_for = |output, input| {
+            let start = std::time::Instant::now();
+            loop {
+                while glib::MainContext::default().iteration(false) {}
+                if selectors.iter().all(|d| d.is_sensitive())
+                    && selectors[0].selected() == output
+                    && selectors[1].selected() == input
+                    && volume.is_sensitive()
+                    && mute.is_sensitive()
+                {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "audio controls did not settle at {output}, {input}"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for(0, 0);
         let commands = || fs::read_to_string(directory.join("commands")).unwrap();
         assert!(!commands().contains("set-default"));
+        let reads = commands().matches("get-volume").count();
         selectors[0].set_selected(1);
-        settle();
+        audio.set_visible(false);
+        audio.set_visible(true);
+        assert_eq!(commands().matches("get-volume").count(), reads);
+        wait_for(1, 0);
+        assert_eq!(commands().matches("get-volume").count(), reads + 1);
         assert!(commands().contains("wpctl set-default 85"));
         assert_eq!(selectors[0].selected(), 1);
         selectors[1].set_selected(1);
-        settle();
+        wait_for(1, 1);
         assert!(commands().contains("wpctl set-default 33"));
         assert_eq!(selectors[1].selected(), 1);
         fs::write(directory.join("reject"), "yes").unwrap();
         selectors[0].set_selected(0);
-        settle();
+        wait_for(1, 1);
         assert_eq!(selectors[0].selected(), 1);
         fs::remove_file(directory.join("reject")).unwrap();
         // The input disappeared and its ID was reused before the click.
@@ -764,28 +788,34 @@ mod tests {
         )
         .unwrap();
         selectors[1].set_selected(0);
-        settle();
+        wait_for(1, 1);
         assert!(!commands().contains("wpctl set-default 32"));
         assert_eq!(selectors[1].selected(), 1);
         fs::write(directory.join("devices"), initial).unwrap();
         refresh();
-        settle();
+        wait_for(0, 0);
         assert_eq!(selectors[0].selected(), 0);
         assert_eq!(selectors[1].selected(), 0);
         fs::write(directory.join("devices"), initial.replace("* 32.", "32.")).unwrap();
         fs::write(directory.join("after-32"), initial).unwrap();
         refresh();
-        settle();
+        wait_for(0, 2);
         assert_eq!(selectors[1].selected(), 2);
         selectors[1].set_selected(0);
-        settle();
+        wait_for(0, 0);
         assert!(commands().contains("wpctl set-default 32"));
         assert_eq!(selectors[1].selected(), 0);
         assert_eq!(volume.value(), 42.0);
         volume.set_value(20.0);
         volume.set_value(30.0);
         volume.set_value(65.0);
-        settle();
+        // The coalesced write must never land on a newly selected sink.
+        assert!(!selectors[0].is_sensitive());
+        let before = commands().matches("set-default").count();
+        selectors[0].set_selected(1);
+        assert_eq!(selectors[0].selected(), 0);
+        wait_for(0, 0);
+        assert_eq!(commands().matches("set-default").count(), before);
         assert_eq!(volume.value(), 65.0);
         assert_eq!(
             fs::read_to_string(directory.join("commands"))
@@ -796,11 +826,11 @@ mod tests {
             1
         );
         mute.emit_clicked();
-        settle();
+        wait_for(0, 0);
         assert_eq!(mute.label().as_deref(), Some("Unmute"));
         fs::write(directory.join("reject"), "yes").unwrap();
         volume.set_value(25.0);
-        settle();
+        wait_for(0, 0);
         assert_eq!(volume.value(), 65.0);
         fs::remove_file(directory.join("reject")).unwrap();
         window.close();

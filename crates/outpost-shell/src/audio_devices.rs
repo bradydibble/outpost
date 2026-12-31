@@ -14,7 +14,8 @@ type Inventory = [Vec<Device>; 2];
 fn inventory(text: &str) -> Option<Inventory> {
     let mut devices = Inventory::default();
     let mut section = None;
-    let mut found = false;
+    let mut seen = [false; 2];
+    let mut ids = std::collections::HashSet::new();
     for line in text
         .lines()
         .skip_while(|line| line.trim() != "Audio")
@@ -26,13 +27,21 @@ fn inventory(text: &str) -> Option<Inventory> {
         let row = line
             .trim_start_matches([' ', '│', '├', '└', '─', '\t'])
             .trim_end();
-        if row.ends_with(':') {
+        if row == "Filters:" || row == "Streams:" {
+            break;
+        }
+        if row.ends_with(':') && !row.contains(". ") {
             section = match row {
-                "Sinks:" => Some(0),
+                "Sinks:" if !seen[1] => Some(0),
                 "Sources:" => Some(1),
+                "Sinks:" => return None,
                 _ => None,
             };
-            found |= section.is_some();
+            if let Some(index) = section
+                && std::mem::replace(&mut seen[index], true)
+            {
+                return None;
+            }
             continue;
         }
         let Some(index) = section else { continue };
@@ -42,6 +51,13 @@ fn inventory(text: &str) -> Option<Inventory> {
         let Ok(id) = id.parse::<u32>() else { continue };
         let name = label.split_once("[vol:").map_or(label, |p| p.0).trim();
         if id != 0 && !name.is_empty() {
+            if !ids.insert(id)
+                || ids.len() > 512
+                || name.len() > 4096
+                || (row.starts_with('*') && devices[index].iter().any(|d| d.current))
+            {
+                return None;
+            }
             devices[index].push(Device {
                 id,
                 name: name.into(),
@@ -49,7 +65,7 @@ fn inventory(text: &str) -> Option<Inventory> {
             });
         }
     }
-    found.then_some(devices)
+    seen.contains(&true).then_some(devices)
 }
 
 fn read(done: impl FnOnce(Option<Inventory>) + 'static) {
@@ -77,11 +93,15 @@ impl Controls {
             let list = devices
                 .as_ref()
                 .map_or(&[][..], |items| items[i].as_slice());
+            let mut counts = HashMap::new();
+            for d in list {
+                *counts.entry(&d.name).or_insert(0usize) += 1;
+            }
             let mut labels: Vec<_> = list
                 .iter()
                 .map(|d| {
-                    if list.iter().filter(|other| other.name == d.name).count() > 1 {
-                        format!("{} · {}", d.name, d.id)
+                    if counts[&d.name] > 1 {
+                        format!("{} · {}", d.id, d.name)
                     } else {
                         d.name.clone()
                     }
@@ -110,7 +130,7 @@ impl Controls {
         self.updating.set(false);
     }
 
-    fn refresh(self: &Rc<Self>) {
+    fn refresh(self: &Rc<Self>, opening: bool) {
         if self.switching.get() || self.reading.replace(true) {
             return;
         }
@@ -121,13 +141,16 @@ impl Controls {
             if this.revision.get() != revision {
                 return;
             }
-            if devices.is_none() || *this.devices.borrow() != devices {
+            let changed = devices.is_none() || *this.devices.borrow() != devices;
+            if changed {
                 this.message(if devices.is_none() {
                     "Could not read audio devices."
                 } else {
                     ""
                 });
                 this.display(devices);
+            }
+            if opening || changed {
                 (this.refresh_volume)();
             }
         });
@@ -154,6 +177,18 @@ impl Controls {
         if device.current {
             return;
         }
+        if !self.choices[index].is_sensitive() {
+            // A queued activation may arrive after the volume write started.
+            // Never replace the model from inside its selection notification.
+            if let Some(list) = self.devices.borrow().as_ref() {
+                let current = list[index]
+                    .iter()
+                    .position(|d| d.current)
+                    .unwrap_or(list[index].len());
+                self.choices[index].set_selected(current as u32);
+            }
+            return;
+        }
         self.revision.set(self.revision.get().wrapping_add(1));
         self.switching.set(true);
         self.volume.set_sensitive(false);
@@ -164,6 +199,10 @@ impl Controls {
         let this = self.clone();
         // PipeWire can recycle node IDs after a device is unplugged.
         read(move |fresh| {
+            if fresh.is_none() {
+                this.finish(None, "Could not read audio devices.");
+                return;
+            }
             if !fresh.as_ref().is_some_and(|items| {
                 items[index]
                     .iter()
@@ -175,24 +214,29 @@ impl Controls {
             run_system_command(
                 &["wpctl", "set-default", &device.id.to_string()],
                 move |result| {
-                    read(move |updated| {
-                        let ok = result.is_ok()
-                            && updated.as_ref().is_some_and(|items| {
-                                items[index].iter().any(|d| {
-                                    d.current && d.id == device.id && d.name == device.name
-                                })
-                            });
-                        this.finish(
-                            updated,
-                            if ok {
-                                ""
-                            } else {
-                                "Could not confirm the new default audio device."
-                            },
-                        );
-                    });
+                    this.confirm(index, device, if result.is_ok() { 2 } else { 0 });
                 },
             );
+        });
+    }
+
+    // WirePlumber publishes its new default asynchronously. Retry only the read.
+    fn confirm(self: Rc<Self>, index: usize, device: Device, retries: u8) {
+        read(move |updated| {
+            let target = updated.as_ref().and_then(|items| {
+                items[index]
+                    .iter()
+                    .find(|d| d.id == device.id && d.name == device.name)
+            });
+            match target {
+                Some(d) if d.current => self.finish(updated, ""),
+                Some(_) if retries > 0 => {
+                    glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                        self.confirm(index, device, retries - 1);
+                    });
+                }
+                _ => self.finish(updated, "Could not confirm the new default audio device."),
+            }
         });
     }
 
@@ -207,8 +251,8 @@ impl Controls {
 
 pub(super) fn page() -> (GtkBox, Rc<dyn Fn()>) {
     let page = GtkBox::new(Orientation::Vertical, 10);
-    let (volume, refresh_volume) = audio_panel();
     let group = GtkBox::new(Orientation::Vertical, 0);
+    let (volume, refresh_volume) = audio_panel_with_devices(Some(&group));
     group.add_css_class("outpost-audio-devices");
     let widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
     group.add_css_class("outpost-display-group");
@@ -284,14 +328,11 @@ pub(super) fn page() -> (GtkBox, Rc<dyn Fn()>) {
             return glib::ControlFlow::Break;
         };
         if state.volume.is_mapped() {
-            state.refresh();
+            state.refresh(false);
         }
         glib::ControlFlow::Continue
     });
-    let refresh: Rc<dyn Fn()> = Rc::new(move || {
-        controls.refresh();
-        (controls.refresh_volume)();
-    });
+    let refresh: Rc<dyn Fn()> = Rc::new(move || controls.refresh(true));
     let on_map = refresh.clone();
     page.connect_map(move |_| on_map());
     (page, refresh)
@@ -309,4 +350,21 @@ fn parses_only_audio_nodes() {
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0].id, 32);
     assert!(inventory("Video\n ├─ Sources:").is_none());
+}
+
+#[test]
+fn reject_ambiguous_device_inventory() {
+    let prefix = "Audio\n ├─ Sinks:\n │ * 1. Speakers\n";
+    for invalid in [
+        " │ * 2. HDMI",
+        " ├─ Sinks:",
+        " ├─ Sources:\n │ 1. Mic",
+        " ├─ Sources:\n ├─ Sources:",
+    ] {
+        assert!(inventory(&format!("{prefix}{invalid}")).is_none());
+    }
+    let [outputs, inputs] =
+        inventory(&format!("{prefix} ├─ Streams:\n ├─ Sources:\n │ 3. Stream")).unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(inputs.is_empty());
 }
