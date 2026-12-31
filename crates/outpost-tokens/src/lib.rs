@@ -1244,16 +1244,17 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
         .outpost-display-preview {{ padding: 12px 16px 8px; }}
         .outpost-display-monitor {{ background: {canvas}; border: 2px solid alpha({muted}, 0.55); border-radius: 6px; padding: 2px; }}
         .outpost-display-monitor.selected {{ border-color: {accent}; }}
+        .outpost-display-monitor.compact {{ padding: 0; border-width: 1px; border-radius: 1px; }}
+        .outpost-display-monitor.compact .outpost-display-number {{ opacity: 0; }}
         .outpost-display-number {{ color: white; font-size: 24px; font-weight: 700; text-shadow: 0 1px 5px black; }}
-        .outpost-display-stand {{ min-width: 28px; min-height: 6px; background: alpha({accent}, 0.6); border-radius: 0 0 4px 4px; }}
         .outpost-display-primary {{ color: {text}; background: alpha({accent}, 0.24); border-radius: 9px; padding: 2px 9px; font-size: 11px; }}
         .outpost-display-label {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-row {{ padding: 3px 14px; min-height: 26px; }}
         .outpost-display-row + .outpost-display-row {{ border-top: 1px solid alpha({muted}, 0.18); }}
-        .outpost-display-page dropdown > button, .outpost-display-page spinbutton {{ color: {text}; background: alpha({text}, 0.035); border: 1px solid alpha({muted}, 0.30); border-radius: 7px; min-height: 26px; padding: 0 9px; box-shadow: none; }}
-        .outpost-display-page dropdown > button:hover {{ background: alpha({text}, 0.08); }}
-        .outpost-display-page dropdown:focus-within > button {{ outline: 2px solid {accent}; outline-offset: 1px; }}
-        .outpost-display-page dropdown popover contents {{ background: {surface}; color: {text}; border: 1px solid alpha({muted}, 0.3); }}
+        .outpost-audio-devices dropdown > button, .outpost-display-page dropdown > button, .outpost-display-page spinbutton {{ color: {text}; background: alpha({text}, 0.035); border: 1px solid alpha({muted}, 0.30); border-radius: 7px; min-height: 26px; padding: 0 9px; box-shadow: none; }}
+        .outpost-audio-devices dropdown > button:hover, .outpost-display-page dropdown > button:hover {{ background: alpha({text}, 0.08); }}
+        .outpost-audio-devices dropdown:focus-within > button, .outpost-display-page dropdown:focus-within > button {{ outline: 2px solid {accent}; outline-offset: 1px; }}
+        .outpost-audio-devices dropdown popover contents, .outpost-display-page dropdown popover contents {{ background: {surface}; color: {text}; border: 1px solid alpha({muted}, 0.3); }}
         .outpost-display-page .outpost-setting-row {{ min-height: 0; padding: 10px 14px; border-radius: 9px; border-color: alpha({muted}, 0.25); }}
         .outpost-display-page .outpost-setting-row .outpost-card-title {{ font-size: 13px; font-weight: 400; }}
         .outpost-display-page .outpost-segmented button {{ min-width: 60px; min-height: 26px; padding: 0 12px; font-size: 12px; }}

@@ -4,6 +4,16 @@ set -eu
 : "${OUTPOST_SYSTEM_TEST_DIR:?only run in the isolated UI test}"
 printf '%s %s\n' "${0##*/}" "$*" >> "$OUTPOST_SYSTEM_TEST_DIR/commands"
 case "${0##*/}:$1" in
+ wpctl:status)
+   cat "$OUTPOST_SYSTEM_TEST_DIR/devices"
+   if [ -f "$OUTPOST_SYSTEM_TEST_DIR/pending" ]; then
+     mv "$OUTPOST_SYSTEM_TEST_DIR/pending" "$OUTPOST_SYSTEM_TEST_DIR/devices"
+   fi ;;
+ wpctl:set-default)
+   test ! -f "$OUTPOST_SYSTEM_TEST_DIR/reject" || exit 1
+   target=devices
+   if [ "$2" = 85 ]; then target=pending; fi
+   cp "$OUTPOST_SYSTEM_TEST_DIR/after-$2" "$OUTPOST_SYSTEM_TEST_DIR/$target" ;;
  wpctl:get-volume) printf 'Volume: %s %s\n' "$(cat "$OUTPOST_SYSTEM_TEST_DIR/volume")" "$(cat "$OUTPOST_SYSTEM_TEST_DIR/muted")" ;;
  wpctl:set-volume)
    if [ -f "$OUTPOST_SYSTEM_TEST_DIR/reject" ]; then echo 'Test denial' >&2; exit 1; fi
