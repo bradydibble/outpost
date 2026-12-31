@@ -38,7 +38,7 @@ class RepositoryTest(unittest.TestCase):
                     fixture = top / 'fixture.spec'
                     fixture.write_text(f'''Name: outpost
 Version: 0.1.0
-Release: 0.2.{number}.1.gitabcdef.el10
+Release: 0.{number}.gitabcdef.el10
 Summary: Repository test fixture only
 License: Apache-2.0
 %description

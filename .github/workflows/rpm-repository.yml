@@ -56,14 +56,13 @@ jobs:
       - name: Build the committed source as unsigned RPMs
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-          BUILD_ATTEMPT: ${{ github.run_attempt }}
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           set -eu
           test "$(uname -m)" = "$EXPECTED_ARCH"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           dnf -y builddep packaging/outpost.spec
-          export OUTPOST_RPM_RELEASE="0.2.${BUILD_NUMBER}.${BUILD_ATTEMPT}.git$(git rev-parse --short=12 HEAD)"
+          export OUTPOST_RPM_RELEASE="0.${BUILD_NUMBER}.git$(git rev-parse --short=12 HEAD)"
           sh tools/rpm/build.sh --binary
           mkdir -p artifacts
           cp outpost-*.rpm artifacts/

@@ -115,10 +115,11 @@ The workflow first validates repository generation with small RPM fixtures,
 including real DNF HTTP installation and upgrades in disposable installroots.
 These fixtures test distribution, not the desktop runtime.
 
-Build releases use `0.2.RUN_NUMBER.ATTEMPT.gitCOMMIT`, so successive workflow
-runs and reruns sort after earlier builds and the existing `0.1.git...` packages.
-Keep this workflow identity stable so its run counter is not reset. If it is
-replaced, increase the `0.2` prefix before publishing from the replacement.
+Build releases use `0.BUILD_NUMBER.gitCOMMIT`, with the workflow run number and
+12-character Git commit ID. Successive workflow runs sort after earlier builds;
+rerunning the same workflow run retains the same release. Keep this workflow
+identity stable so its run counter is not reset. A replacement workflow must
+continue with build numbers higher than those already published.
 Both architectures must have the same version before metadata is generated.
 No packages are signed in this POC; the repository explicitly uses `gpgcheck=0`
 and `repo_gpgcheck=0`, while retaining HTTPS certificate verification.
