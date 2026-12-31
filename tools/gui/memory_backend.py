@@ -73,10 +73,12 @@ class MemoryDesktop:
         return Locator(self, control.application_pid, control.window_name,
                        control.role, control.name)
 
-    def click(self, x, y):
+    def click(self, x, y, button='left'):
+        if button not in ('left', 'middle', 'right'):
+            raise ValueError('Unknown pointer button: ' + button)
         self.command(f'pointer {x} {y}')
-        self.command('button down')
-        self.command('button up')
+        self.command(f'button {button} down')
+        self.command(f'button {button} up')
 
     def key(self, code, pressed):
         self.command(f'key {code} {"down" if pressed else "up"}')

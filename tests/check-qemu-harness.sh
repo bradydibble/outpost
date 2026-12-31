@@ -148,7 +148,7 @@ grep -Fq 'session    required     pam_systemd.so' \
     fail 'OLM authenticated sessions are not registered with logind'
 grep -Fq 'rm -f /etc/systemd/system/outpost-session.service' tools/qemu/install-test-rpm.sh ||
     fail 'guest does not remove the obsolete direct-session service'
-grep -Fq '/usr/local/bin/outpost-editor' tools/rpm/verify.sh ||
+grep -Fq '/usr/bin/outpost-editor' tools/rpm/verify.sh ||
     fail 'RPM payload verification does not require the editor'
 grep -Fq 'update-desktop-database /usr/share/applications' packaging/outpost.spec ||
     fail 'direct session does not refresh MIME application associations'

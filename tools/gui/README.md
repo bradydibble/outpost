@@ -48,7 +48,10 @@ the host's unchanged SELinux mode; Ubuntu results are not Rocky SELinux evidence
 
 The runner locks the machine's OLM authority, refuses an existing authenticated
 session, starts the real greeter on memory output and drives actual input. It
-uses AT-SPI read-only metadata for GTK targets and outcomes. Root is needed to
+uses AT-SPI read-only metadata for GTK targets and outcomes. A persistent helper
+per user/session avoids starting Python/GI on every poll. It clears accessibility
+caches before each tree walk, restarts at session/bus changes, and bounds every
+reply by time and size. It never activates widgets through accessibility. Root is needed to
 reach both users' private test sockets and administer the disposable fixture.
 It records installed-file checksums and rejects runtime drift. Every run writes
 JSON, JUnit, screenshots, input logs, source identity and journals under

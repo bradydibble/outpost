@@ -541,7 +541,7 @@ authenticate_test_user() {
 wait_for_authenticated_outpost() {
     attempts=90
     while [ "$attempts" -gt 0 ]; do
-        if ssh_guest 'test -f /run/outpost/active-session-v1 && pgrep -u outpost -f "^/usr/local/bin/outpost-compositor$" >/dev/null && pgrep -u outpost -x outpost-shell >/dev/null'; then
+        if ssh_guest 'test -f /run/outpost/active-session-v1 && pgrep -u outpost -f "^/usr/bin/outpost-compositor$" >/dev/null && pgrep -u outpost -x outpost-shell >/dev/null'; then
             return
         fi
         attempts=$((attempts - 1))
@@ -926,15 +926,15 @@ configure_security_profile() {
                  sudo grep -qx "xdm_sysadm_login=1" /var/lib/selinux/mls/active/booleans.local'
             say 'MLS administrator login transitions are persisted'
             ssh_guest 'sudo semanage fcontext -N -S mls -a -t xdm_exec_t \
-                /usr/local/sbin/outpost-login-manager' || true
+                /usr/bin/outpost-login-manager' || true
             wait_for_guest_condition \
-                'sudo grep -Fqx "/usr/local/sbin/outpost-login-manager    system_u:object_r:xdm_exec_t:s0" /var/lib/selinux/mls/active/file_contexts.local'
+                'sudo grep -Fqx "/usr/bin/outpost-login-manager    system_u:object_r:xdm_exec_t:s0" /var/lib/selinux/mls/active/file_contexts.local'
             say 'MLS login-manager executable context is persisted'
             ssh_guest 'sudo semanage fcontext -N -S mls -a \
                 -t outpost_network_broker_exec_t \
-                /usr/local/sbin/outpost-network-broker' || true
+                /usr/bin/outpost-network-broker' || true
             wait_for_guest_condition \
-                'sudo grep -Fqx "/usr/local/sbin/outpost-network-broker    system_u:object_r:outpost_network_broker_exec_t:s0" /var/lib/selinux/mls/active/file_contexts.local'
+                'sudo grep -Fqx "/usr/bin/outpost-network-broker    system_u:object_r:outpost_network_broker_exec_t:s0" /var/lib/selinux/mls/active/file_contexts.local'
             say 'MLS network-broker executable context is persisted'
             ssh_guest 'sudo semanage fcontext -N -S mls -a -t xdm_var_run_t \
                 "/run/outpost(/.*)?"' || true
@@ -1027,7 +1027,7 @@ configure_security_profile() {
                         > /etc/sudoers.d/outpost-qemu-harness
                     chmod 0440 /etc/sudoers.d/outpost-qemu-harness
                     if command -v fapolicyd-cli >/dev/null 2>&1; then
-                        find /usr/local/bin /usr/local/sbin /usr/libexec \
+                        find /usr/bin /usr/sbin /usr/libexec \
                             -maxdepth 2 -type f -name "outpost-*" -print | \
                             while IFS= read -r path; do
                                 fapolicyd-cli --file add "\$path" \
@@ -1100,7 +1100,7 @@ verify_security_lifecycle() {
         ps -eZ | awk "/outpost-network/ && /:outpost_network_broker_t:/ { found=1 } END { exit !found }"
     ' || fail "$profile network broker did not enter its dedicated SELinux domain"
     ssh_guest '
-        pgrep -u outpost -f "^/usr/local/bin/outpost-workspace-supervisor" >/dev/null
+        pgrep -u outpost -f "^/usr/bin/outpost-workspace-supervisor" >/dev/null
     ' || fail "$profile Workspace supervisors are not running as the authenticated user"
     if [ "$profile" = mls ]; then
         ssh_guest '
@@ -1193,9 +1193,9 @@ verify_stig_audit_lifecycle() {
         set -eu
         starts=$(sudo ausearch --input-logs -m USER_START -ts today --raw 2>/dev/null)
         ends=$(sudo ausearch --input-logs -m USER_END -ts today --raw 2>/dev/null)
-        printf "%s\n" "$starts" | grep -F "/usr/local/sbin/outpost-login-manager" |
+        printf "%s\n" "$starts" | grep -F "/usr/sbin/outpost-login-manager" |
             grep -q "acct=\"outpost\".*res=success"
-        printf "%s\n" "$ends" | grep -F "/usr/local/sbin/outpost-login-manager" |
+        printf "%s\n" "$ends" | grep -F "/usr/sbin/outpost-login-manager" |
             grep -q "acct=\"outpost\""
     '
 
@@ -1227,7 +1227,7 @@ verify_mls_denial() {
     ssh_guest '
         set -eu
         test ! -e /run/outpost/active-session-v1
-        ! pgrep -u outpost -f "^/usr/local/bin/outpost-compositor$" >/dev/null
+        ! pgrep -u outpost -f "^/usr/bin/outpost-compositor$" >/dev/null
         sudo install -m 0644 /home/outpost/src/platform/login-manager/login-manager.conf \
             /etc/outpost/login-manager.conf
         sudo systemctl restart outpost-login-manager.service

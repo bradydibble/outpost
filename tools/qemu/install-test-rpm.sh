@@ -23,12 +23,12 @@ if [ "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' outpost)" != "$expec
 fi
 test "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' outpost)" = "$expected"
 sudo rpm -V --noconfig outpost
-for file in /usr/local/bin/outpost-compositor /usr/local/bin/outpost-shell \
-    /usr/local/bin/outpost-workspace-launcher /usr/local/sbin/outpost-login-manager \
+for file in /usr/bin/outpost-compositor /usr/bin/outpost-shell \
+    /usr/bin/outpost-workspace-launcher /usr/sbin/outpost-login-manager \
     /usr/lib/systemd/system/outpost-login-manager.service; do
     test "$(rpm -qf --qf '%{NAME}' "$file")" = outpost
 done
-test -u /usr/local/bin/outpost-workspace-launcher
+test -u /usr/bin/outpost-workspace-launcher
 
 # Disposable VM policy only. Product files, PAM and SELinux policy are supplied
 # exclusively by the RPM, including default display-manager selection.

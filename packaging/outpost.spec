@@ -14,7 +14,7 @@ BuildRequires:  libinput-devel libseat-devel libxkbcommon-devel pixman-devel
 BuildRequires:  systemd-devel wayland-devel mesa-libgbm-devel
 # Direct resource compiler and linker inputs; do not rely on transitive devel RPMs.
 BuildRequires:  glib2-devel cairo-devel libselinux-devel flatpak-devel
-BuildRequires:  coreutils findutils gawk grep tar gzip
+BuildRequires:  coreutils findutils gawk grep tar gzip python3
 Requires:       systemd shadow-utils pam selinux-policy-devel policycoreutils-python-utils
 Requires:       cups-client /usr/bin/timeout
 Requires:       NetworkManager nftables wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
@@ -106,8 +106,8 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %license LICENSE NOTICE THIRD-PARTY-NOTICES.md design/solar/CREDITS.md
 %license %{_licensedir}/%{name}/vendor/
 %doc packaging/README.md
-/usr/local/bin/outpost-*
-/usr/local/sbin/outpost-*
+/usr/bin/outpost-*
+/usr/sbin/outpost-*
 /usr/libexec/outpost-example-extension
 /usr/libexec/outpost/
 /usr/share/outpost/

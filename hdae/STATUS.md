@@ -1,3 +1,130 @@
+# PR 83 CI repair
+
+Owner authorized repairing the failed/slow checks and pushing the PR branch.
+Keep GitHub-hosted Ubuntu for headless execution: the briefly requested Rocky
+container migration was withdrawn to avoid unnecessary infrastructure. Rocky RPM
+builds and separate SELinux/hardware qualification remain unchanged.
+
+Run 52994525280 failed primary-selection Terminal paste; the GUI step took
+655.51 seconds and the desktop job 14m28s. Explicitly publish primary paste enabled
+for host and private Workspace GTK settings; newer GNOME defaults disable it.
+The regression now seeds that disabled setting before login.
+
+Reuse bounded read-only AT-SPI observers per user/session rather than spawning
+Python/GI for every poll; refresh widget caches and retire helpers at session/bus
+changes. Run 53000987769 exposed an additional observer lifecycle bug: the AT-SPI
+bus closed while its containing user-session bus retained the same inode. The
+greeter was visibly ready, but the helper returned a root-level connection error
+as a partial tree. Such errors now retire the worker; the existing bounded
+greeter-readiness check can reconnect. A deterministic transport regression
+reproduces the closed connection. No failed GUI case is retried or suppressed.
+The disabled-paste fixture now uses the existing user bus instead of opening a
+second dconf writer; the latter could leave the existing settings service stale.
+
+Rocky: all 30 GUI cases passed (595.61s); the strengthened disabled-paste case
+passed separately (15.97s); the private Workspace settings unit test passed.
+After correcting the observer and fixture, overview/logout plus both clipboard
+cases passed together (48.63s); all 32 harness unit tests passed.
+Ubuntu: native/component, harness and RPM checks passed at abc13a2; desktop
+verification needs the observer correction rerun. The compositor opt-level=3
+experiment saved 16 seconds of execution but added about 20 seconds compiling;
+remove it and preserve the previous test profile. The five-minute target remains
+unmet; full-session startup/teardown and build/install costs remain material.
+
+Run 53004034048 passed observer lifecycle checks but still timed out on primary
+paste. Diagnostic run 53012835745 passed all checks (30 GUI cases, 564.05 seconds)
+and confirmed both GTK and GSettings primary paste enabled in Terminal. Its extra
+client initialization changed timing. The permanent test correction observes the
+actual selected text through AT-SPI before opening Applications: acknowledging a
+keyboard event does not mean GTK has finished Select All. Remove the temporary
+client/settings probe and compositor diagnostics so they cannot mask this race.
+
+Active skill: .agents/skills/hdae-development/SKILL.md, maintenance; reload it and
+this checkpoint after context changes. Next: push the selection-readiness change
+and monitor its complete CI run until passing. No merge or laptop deployment.
+
+# Combined RPM and clipboard PR delivery
+
+Owner authorized one PR containing the tested RPM publishing/path fixes and
+clipboard/touchpad changes. Combined on `fix/rpm-publishing-and-clipboard`;
+the earlier delivery restrictions below record their original checkpoints.
+Push and PR creation are authorized; merge and laptop deployment are not.
+The merge retains /usr installation verification and named pointer-button input
+in the same GUI driver. Prior component evidence is recorded below; CI will
+validate the combined branch.
+
+# Main-branch RPM publication and /usr runtime installation
+
+Owner requested fixing the stale laptop RPM repository urgently and moving all
+packaged executables from /usr/local into /usr. The publishing workflow was only
+on `poc/rocky-rpm-repository`; main had no RPM workflow. Merge current main
+548d87f into that POC branch, restrict automatic builds and Pages publication to
+main, and retain manual build dispatch plus unsigned /repo/ publication for both
+native ARM64 and x86_64 runners. Live read-only GitHub checks confirm Pages uses
+Actions and its environment permits main. Publishing still requires an authorized
+push/merge; neither has been performed.
+
+Runtime migration covers package staging/inventory, OLM service and sleep helper,
+session entry, privileged launcher, trusted runtime PATH, SELinux context rules,
+and native/QEMU harness contracts. Rocky SELinux canonicalizes /usr/sbin policy
+paths to /usr/bin even with separate directories: install canonical context rules
+and restore labels on the actual /usr/sbin executables. No live laptop changes.
+
+Evidence: packaging staging/scriptlet and QEMU contract checks passed; 12 session
+harness tests and 36 Linux OLM library tests passed. The privileged launcher and
+all runtime products built on Rocky ARM64. Real DNF fixture installs/upgrades for
+both architectures passed, including removal of old /usr/local payload files.
+The final /usr-only candidate passed GUI bad-password rejection, login, Editor
+launch/close and logout (15.05 seconds) after verified old test binaries were
+removed. OLM and broker SELinux labels matched their intended types. Workflow
+YAML parses. Full dual-architecture production RPM builds and Pages publication
+will run after the workflow is merged; fixture tests do not claim that evidence.
+
+# Traditional primary-selection paste and touchpad tapping
+
+Owner confirmed that middle-click and three-finger tap should paste highlighted
+text, independently of explicit Ctrl+C copies. Preserve the existing Wayland
+primary-selection path. Enable libinput tapping with the standard left/right/middle
+mapping on tap-capable devices; no synthetic keyboard paste or clipboard syncing.
+Extend the test-only pointer input protocol with validated button names and add
+an automatically discovered GUI regression for actual middle-button paste.
+
+Evidence: real Editor-to-Ptyxis Ctrl+Shift+V and primary-selection middle-click
+checks both passed (30.46 seconds combined), with different explicit clipboard
+and highlighted contents. The first middle-click attempt targeted the wrong
+floating window; the final test resolves Terminal geometry from compositor
+observation. Linux pointer-input unit test, 26 harness tests and strict compositor
+Clippy passed. Physical three-finger recognition remains for laptop validation;
+the headless test validates the resulting middle-button event and paste path.
+No laptop deployment or GitHub push performed.
+
+# Clipboard feedback and Terminal paste regression
+
+Bounded maintenance on `fix/clipboard-transfer`, based on main `548d87f`.
+Owner reported browser-to-Terminal paste failure, then confirmed using Ctrl+V
+without Shift. Preserve Ptyxis standard Ctrl+Shift+V behavior and primary-selection
+middle-click semantics. No transfer failure has yet been reproduced with the
+correct shortcut. Add a generic explicit-copy toast, including the Terminal paste
+shortcut; never include clipboard contents. Add cross-client Editor-to-Ptyxis GUI
+coverage, with a unique output file and exact text verification. Browser-specific
+manual validation remains separate from this native protocol regression.
+
+Verification in an isolated Rocky VM on SSH 2223: 10 clipboard unit tests and
+26 harness unit tests passed. The new native cross-client GUI regression passed
+in 14.9 seconds. A VM-only Firefox variant passed in 18.8 seconds after allowing
+its initial window to become ready; Firefox is not a dependency of the CI lane.
+Both use Ctrl+Shift+V and verify actual terminal input against exact fixture text.
+Initial receiver attempts raced asynchronous paste with Return and captured
+bracketed-paste delimiters; the committed receiver explicitly configures its TTY,
+announces readiness, and waits for bytes without executing copied text.
+The captured native UI showed the generic copy toast; its detail was shortened to
+fit the existing notification width. Final clipboard tests and strict Clippy passed.
+Evidence: VM /tmp/clipboard-verified/result.json and /tmp/clipboard-final-tests.log.
+Existing demo and laptop are unchanged. No transfer defect was reproduced with
+the standard shortcut, and no shortcut remapping was introduced. No push/PR authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md` (bounded maintenance);
+reload after context shift. No gate opened or closed.
+
 # VM memory and combined PR delivery
 
 Owner requested more VM memory after a confirmed OOM kill of the isolated

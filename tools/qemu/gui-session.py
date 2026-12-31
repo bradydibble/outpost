@@ -42,8 +42,8 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
 
     def verify_installation(self):
         candidates = {path: getattr(self, name, None) for name, path in (
-            ('olm_sha256', '/usr/local/sbin/outpost-login-manager'),
-            ('launcher_sha256', '/usr/local/bin/outpost-workspace-launcher'))}
+            ('olm_sha256', '/usr/sbin/outpost-login-manager'),
+            ('launcher_sha256', '/usr/bin/outpost-workspace-launcher'))}
         candidates = {path: digest for path, digest in candidates.items() if digest}
         if not candidates:
             return super().verify_installation()
@@ -91,8 +91,8 @@ class SessionDesktop(WorkspaceChecks, workspace_gui.Desktop):
         super().evidence()
         (self.artifacts / 'active-session.txt').write_text(self.session_record()+'\n')
         (self.artifacts / 'login-binaries.txt').write_text(self.guest(
-            'sha256sum /usr/local/sbin/outpost-login-manager '
-            '/usr/local/bin/outpost-greeter /usr/local/bin/outpost-shell'))
+            'sha256sum /usr/sbin/outpost-login-manager '
+            '/usr/bin/outpost-greeter /usr/bin/outpost-shell'))
 
     def greeter_controls(self):
         try:

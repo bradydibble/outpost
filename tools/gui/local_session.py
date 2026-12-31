@@ -19,6 +19,7 @@ import time
 from memory_backend import MemoryDesktop
 from timing import measure
 from runtime_state import runtime_state
+from observer import Observer
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('session_gui', ROOT / 'tools/qemu/gui-session.py')
@@ -49,6 +50,7 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         self.artifacts = Path(artifacts).resolve()
         self.artifacts.mkdir(parents=True, exist_ok=True)
         self.events = []
+        self.observers = {}
         self.width, self.height = 1280, 800
         self.expected_selinux = self.guest('getenforce').strip()
         if self.expected_selinux not in ('Enforcing', 'Permissive', 'Disabled'):
@@ -57,6 +59,37 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
     def guest(self, command, timeout=15):
         return subprocess.run(['sudo', '-H', '-u', 'outpost', 'sh', '-c', command],
                               check=True, text=True, capture_output=True, timeout=timeout).stdout
+
+    def observe(self, uid, arguments):
+        bus = Path(f'/run/user/{uid}/bus')
+        identity = (uid, bus.stat().st_ino, self.session_record())
+        for key in list(self.observers):
+            if key != identity:
+                self.observers.pop(key).close()
+        if identity not in self.observers:
+            self.observers[identity] = Observer([
+                'sudo', '-H', '-u', pwd.getpwuid(uid).pw_name, 'env',
+                f'XDG_RUNTIME_DIR=/run/user/{uid}',
+                f'DBUS_SESSION_BUS_ADDRESS=unix:path={bus}',
+                'python3', '-u', '/run/outpost-gui-observe.py', '--serve'])
+        return self.observers[identity].query(arguments)
+
+    def accessible(self, frame=None):
+        rows = self.observe(self.user_uid, [] if frame is None else ['frame', frame])
+        (self.artifacts / 'accessibility.json').write_text(json.dumps(rows, indent=2))
+        return rows
+
+    def greeter_controls(self):
+        try:
+            rows = self.observe(self.greeter_uid, [])
+        except (OSError, RuntimeError, TimeoutError) as error:
+            (self.artifacts / 'greeter-observer-error.txt').write_text(str(error))
+            return []  # Greeter/bus may be restarting; caller owns the deadline.
+        (self.artifacts / 'greeter-accessibility.json').write_text(json.dumps(rows, indent=2))
+        return rows
+
+    def editor_text(self):
+        return [row['text'] for row in self.observe(self.user_uid, ['editor-text']) if 'text' in row and row.get('showing')]
 
     def state(self):
         return runtime_state(self.user_uid)
@@ -96,9 +129,9 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         self.backend().chord(*codes)
         # Key release is acknowledged synchronously; callers assert UI outcomes.
 
-    def click(self, x, y):
-        self.events.append({'input': 'click', 'x': x, 'y': y})
-        self.backend().click(x, y)
+    def click(self, x, y, button='left'):
+        self.events.append({'input': 'click', 'x': x, 'y': y, 'button': button})
+        self.backend().click(x, y, button)
 
     def qmp(self, *args, **kwargs):
         raise AssertionError('QEMU input is unavailable in the local backend')
@@ -118,10 +151,10 @@ class LocalSessionDesktop(session_gui.SessionDesktop):
         info = manifest.stat()
         assert info.st_uid == 0 and info.st_mode & 0o022 == 0, 'Untrusted installation manifest'
         entries = json.loads(manifest.read_text())
-        required = {'/usr/local/bin/' + name for name in (
+        required = {'/usr/bin/' + name for name in (
             'outpost-compositor', 'outpost-shell', 'outpost-greeter', 'outpost-editor',
             'outpost-workspace-launcher', 'outpost-workspace-supervisor')}
-        required.add('/usr/local/sbin/outpost-login-manager')
+        required.add('/usr/sbin/outpost-login-manager')
         assert required <= entries.keys(), 'Incomplete installation manifest'
         for path, digest in entries.items():
             assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest, 'Installed drift: ' + path

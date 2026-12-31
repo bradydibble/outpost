@@ -38,7 +38,7 @@ pub fn session_environment(
         ("SHELL".to_owned(), identity.shell.clone()),
         (
             "PATH".to_owned(),
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin".to_owned(),
+            "/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin".to_owned(),
         ),
         ("XDG_RUNTIME_DIR".to_owned(), runtime),
         ("XDG_SESSION_TYPE".to_owned(), "wayland".to_owned()),
