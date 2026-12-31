@@ -9,6 +9,9 @@ StartLimitBurst=5
 [Service]
 Type=simple
 ExecStart=/usr/local/sbin/outpost-login-manager
+# PAM moves the desktop outside this service cgroup. Stop it explicitly.
+ExecStop=/usr/local/sbin/outpost-login-manager --stop-session
+ExecStopPost=/usr/local/sbin/outpost-login-manager --stop-session
 Restart=always
 RestartSec=1
 TTYPath=/dev/tty1
