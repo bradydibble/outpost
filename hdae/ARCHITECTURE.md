@@ -509,3 +509,15 @@ and must remain visible as an error rather than a confirmed cancellation.
 The shell checks root-owned machine policy again before each mutating request.
 Tests inject a private D-Bus connection only in test builds; production has no
 alternate bus endpoint configuration.
+
+## Desktop reset ownership
+
+OLM service stop hooks explicitly clean the registered session because PAM/logind
+moves it out of the service cgroup. Cleanup records descendant identities before
+teardown, requests termination, and removes remaining application descendants
+even when they use independent process groups. Workspace supervisors consume
+SIGTERM through their existing signal event loop and run descendant cleanup.
+The compositor retains an exclusive runtime-directory lock before touching shared
+control sockets or inventories; a second owner fails without disturbing the first.
+Overview visibility for drawing is independent of scene-modal input exclusion, so
+menus and confirmations do not erase persistent footer/status controls.

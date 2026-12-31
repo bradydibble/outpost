@@ -1,3 +1,51 @@
+# Session reset, rail state and Overview controls
+
+Owner requested fixing leftover Firefox processes after desktop resets, transient
+stale rail icons, and disappearing Overview footer buttons. Bounded maintenance
+on `fix/session-reset-and-overview`, based on `b74b7f8`; no push or merge authorized.
+
+Implemented in signed commits `f71315c` and `05fcff8`: explicit OLM ExecStop and
+ExecStopPost cleanup for desktops outside the service cgroup; exact-identity
+application descendant cleanup across independent process groups; bounded leader
+termination; graceful SIGTERM handling in Workspace supervisors. A lifetime
+compositor runtime lock prevents concurrent owners from replacing sockets or
+publishing competing inventories, and startup clears the old window inventory.
+Overview drawing stays visible during scene menus/confirmations while input remains
+blocked; persistent footer/status windows reject close requests. Power dialogs
+remain dismissible. The native test now distinguishes existing error notifications
+from actual user actions.
+
+Evidence: Linux login-manager library 35 passed; Workspace supervisor 19 passed;
+focused compositor ownership/native-shell tests 5 passed. Strict Clippy passed for
+all four modified packages. RPM service/scriptlet checks passed. Native GTK/VNC
+Overview interaction test passed, including close protection, press/release,
+cancellation, keyboard traversal, Power dismissal and rejected restart feedback.
+The initial full compositor run was stopped during unrelated expensive cosmic
+renderer tests; only the focused compositor checks are claimed. Accessibility-bus
+activation remains unavailable in this VM; pointer/key tests used the existing
+private Weston/VNC driver, not AT-SPI.
+
+Deployed the four tested candidate binaries and systemd unit to the running demo
+VM (SSH 2222); backups are in `/var/tmp/outpost-before-session-reset`. This is a
+candidate binary deployment over the installed RPM, not a newly built RPM.
+Removed six verified abandoned desktop scopes (19, 44, 57, 74, 122, 160); logind's
+terminate request left them alive, so targeted systemd scope kills completed cleanup.
+Then tested a fresh login, Firefox launch, another service restart with Firefox
+open, and another login/browser launch. The old compositor and Firefox PIDs both
+exited. A duplicate compositor was rejected without changing the live socket inode.
+Firefox's native close removed its inventory entry and its rendered rail icon.
+Actual QMP captures confirmed the Overview footer remains visible with a workspace
+context menu open. No Firefox profile or user data was deleted.
+
+Logs: VM `/tmp/outpost-reset-{manager-full,supervisor,focused,clippy,overview}.log`
+and `/tmp/outpost-reset-shell-clippy.log`. Source/test staging is
+`/tmp/outpost-reset-src`. Next: owner visually verifies the updated VM; no further
+code or publication is pending. Active skill `.agents/skills/hdae-development/SKILL.md`;
+reload it and authoritative project records after a context shift. No gate opened
+or closed by this maintenance.
+
+---
+
 # Automatic Settings updates and toast feedback
 
 Owner approved removing remaining GUI Refresh controls, reloading on page entry,
