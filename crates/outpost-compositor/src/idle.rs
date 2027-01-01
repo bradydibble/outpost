@@ -190,8 +190,13 @@ impl Runtime {
         }
         failure
     }
+    /// False only while the worker has another request to take first. Without a
+    /// worker no later attempt can succeed, so the request ends as well.
     pub fn suspend(&mut self) -> bool {
-        self.worker.requests.try_send(Request::Suspend).is_ok()
+        !matches!(
+            self.worker.requests.try_send(Request::Suspend),
+            Err(mpsc::TrySendError::Full(_))
+        )
     }
 }
 enum Request {
@@ -443,6 +448,16 @@ mod tests {
             r.sleep_fade.is_none(),
             "input after waking up shows the screen"
         );
+    }
+    #[test]
+    fn suspend_waits_for_a_busy_worker_and_gives_up_without_one() {
+        let mut r = Runtime::new().unwrap();
+        let (requests, queue) = mpsc::sync_channel(1);
+        r.worker.requests = requests;
+        assert!(r.suspend());
+        assert!(!r.suspend(), "the queue is full, the next turn tries again");
+        drop(queue);
+        assert!(r.suspend());
     }
     #[test]
     fn login_display_blanks_after_five_minutes_and_rearms_on_input() {
