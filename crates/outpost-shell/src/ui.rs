@@ -379,10 +379,32 @@ fn panel_control(button: Button, popover: Popover, refresh_size: Rc<dyn Fn()>) -
     }
 }
 
+/// A panel opened with the mouse has no keyboard focus, so Escape reaches only the
+/// window of the rail.
+fn close_with_escape(popovers: Vec<Popover>) -> gtk::ShortcutController {
+    let close = gtk::CallbackAction::new(move |_, _| {
+        let Some(open) = popovers.iter().find(|popover| popover.is_visible()) else {
+            return gtk::glib::Propagation::Proceed;
+        };
+        animated_popdown(open);
+        gtk::glib::Propagation::Stop
+    });
+    let escape = gtk::KeyvalTrigger::new(gtk::gdk::Key::Escape, gtk::gdk::ModifierType::empty());
+    let controller = gtk::ShortcutController::new();
+    controller.set_scope(gtk::ShortcutScope::Global);
+    controller.add_shortcut(gtk::Shortcut::new(Some(escape), Some(close)));
+    controller
+}
+
 /// Keep rail panels non-modal so one rail click can crossfade to another panel.
 /// Mapping a panel fades every peer out while its own deferred reveal fades in.
 pub fn coordinate_panel_buttons(buttons: &[PanelButton]) {
     let popovers = buttons.iter().map(PanelButton::popover).collect::<Vec<_>>();
+    if let Some(button) = buttons.first() {
+        button
+            .widget()
+            .add_controller(close_with_escape(popovers.clone()));
+    }
     for active in &popovers {
         let peers = popovers.clone();
         let active = active.clone();
