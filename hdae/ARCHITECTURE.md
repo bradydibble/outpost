@@ -117,6 +117,16 @@ Workspace framebuffer includes any occluding window, while rendering an
 isolated window would create a second application-preview path and additional
 work. Exact activation remains deterministic and inexpensive.
 
+Rail context menus use native GTK popovers and compositor-validated WindowIds.
+Show, minimize, maximize, restore and graceful close reuse the existing window
+operations. The owning unlocked Workspace alone may issue a window action.
+Kill requires confirmation and sends SIGKILL through a stable Linux pidfd: named
+Wayland peers supply SO_PEERPIDFD, while inherited socket connections resolve
+and recheck socket holders only within the owning Workspace's process tree.
+No application-name matching or caller-provided PID is used. Missing process
+identity, insufficient signal permissions, or an exited process fails closed;
+there is no fallback to killing the Workspace or disconnecting its windows.
+
 Normal window sizing is per application identity and per Workspace. A completed
 user resize stores logical width/height through the existing preferences file;
 normal-size memory never stores position, title, minimized/maximized/fullscreen

@@ -1,3 +1,28 @@
+# Rail window context menus
+
+Owner requested right-click menus on running icons and labels, and explicitly
+specified SIGKILL for Kill. Implemented in the primary `./outpost` checkout on
+`fix/rail-stability-and-labels`. No push or live-VM deployment requested for this
+addition yet; the prior spacing fix was deployed and owner-verified.
+
+Native GTK popovers offer Show window, Minimize, Maximize, Restore size, Close
+window, and Kill application. Kill uses a separate confirmation popup with
+Cancel focused. Commands identify the exact WindowId and require the unlocked
+owning Workspace; stale windows and unsupported sizing return errors.
+Force termination pins actual Wayland peers with Linux pidfds. Named peers use
+SO_PEERPIDFD; inherited socket owners are resolved inside the Workspace process
+tree, pinned, and rechecked before SIGKILL. No app-name matching, arbitrary PID
+input, process-group kill, or Workspace termination fallback is used.
+
+Verification: Rocky compositor suite passed 331 tests (15 optional ignored),
+shell suite passed 86 (36 optional ignored), followed by the final four targeted
+process/authorization tests and native GTK menu/confirmation test. Strict
+compositor and shell Clippy passed. Native checks cover exact command dispatch,
+icons and labels, and cancel-versus-confirm kill. Process tests kill disposable
+fixtures and preserve a neighboring process; named-peer and stale-handle cases
+are covered. Physical sandbox-policy and live desktop interaction remain for
+owner validation; permission failures are reported without a fallback.
+
 # Per-Workspace normal window sizes
 
 Owner approved remembering normal dimensions per application and Workspace,

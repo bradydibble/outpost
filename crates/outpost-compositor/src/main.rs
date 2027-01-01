@@ -12,6 +12,7 @@ mod surface_input;
 #[cfg(test)]
 use smithay::desktop::WindowSurfaceType;
 mod touch;
+mod window_process;
 mod window_sizes;
 use desktop_gpu::{DesktopBackend, DesktopGpu};
 use outpost_platform::shortcuts::{
@@ -7701,6 +7702,69 @@ impl State {
                 }
                 Ok(())
             }
+            ["v1", "window-action", workspace, window, action] => {
+                let workspace = parse_workspace(workspace, self.workspace_models.len())
+                    .filter(|index| self.workspace_active[*index])
+                    .ok_or("That Workspace is not available.")?;
+                if !window_process::authorized(
+                    requesting_workspace,
+                    workspace,
+                    self.session_lock.is_some(),
+                ) {
+                    return Err("Window actions require the unlocked owning Workspace.".into());
+                }
+                let window = window
+                    .parse::<u64>()
+                    .map(WindowId)
+                    .map_err(|_| "That window is not available.")?;
+                let surface = self
+                    .surfaces
+                    .iter()
+                    .find(|record| {
+                        record.workspace == workspace && record.role == SurfaceRole::Client(window)
+                    })
+                    .map(|record| record.toplevel.clone())
+                    .ok_or("That window is not available.")?;
+                match *action {
+                    "show" => self.activate_window(workspace, window)?,
+                    "minimize" => self.minimize_window(&surface),
+                    "close" => surface.send_close(),
+                    "kill" => {
+                        let client = surface
+                            .wl_surface()
+                            .client()
+                            .ok_or("That application has exited.")?;
+                        let data = client
+                            .get_data::<WaylandClientState>()
+                            .ok_or("Process tracking is unavailable.")?;
+                        let supervisor = self.workspace_supervisors[workspace]
+                            .as_ref()
+                            .ok_or("That Workspace is no longer running.")?;
+                        data.process
+                            .kill(supervisor.id())
+                            .map_err(|error| format!("Could not kill application: {error}"))?;
+                    }
+                    "maximize" | "restore" => {
+                        if self.workspace_models[workspace].layout_mode() != LayoutMode::Floating {
+                            return Err("Window sizing is managed by the tiled layout.".into());
+                        }
+                        if exact_toplevel_size(surface.wl_surface()).is_some() {
+                            return Err("This window has a fixed size.".into());
+                        }
+                        self.activate_window(workspace, window)?;
+                        self.set_requested_floating_placement(
+                            &surface,
+                            if *action == "maximize" {
+                                FloatingPlacement::Maximized
+                            } else {
+                                FloatingPlacement::Normal
+                            },
+                        );
+                    }
+                    _ => return Err("That window action is not available.".into()),
+                }
+                Ok(())
+            }
             ["v1", "activate-window", workspace, window] => {
                 let workspace = parse_workspace(workspace, self.workspace_models.len())
                     .ok_or_else(|| "That Workspace is not available.".to_owned())?;
@@ -7860,6 +7924,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -7910,6 +7975,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -7941,6 +8007,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -7968,6 +8035,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8005,6 +8073,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8038,6 +8107,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -11668,6 +11738,7 @@ fn scaled_axis_value(
 }
 
 struct WaylandClientState {
+    process: window_process::Target,
     compositor_state: CompositorClientState,
     disconnected_clients: Arc<Mutex<Vec<ClientId>>>,
 }
@@ -12397,9 +12468,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!("rejected unattributed named-socket Wayland client");
                 return;
             };
+            let process = window_process::Target::peer(&stream, pid);
             match state.display_handle.insert_client(
                 stream,
                 Arc::new(WaylandClientState {
+                    process,
                     compositor_state: CompositorClientState::default(),
                     disconnected_clients: disconnected_clients.clone(),
                 }),
