@@ -269,5 +269,8 @@ mod tests {
         settle();
         stop.store(true, Ordering::Relaxed);
         server.join().unwrap();
+        // Closing a Unix listener leaves its pathname behind. Other component
+        // tests reuse this runtime directory and must be able to bind it.
+        fs::remove_file(&socket).unwrap();
     }
 }
