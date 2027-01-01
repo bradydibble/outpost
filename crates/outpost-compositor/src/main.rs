@@ -17275,6 +17275,57 @@ mod tests {
     }
 
     #[test]
+    fn panels_get_the_size_they_ask_for_on_every_monitor_and_scale() {
+        for (w, h) in [
+            (1280, 800),
+            (1366, 768),
+            (1920, 1080),
+            (1920, 1200),
+            (2256, 1504),
+            (2560, 1440),
+            (2560, 1600),
+            (2880, 1800),
+            (3440, 1440),
+            (3840, 2160),
+            (3840, 2400),
+        ] {
+            for zoom in (100..=250).step_by(25) {
+                let name = format!("{w}x{h} at {zoom}%");
+                // What programs are told, see xdg-output in Smithay.
+                let told = Size::<i32, Physical>::from((i32::from(w), i32::from(h)))
+                    .to_f64()
+                    .to_logical(f64::from(zoom) / 100.)
+                    .to_i32_round::<i32>();
+                let told = Size::<i32, Physical>::from((told.w, told.h));
+                let sizes = displays::sizes(w, h, zoom);
+                assert_eq!(sizes, [told; 2], "{name}");
+                for thickness in outpost_tokens::RAIL_SIZES {
+                    for (width, height) in
+                        [(told.w - thickness, told.h), (told.w, told.h - thickness)]
+                    {
+                        let asked = outpost_tokens::panel_size_in_work_area(
+                            (width, height),
+                            (outpost_tokens::PANEL_WIDTH, outpost_tokens::PANEL_HEIGHT),
+                            false,
+                        );
+                        let work = if width == told.w {
+                            CoreRect::new(0, 0, sizes[0].w, sizes[0].h - thickness)
+                        } else {
+                            CoreRect::new(0, 0, sizes[0].w - thickness, sizes[0].h)
+                        };
+                        let (_, given) = rail_panel_geometry(
+                            CorePoint::new(0., 0.),
+                            Rectangle::new((0, 0).into(), asked.into()),
+                            work,
+                        );
+                        assert_eq!(given.size, asked.into(), "{name}, bar {thickness}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn workflow_panel_height_uses_the_smaller_pixel_or_output_limit() {
         let requested = Rectangle::new((72, 200).into(), (855, 640).into());
         let (compact, _) = rail_panel_geometry(
