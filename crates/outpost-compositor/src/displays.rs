@@ -124,9 +124,53 @@ pub(super) fn candidates(
     Ok(cards)
 }
 
+/// The sizes that a monitor gets without and with a saved arrangement.
+#[cfg(test)]
+pub(super) fn sizes(width: u16, height: u16, zoom: u16) -> [Size<i32, Physical>; 2] {
+    let prefs = Preferences::parse(&format!("zoom A {zoom}")).unwrap();
+    let saved = format!("A,{width},{height},60,0,{zoom},0,0");
+    let saved = [outpost_platform::monitors::Screen::parse(&saved).unwrap()];
+    [None, Some(&saved[..])].map(|saved| {
+        let modes = [(width, height, false)];
+        let (size, tiles) = arrange(&["A"], &modes, &prefs, saved, saved).unwrap();
+        assert_eq!(size, tiles[0].area.size);
+        size
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rounded_monitor_never_reaches_into_its_neighbor() {
+        // 1920x1200 at 175% is 1097.14 x 685.71, 3440x1440 is 1965.71 x 822.86.
+        let prefs = Preferences::parse("zoom A 175\nzoom B 175").unwrap();
+        for (mode, place, first, second) in [
+            ((1920, 1200), (1097, 0), (1097, 686), (1097, 686)),
+            ((1920, 1200), (0, 685), (1097, 685), (1097, 686)),
+            ((3440, 1440), (1965, 0), (1965, 823), (1966, 823)),
+            ((3440, 1440), (0, 822), (1966, 822), (1966, 823)),
+        ] {
+            let screens = [("A", (0, 0)), ("B", place)].map(|(name, (x, y))| {
+                let saved = format!("{name},{},{},60,0,175,{x},{y}", mode.0, mode.1);
+                outpost_platform::monitors::Screen::parse(&saved).unwrap()
+            });
+            let modes = [(mode.0, mode.1, false); 2];
+            // Without a saved arrangement the monitors stand in a row.
+            for saved in [Some(&screens[..]), None] {
+                if saved.is_none() && place.1 > 0 {
+                    continue;
+                }
+                let (_, tiles) = arrange(&["A", "B"], &modes, &prefs, saved, None).unwrap();
+                assert_eq!(tiles[0].area.size, first.into());
+                assert_eq!(tiles[1].area.size, second.into());
+                assert_eq!(tiles[1].area.loc, place.into());
+                assert!(!tiles[0].area.overlaps(tiles[1].area));
+            }
+        }
+    }
+
     #[test]
     fn connected_gpu_beats_boot_and_card_numbers() {
         let dir = env::temp_dir().join(format!("outpost-rank-{}", std::process::id()));
@@ -301,7 +345,84 @@ pub(super) fn layout(modes: &[(u16, u16, bool)]) -> io::Result<(Size<i32, Physic
     Ok(((left, height).into(), tiles))
 }
 
+/// The place and size of each monitor: a saved arrangement of all of them, or a
+/// row with the scales that are saved for some.
+fn arrange(
+    names: &[&str],
+    modes: &[(u16, u16, bool)],
+    prefs: &Preferences,
+    arrangement: Option<&[outpost_platform::monitors::Screen]>,
+    saved: Option<&[outpost_platform::monitors::Screen]>,
+) -> io::Result<(Size<i32, Physical>, Vec<Tile>)> {
+    let mut tiles: Vec<_> = if let Some(screens) = arrangement {
+        screens.iter().map(Tile::saved).collect()
+    } else {
+        let (_, mut tiles) = layout(modes)?;
+        let mut left = 0;
+        for (tile, &name) in tiles.iter_mut().zip(names) {
+            tile.configure(name, prefs, left);
+            if let Some(s) = saved.and_then(|screens| screens.iter().find(|s| s.name == *name)) {
+                tile.zoom = s.zoom;
+                tile.reverse = matches!(s.rotation, 180 | 270);
+                let Size { w, h, .. } = tile.native();
+                tile.area.size = (
+                    (w * 100 / i32::from(tile.zoom)).max(1),
+                    (h * 100 / i32::from(tile.zoom)).max(1),
+                )
+                    .into();
+            }
+            left += tile.area.size.w;
+        }
+        tiles
+    };
+    round_sizes(&mut tiles);
+    let mut size: Size<i32, Physical> = (0, 0).into();
+    for tile in &tiles {
+        size.w = size.w.max(tile.area.loc.x + tile.area.size.w);
+        size.h = size.h.max(tile.area.loc.y + tile.area.size.h);
+    }
+    Ok((size, tiles))
+}
+
+/// Programs are told the size of a monitor as xdg-output rounds it. Arrangements
+/// use sizes that are cut off, so a monitor only grows where no other one begins.
+fn round_sizes(tiles: &mut [Tile]) {
+    for i in 0..tiles.len() {
+        let tile = tiles[i];
+        let rounded = logical_output_size(tile.native(), tile.zoom);
+        for size in [
+            (rounded.w, tile.area.size.h),
+            (tile.area.size.w, rounded.h),
+            (rounded.w, rounded.h),
+        ] {
+            let area = Rectangle::new(tile.area.loc, size.into());
+            let taken = |(n, other): (usize, &Tile)| n != i && other.area.overlaps(area);
+            if !tiles.iter().enumerate().any(taken) {
+                tiles[i].area = area;
+            }
+        }
+    }
+}
+
 impl Tile {
+    fn saved(s: &outpost_platform::monitors::Screen) -> Self {
+        Self {
+            area: Rectangle::new((s.x, s.y).into(), s.extent().into()),
+            rotated: matches!(s.rotation, 90 | 270),
+            reverse: matches!(s.rotation, 180 | 270),
+            zoom: s.zoom,
+            width: s.mode.0.into(),
+            height: s.mode.1.into(),
+        }
+    }
+    /// The pixels of the monitor as it is turned.
+    fn native(self) -> Size<i32, Physical> {
+        if self.rotated {
+            (self.height, self.width).into()
+        } else {
+            (self.width, self.height).into()
+        }
+    }
     #[cfg(test)]
     pub fn opposite_portrait(mut self) -> Self {
         assert!(self.rotated);
@@ -719,46 +840,8 @@ fn probe(
     if modes.is_empty() {
         return Ok(None);
     }
-    if let Some(screens) = matched {
-        let mut size: Size<i32, Physical> = (0, 0).into();
-        let mut routes = Vec::new();
-        for ((output, crtc), s) in outputs.into_iter().zip(crtcs).zip(screens) {
-            let (w, h) = s.extent();
-            let tile = Tile {
-                area: Rectangle::new((s.x, s.y).into(), (w, h).into()),
-                rotated: output.4,
-                reverse: matches!(s.rotation, 180 | 270),
-                zoom: s.zoom,
-                width: s.mode.0.into(),
-                height: s.mode.1.into(),
-            };
-            size.w = size.w.max(s.x + w);
-            size.h = size.h.max(s.y + h);
-            routes.push((output.1, output.2, output.3, crtc, tile));
-        }
-        return Ok(Some((size, routes)));
-    }
-    let (_, mut tiles) = layout(&modes)?;
-    let mut size: Size<i32, Physical> = (0, 0).into();
-    for (tile, output) in tiles.iter_mut().zip(&outputs) {
-        tile.configure(&output.1, prefs, size.w);
-        if let Some(s) = custom.and_then(|screens| screens.iter().find(|s| s.name == output.1)) {
-            tile.zoom = s.zoom;
-            tile.reverse = matches!(s.rotation, 180 | 270);
-            let (w, h) = if tile.rotated {
-                (tile.height, tile.width)
-            } else {
-                (tile.width, tile.height)
-            };
-            tile.area.size = (
-                (w * 100 / i32::from(tile.zoom)).max(1),
-                (h * 100 / i32::from(tile.zoom)).max(1),
-            )
-                .into();
-        }
-        size.w += tile.area.size.w;
-        size.h = size.h.max(tile.area.size.h);
-    }
+    let names: Vec<_> = outputs.iter().map(|o| o.1.as_str()).collect();
+    let (size, tiles) = arrange(&names, &modes, prefs, matched, custom)?;
     let routes = outputs
         .into_iter()
         .zip(crtcs)
