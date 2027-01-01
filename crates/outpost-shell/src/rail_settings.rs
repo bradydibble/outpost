@@ -49,7 +49,7 @@ pub fn controls(workspace: usize) -> GtkBox {
                 !labeled_buttons(workspace),
             ),
             (
-                "Labeled buttons",
+                "Labels",
                 "v1 rail-items labels\n".to_owned(),
                 labeled_buttons(workspace),
             ),
@@ -201,7 +201,7 @@ pub fn watch(workspace: usize, window: &ApplicationWindow, layout: Layout) {
         resize_icons(layout.rail.upcast_ref(), icon, status_icon, false);
         layout
             .running
-            .configure(horizontal, if horizontal && labels { 180 } else { target });
+            .configure(horizontal, if horizontal && labels { 220 } else { target });
         for button in layout.running.buttons() {
             apply_running_style(&button, horizontal && labels, icon);
         }
@@ -258,6 +258,8 @@ fn labeled_buttons(workspace: usize) -> bool {
 }
 
 fn apply_running_style(button: &Button, labels: bool, icon_size: i32) {
+    // Fill the allocated slot even when the title is shorter than its width.
+    button.set_halign(Align::Fill);
     if labels {
         button.add_css_class("outpost-labeled-window");
     } else {
@@ -352,7 +354,24 @@ mod tests {
             if reverse {
                 ids.reverse();
             }
-            format!("v2\n{}", ids.into_iter().map(|id| format!("{id}\toutpost-terminal-symbolic\t{}\tTerminal {id} — a long window title to ellipsize\n", if reverse && id == 1 { "focused" } else { "visible" })).collect::<String>())
+            format!(
+                "v2\n{}",
+                ids.into_iter()
+                    .map(|id| format!(
+                        "{id}\toutpost-terminal-symbolic\t{}\t{}\n",
+                        if reverse && id == 1 {
+                            "focused"
+                        } else {
+                            "visible"
+                        },
+                        if id == 3 {
+                            "Editor".to_owned()
+                        } else {
+                            format!("Terminal {id} — a long window title to ellipsize")
+                        }
+                    ))
+                    .collect::<String>()
+            )
         };
         fs::write(
             preferences_path(),
@@ -373,9 +392,24 @@ mod tests {
             .iter()
             .map(|button| button.compute_bounds(&strip).unwrap())
             .collect();
+        for pair in bounds.windows(2) {
+            assert!(
+                (pair[0].width() - pair[1].width()).abs() <= 1.0,
+                "short and long titles must fill equal slots: {pair:?}"
+            );
+            let gap = pair[1].x() - pair[0].x() - pair[0].width();
+            assert!((gap - 4.0).abs() <= 1.0, "consistent compact gap: {gap}");
+        }
         let control = controls(1);
         let style = control.last_child().unwrap();
         assert!(style.is_visible());
+        let option_labels: Vec<_> = descendants(&style)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<Label>().ok())
+            .map(|label| label.text().to_string())
+            .collect();
+        assert!(option_labels.iter().any(|label| label == "Labels"));
+        assert!(!option_labels.iter().any(|label| label == "Labeled buttons"));
         for button in &buttons {
             assert!(button.has_css_class("outpost-labeled-window"));
             assert!(button.child().unwrap().last_child().unwrap().is_visible());
