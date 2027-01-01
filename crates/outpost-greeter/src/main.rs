@@ -11,9 +11,9 @@ use std::{
 };
 
 use gtk::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Grid, Image,
-    Label, Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner, StringList, Switch, gdk,
-    glib, prelude::*,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label,
+    Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner, StringList, Switch, gdk, glib,
+    prelude::*,
 };
 use outpost_login_manager::{
     AuthenticationResponse, LoginClockFormat, LoginPresentation, SystemAction,
@@ -32,7 +32,9 @@ const WALLPAPER_PATH: &str = "/usr/share/outpost/backgrounds/aurora-fold.png";
 const FORM_WIDTH: i32 = 394;
 const IDENTITY_WIDTH: i32 = 330;
 const CENTER_SPACING: i32 = 209;
+#[cfg(test)]
 const MARK_TILE_SIZE: i32 = 91;
+#[cfg(test)]
 const MARK_SPACING: i32 = 13;
 
 fn login_actions() -> (GtkBox, Button, GtkBox, Spinner, Label) {
@@ -74,7 +76,10 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_ui(application: &Application) {
-    let lock_mode = env::var_os("OUTPOST_LOGIN_LOCK").is_some();
+    build_ui_for_mode(application, env::var_os("OUTPOST_LOGIN_LOCK").is_some());
+}
+
+fn build_ui_for_mode(application: &Application, lock_mode: bool) {
     let power_actions = env::var_os("OUTPOST_LOGIN_POWER_ACTIONS_DISABLED").is_none();
     let wallpaper_path = env::var_os("OUTPOST_LOGIN_BACKGROUND")
         .filter(|path| std::path::Path::new(path).is_absolute())
@@ -140,11 +145,8 @@ fn build_ui(application: &Application) {
     identity.set_width_request(IDENTITY_WIDTH);
     identity.set_halign(Align::Center);
     identity.set_valign(Align::Center);
-    let mark: gtk::Widget = if lock_mode {
-        four_square_mark().upcast()
-    } else {
-        startup::waiting_logo(Rc::clone(&reduced_motion), &root).upcast()
-    };
+    let mark = startup::waiting_logo(Rc::clone(&reduced_motion), &root);
+    mark.set_widget_name("outpost-authentication-logo");
     mark.set_halign(Align::Center);
     identity.append(&mark);
     let name = Label::new(Some("OUTPOST"));
@@ -724,8 +726,9 @@ fn update_clock(time: &Label, date: &Label, twelve_hour: bool) {
     date.set_text(&value);
 }
 
-fn four_square_mark() -> Grid {
-    let grid = Grid::builder()
+#[cfg(test)]
+fn four_square_mark() -> gtk::Grid {
+    let grid = gtk::Grid::builder()
         .row_spacing(MARK_SPACING)
         .column_spacing(MARK_SPACING)
         .build();
@@ -1113,6 +1116,48 @@ mod tests {
                 "closing settings restores credential entry"
             );
         }
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires isolated GTK display"]
+    fn lock_screen_uses_animated_logo_and_keeps_password_focus() {
+        gtk::init().unwrap();
+        let app = Application::builder()
+            .application_id("org.resf.outpost.LockLogoTest")
+            .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(None::<&gtk::gio::Cancellable>).unwrap();
+        build_ui_for_mode(&app, true);
+        let window = app.windows().into_iter().next().unwrap();
+        fn find_logo(widget: &gtk::Widget) -> Option<gtk::Stack> {
+            if widget.widget_name() == "outpost-authentication-logo" {
+                return widget.clone().downcast().ok();
+            }
+            let mut child = widget.first_child();
+            while let Some(current) = child {
+                if let Some(logo) = find_logo(&current) {
+                    return Some(logo);
+                }
+                child = current.next_sibling();
+            }
+            None
+        }
+        let logo = find_logo(window.upcast_ref()).expect("lock uses the shared PNG sequence");
+        assert_eq!(logo.pages().n_items(), 4);
+        let started = std::time::Instant::now();
+        let mut frames = std::collections::BTreeSet::new();
+        let mut crossfaded = false;
+        while started.elapsed() < Duration::from_millis(5500) {
+            while glib::MainContext::default().iteration(false) {}
+            frames.insert(logo.visible_child_name().unwrap().to_string());
+            crossfaded |= logo.is_transition_running();
+            let focused = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
+            assert!(focused.ancestor(PasswordEntry::static_type()).is_some());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(frames.len() >= 2, "the lock logo must advance between PNGs");
+        assert!(crossfaded);
         window.close();
     }
 
