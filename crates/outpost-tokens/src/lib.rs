@@ -1148,6 +1148,7 @@ pub fn shell_stylesheet_for_accessibility(appearance: Appearance, high_contrast:
              .outpost-nav-row { color: #24302f; }\n\
              .outpost-segmented, .outpost-setting-row { border-color: rgba(36, 48, 47, 0.20); }\n\
              .outpost-segmented button { color: #1d2929; }\n\
+             .outpost-segmented button:hover { background: rgba(22, 47, 44, 0.055); }\n\
              .outpost-segmented button.active, .outpost-segmented button:checked { background: #d5d9d3; color: #172120; }\n\
              menubutton.outpost-setting-dropdown > button { background: rgba(22, 47, 44, 0.055); border-color: rgba(36, 48, 47, 0.20); color: #1d2929; }\n\
              menubutton.outpost-setting-dropdown > button:hover { background: #efd6ae; border-color: #c77c1e; }\n\

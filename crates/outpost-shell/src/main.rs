@@ -36,6 +36,7 @@ mod idle_settings;
 mod monitors;
 mod overview;
 mod panel_state;
+mod power_profiles;
 mod printers;
 mod rail_settings;
 mod rail_strip;
@@ -3745,7 +3746,10 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         for page in [&audio_page, &network_page, &power_page] {
             page.add_css_class("outpost-settings-status");
         }
+        let (profiles, refresh_profiles) = power_profiles::control();
+        power_page.append(&profiles);
         power_page.append(&idle_settings::power_settings());
+        power_page.connect_map(move |_| refresh_profiles());
     }
     let date_time_page = if system {
         date_time_settings_page()
@@ -5646,6 +5650,16 @@ fn date_labels() -> (String, String, String) {
         .unwrap_or_default();
     let time = format_rail_time(now.hour(), now.minute(), format);
     (weekday, date, time)
+}
+
+const MACHINE_POLICY_PATH: &str = "/etc/outpost/policy.conf";
+
+/// What the IT policy of the computer allows. Without a policy file everything is.
+fn capability_allowed(capability: outpost_platform::WorkspaceCapability) -> bool {
+    match outpost_platform::load_machine_policy(Path::new(MACHINE_POLICY_PATH), 0) {
+        Ok(policy) => policy.capability_allowed(capability),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn issue_command(command: &str) -> bool {
