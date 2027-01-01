@@ -1339,12 +1339,13 @@ pub fn shell_stylesheet_for_workspace(
         palette(theme, accent, appearance),
         colors,
     );
-    // Same focus token as compositor window borders; a soft halo stays inside
-    // the button, so adjacent targets and small rails are not clipped.
+    // Keep the Workspace accent, using a restrained flat tint instead of a halo.
+    // Hover is lighter than the active window and never changes its geometry.
     let focus = colors.focus.rgb_css();
     stylesheet.push_str(&format!(
-        ".outpost-rail button.outpost-running-window.window-focused, .outpost-rail button.outpost-running-window:hover {{ background: rgba({focus}, 0.20); box-shadow: inset 0 0 10px 2px rgba({focus}, 0.32); }}\n\
-         .outpost-rail button.outpost-running-window.window-focused:hover {{ background: rgba({focus}, 0.28); }}\n"
+        ".outpost-rail button.outpost-running-window:hover {{ background: rgba({focus}, 0.07); box-shadow: none; }}\n\
+         .outpost-rail button.outpost-running-window.window-focused {{ background: rgba({focus}, 0.12); box-shadow: none; }}\n\
+         .outpost-rail button.outpost-running-window.window-focused:hover {{ background: rgba({focus}, 0.16); }}\n"
     ));
     stylesheet
 }
@@ -1625,7 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn running_window_glow_matches_workspace_focus_border() {
+    fn running_window_highlight_uses_subtle_workspace_tint() {
         for appearance in [Appearance::Dark, Appearance::Light] {
             let tint = Some(WorkspaceTint(26, 135, 167));
             let colors = workspace_palette(Theme::default(), Accent::default(), appearance, tint);
@@ -1637,10 +1638,11 @@ mod tests {
                 tint,
             );
             assert!(css.contains(&format!(
-                "box-shadow: inset 0 0 10px 2px rgba({}, 0.32)",
+                "background: rgba({}, 0.12); box-shadow: none",
                 colors.focus.rgb_css()
             )));
             assert!(css.contains("button.outpost-running-window.window-focused"));
+            assert!(!css.contains("inset 0 0 10px 2px"));
         }
     }
 
