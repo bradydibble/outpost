@@ -112,7 +112,9 @@ impl State {
         if self.native_shell.child.is_some() {
             return Ok(());
         }
+        // An old request must not open its dialog from the new shell.
         let _ = fs::remove_file(outpost_tokens::runtime_path("outpost-workspace-create"));
+        let _ = fs::remove_file(outpost_tokens::runtime_path("outpost-power-dialog"));
         self.native_shell.child = Some(
             workspace_shell_command(
                 0,
@@ -147,6 +149,11 @@ impl State {
         );
         Ok(())
     }
+    pub fn power_key_dialog(&mut self) -> Result<(), String> {
+        self.present_native_overlay(false)?;
+        fs::write(outpost_tokens::runtime_path("outpost-power-dialog"), b"")
+            .map_err(|error| format!("Power and session dialog could not open: {error}"))
+    }
     pub fn open_native_settings(&mut self) -> Result<(), String> {
         self.open_native_settings_page("")
     }
@@ -159,8 +166,13 @@ impl State {
             page,
         )
         .map_err(|error| format!("Settings could not open: {error}"))?;
+        self.present_native_overlay(true)
+    }
+    // Both runtime-file requests share this tail. Each caller writes its own
+    // request file, in the order its stale-request handling requires.
+    fn present_native_overlay(&mut self, settings: bool) -> Result<(), String> {
         self.set_view_mode(ViewMode::Overview, Instant::now());
-        self.start_native_shell(true)?;
+        self.start_native_shell(settings)?;
         self.set_overview_hovered(None);
         self.output_dirty = true;
         self.full_output_damage = true;

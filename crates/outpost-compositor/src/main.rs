@@ -585,6 +585,38 @@ fn send_latest(state: &AtomicBool, order: &Mutex<()>, send: impl FnOnce(bool)) {
     send(state.load(Ordering::SeqCst));
 }
 
+// Without this logind powers the computer off at once. The lock ends with the
+// compositor, also after a crash: `cat` ends when the write end closes. The
+// write end and the helper live together, because logind blocks the power key
+// only while `cat` reads. In greeter mode nothing is held: the power key stays
+// with logind, so a short press powers the machine off at the login screen.
+// Nothing lets go of the lock on another console: logind ignores the lock of a
+// session that is not in front, so the key works there as before.
+struct PowerKeyInhibitor {
+    _write_end: UnixStream,
+    child: Child,
+}
+
+fn hold_power_key_inhibitor() -> io::Result<PowerKeyInhibitor> {
+    let (write_end, read_end) = UnixStream::pair()?;
+    let child = Command::new("systemd-inhibit")
+        .args([
+            "--what=handle-power-key",
+            "--who=Outpost",
+            "--why=Short press opens the Outpost power dialog",
+            "--mode=block",
+            "cat",
+        ])
+        .stdin(Stdio::from(OwnedFd::from(read_end)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(PowerKeyInhibitor {
+        _write_end: write_end,
+        child,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ScrollSpeed {
     Slow,
@@ -4283,6 +4315,9 @@ struct State {
     held_hardware_keys: hardware_keys::HeldKeys,
     hardware_notice_id: Option<u64>,
     shortcut_recording_until: Option<Instant>,
+    power_key_inhibitor: Option<PowerKeyInhibitor>,
+    power_key_inhibitor_retry_at: Option<Instant>,
+    power_key_inhibitor_next_check: Instant,
     native_shell: NativeShell,
     greeter_mode: bool,
     session_lock: Option<SessionLock>,
@@ -5213,6 +5248,41 @@ impl State {
                     "could not restore Workspace Shell; retrying"
                 ),
             }
+        }
+    }
+
+    /// Logind powers the computer off at the next press once the inhibitor is
+    /// gone, so the helper is watched and restarted like the Workspace shells.
+    /// Only `try_wait` runs here: a running child must never block the loop.
+    fn keep_power_key_inhibitor(&mut self, now: Instant) {
+        if self.greeter_mode || now < self.power_key_inhibitor_next_check {
+            return;
+        }
+        self.power_key_inhibitor_next_check = now + Duration::from_secs(1);
+        if let Some(inhibitor) = self.power_key_inhibitor.as_mut() {
+            match inhibitor.child.try_wait() {
+                Ok(None) => return,
+                Ok(Some(status)) => {
+                    tracing::warn!(
+                        %status,
+                        "the power key inhibitor was lost; logind handles the power key again"
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(?error, "could not inspect the power key inhibitor");
+                }
+            }
+            // The lock is gone either way; the dead helper and its write end
+            // must not linger.
+            self.power_key_inhibitor = None;
+        }
+        if !shell_retry_due(self.power_key_inhibitor_retry_at, now) {
+            return;
+        }
+        self.power_key_inhibitor_retry_at = Some(now + Duration::from_secs(30));
+        // A failed start was already reported once; it retries quietly.
+        if let Ok(inhibitor) = hold_power_key_inhibitor() {
+            self.power_key_inhibitor = Some(inhibitor);
         }
     }
 
@@ -10032,6 +10102,25 @@ impl State {
                         }
                         return smithay::input::keyboard::FilterResult::Intercept(());
                     }
+                    if key_state == smithay::backend::input::KeyState::Pressed
+                        && key.modified_sym().raw() == keysyms::KEY_XF86PowerOff
+                        && !modifiers.shift
+                        && !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.logo
+                        && !state.greeter_mode
+                    {
+                        // Holding the press back keeps its release from the
+                        // focused program, and a held key repeats silently.
+                        // While locked the key is held back but opens nothing.
+                        if state.held_hardware_keys.intercept(key_code.raw())
+                            && state.session_lock.is_none()
+                            && let Err(error) = state.power_key_dialog()
+                        {
+                            tracing::warn!(%error, "power key dialog failed");
+                        }
+                        return smithay::input::keyboard::FilterResult::Intercept(());
+                    }
                     if state.session_lock.is_some() {
                         return smithay::input::keyboard::FilterResult::Forward;
                     }
@@ -12587,6 +12676,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         held_hardware_keys: hardware_keys::HeldKeys::default(),
         hardware_notice_id: None,
         shortcut_recording_until: None,
+        power_key_inhibitor: (!greeter_mode)
+            .then(|| {
+                hold_power_key_inhibitor()
+                    .map_err(|error| {
+                        tracing::warn!(?error, "could not hold the power key inhibitor")
+                    })
+                    .ok()
+            })
+            .flatten(),
+        // The attempt above counts as a start, failed or not, so the first
+        // retry waits out the backoff.
+        power_key_inhibitor_retry_at: (!greeter_mode)
+            .then(|| Instant::now() + Duration::from_secs(30)),
+        power_key_inhibitor_next_check: Instant::now(),
         native_shell: NativeShell::default(),
         greeter_mode,
         session_lock: None,
@@ -12777,6 +12880,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.advance_session_lock();
         state.advance_native_shell();
         state.recover_workspace_shells(Instant::now());
+        state.keep_power_key_inhibitor(Instant::now());
         state.reload_machine_policy_if_needed(Instant::now());
         state.advance_hardware_keys();
         state.advance_wheel_animation();

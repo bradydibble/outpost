@@ -64,9 +64,19 @@ pub fn present(app: &Application) {
             workspace_creation::present_requested(&app);
         }
     });
+    let weak = window.downgrade();
+    monitor("outpost-power-dialog", move || {
+        if let Some(parent) = weak.upgrade() {
+            present_power(&parent);
+        }
+    });
     window.present();
     present_status(app);
     workspace_creation::present_requested(app);
+    // The power key can start this shell; its request is then older than the monitor.
+    if outpost_tokens::runtime_path("outpost-power-dialog").exists() {
+        present_power(&window);
+    }
     if env::var("OUTPOST_OPEN_SETTINGS").as_deref() == Ok("1") {
         present_settings(app);
     }
@@ -273,6 +283,7 @@ fn connect_command(
 }
 
 fn present_power(parent: &ApplicationWindow) {
+    let _ = fs::remove_file(outpost_tokens::runtime_path("outpost-power-dialog"));
     let Some(app) = parent.application() else {
         return;
     };
@@ -702,6 +713,14 @@ pub(crate) mod tests {
                 "v1 overview-action restart\n",
             ],
             "cancel and hover dispatch no actions"
+        );
+        // A short power press arrives as a compositor runtime-file request.
+        fs::write(outpost_tokens::runtime_path("outpost-power-dialog"), b"").unwrap();
+        settle();
+        assert!(window(&app, "Power and session").is_modal());
+        assert!(
+            !outpost_tokens::runtime_path("outpost-power-dialog").exists(),
+            "the request is one-shot and must be consumed"
         );
         for w in app.windows() {
             w.close();
