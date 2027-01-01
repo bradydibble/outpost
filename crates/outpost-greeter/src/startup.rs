@@ -160,6 +160,7 @@ fn animate(overlay: &Overlay, login: &Overlay, focus: &Entry, reduced: bool, exi
     let login = login.downgrade();
     let focus = focus.downgrade();
     let started = Cell::new(None);
+    let exported = Cell::new(0_u8);
     cover.add_tick_callback(move |cover, clock| {
         let start = started.get().unwrap_or_else(|| {
             let now = clock.frame_time();
@@ -172,30 +173,25 @@ fn animate(overlay: &Overlay, login: &Overlay, focus: &Entry, reduced: bool, exi
         } else {
             frame(elapsed, reduced)
         };
-        let sequence_time = if exiting {
-            (elapsed - 0.4).min(2.4)
-        } else {
-            elapsed
-        };
+        let sequence_time = if exiting { elapsed - 0.4 } else { elapsed };
         let index = sequence_index(sequence_time, reduced, count).to_string();
         if stack.visible_child_name().as_deref() != Some(index.as_str()) {
             stack.set_visible_child_name(&index);
         }
+        // Prepare branding-only frames before authentication. Never export the
+        // login form, credentials, or a desktop framebuffer across identities.
+        let frame_index = sequence_index(sequence_time, reduced, count);
+        if !exiting
+            && elapsed >= 0.4
+            && !stack.is_transition_running()
+            && exported.get() & (1 << frame_index) == 0
+            && publish_handoff_frame(cover, frame_index).is_ok()
+        {
+            exported.set(exported.get() | (1 << frame_index));
+        }
         center.set_opacity(logo_alpha);
         cover.set_opacity(cover_alpha);
-        let duration = if exiting {
-            outpost_tokens::LOGIN_HANDOFF_ANIMATION_MS as f64 / 1000.0
-        } else {
-            2.8
-        };
-        if elapsed >= duration {
-            if exiting {
-                // Retain the exact branding frame until the successor owns the display.
-                if let Err(error) = publish_handoff_frame(cover) {
-                    eprintln!("login branding frame unavailable: {error}");
-                }
-                return glib::ControlFlow::Break;
-            }
+        if !exiting && elapsed >= 2.8 {
             if let Some(login) = login.upgrade() {
                 login.set_sensitive(true);
             }
@@ -211,7 +207,7 @@ fn animate(overlay: &Overlay, login: &Overlay, focus: &Entry, reduced: bool, exi
     });
 }
 
-fn publish_handoff_frame(cover: &GtkBox) -> Result<(), Box<dyn std::error::Error>> {
+fn publish_handoff_frame(cover: &GtkBox, index: usize) -> Result<(), Box<dyn std::error::Error>> {
     // Snapshot only this branding widget. The login form and credentials are
     // siblings and can never be included in the transferred image.
     let snapshot = gtk::Snapshot::new();
@@ -227,7 +223,10 @@ fn publish_handoff_frame(cover: &GtkBox) -> Result<(), Box<dyn std::error::Error
     let texture = renderer.render_texture(snapshot.to_node().ok_or("empty branding frame")?, None);
     let bytes = texture.save_to_png_bytes();
     outpost_login_manager::handoff::dimensions(bytes.as_ref()).ok_or("branding frame too large")?;
-    let path = outpost_tokens::runtime_path(outpost_login_manager::handoff::SOURCE_NAME);
+    let path = outpost_login_manager::handoff::frame_path(
+        &outpost_tokens::runtime_path(outpost_login_manager::handoff::SOURCE_NAME),
+        index,
+    );
     let temporary = path.with_extension("new");
     std::fs::write(&temporary, bytes.as_ref())?;
     std::fs::rename(temporary, path)?;
@@ -239,7 +238,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sequence_visits_all_frames_before_reveal_and_holds_for_handoff() {
+    fn sequence_keeps_looping_during_slow_startup() {
         for (time, expected) in [
             (0.0, 0),
             (0.4, 0),
@@ -249,6 +248,10 @@ mod tests {
             (2.2, 3),
             (2.41, 0),
             (2.91, 1),
+            (8.91, 1),
+            (9.41, 2),
+            (9.91, 3),
+            (10.41, 0),
         ] {
             assert_eq!(sequence_index(time, false, 4), expected);
             assert_eq!(sequence_index(time, true, 4), 0);
@@ -487,20 +490,44 @@ mod native_tests {
         login.remove_overlay(&waiting);
         depart(&overlay, &login, &entry, false);
         let started = std::time::Instant::now();
-        while started.elapsed()
-            < Duration::from_millis(outpost_tokens::LOGIN_HANDOFF_ANIMATION_MS + 200)
-        {
+        let departure_cover = overlay.last_child().unwrap();
+        let departure_stack = departure_cover
+            .first_child()
+            .unwrap()
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Stack>()
+            .unwrap();
+        let mut later_frames = std::collections::BTreeSet::new();
+        while started.elapsed() < Duration::from_millis(6000) {
             while glib::MainContext::default().iteration(false) {}
             assert!(!login.is_sensitive());
+            if started.elapsed() > Duration::from_millis(3400) {
+                later_frames.insert(departure_stack.visible_child_name().unwrap().to_string());
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert_eq!(
+            later_frames.len(),
+            4,
+            "departure must keep looping after the first cycle"
+        );
         let cover = overlay.last_child().unwrap();
         assert_ne!(overlay.first_child(), overlay.last_child());
         assert_eq!(cover.opacity(), 1.0);
         assert!((cover.first_child().unwrap().opacity() - 0.8).abs() < 0.01);
         let path = outpost_tokens::runtime_path(outpost_login_manager::handoff::SOURCE_NAME);
-        let texture = custom_logo(&path).expect("final branding frame must be published");
-        assert_eq!((texture.width(), texture.height()), (800, 600));
+        let mut images = Vec::new();
+        for index in 0..4 {
+            let frame_path = outpost_login_manager::handoff::frame_path(&path, index);
+            let texture = custom_logo(&frame_path)
+                .unwrap_or_else(|| panic!("branding frame {index} prepared before authentication"));
+            assert_eq!((texture.width(), texture.height()), (800, 600));
+            images.push(std::fs::read(frame_path).unwrap());
+        }
+        for pair in images.windows(2) {
+            assert_ne!(pair[0], pair[1]);
+        }
         if let Some(capture) = env::var_os("OUTPOST_HANDOFF_CAPTURE") {
             std::fs::copy(&path, capture).unwrap();
         }

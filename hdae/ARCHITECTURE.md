@@ -35,12 +35,16 @@ narrow privileged children such as the Workspace network broker; they are not
 separate systemd services. No desktop process runs as root.
 
 Login branding uses the native greeter widget as its sole rendering source. After
-accepted authentication, OLM copies its bounded, owner-checked, branding-only PNG
-into a root-owned runtime file. OLM reserves a free VT for the authenticated
+accepted authentication, OLM copies up to four bounded, owner-checked, branding-only
+PNGs prepared before sign-in into root-owned runtime files. Authentication does
+not wait for an animation cycle or poll for missing artwork. OLM reserves a free VT for the authenticated
 session, sets graphics mode before activation, and activates the greeter's VT on
 return. Separate logind sessions cannot overlap on the same VT. The authenticated
 compositor primes its initial
-scanouts and existing fade overlay with that frame. OLM retains the seat-paused
+scanouts and existing fade overlay with those frames, crossfading continuously
+until the desktop is ready and then fading out without a minimum display time.
+Reduced-motion mode stays on the first frame. Temporary branding buffers are
+released after the fade. OLM retains the seat-paused
 greeter until a per-login readiness token acknowledges desktop presentation, with
 a ten-second bound. Login forms, credentials and Workspace pixels are not
 transferred across identities. Missing/corrupt artwork uses an opaque black cover.
@@ -116,6 +120,20 @@ button scaling at extreme density. Titles and focus never influence slot width. 
 Workspace framebuffer includes any occluding window, while rendering an
 isolated window would create a second application-preview path and additional
 work. Exact activation remains deterministic and inexpensive.
+
+Rail context menus use native GTK popovers and compositor-validated WindowIds.
+Show, minimize, maximize, restore and graceful close reuse the existing window
+operations. The owning unlocked Workspace alone may issue a window action.
+Kill restores/focuses the selected window, then uses a standard GTK MessageDialog
+with Cancel as the default. Same-client rail transients map through the existing
+Workspace modal path before shell/rail classification; they center on the focused
+application and remain inside its monitor. The dialog uses GTK theme colors rather
+than the transparent rail surface. Confirmation sends SIGKILL through a stable Linux pidfd: named
+Wayland peers supply SO_PEERPIDFD, while inherited socket connections resolve
+and recheck socket holders only within the owning Workspace's process tree.
+No application-name matching or caller-provided PID is used. Missing process
+identity, insufficient signal permissions, or an exited process fails closed;
+there is no fallback to killing the Workspace or disconnecting its windows.
 
 Normal window sizing is per application identity and per Workspace. A completed
 user resize stores logical width/height through the existing preferences file;

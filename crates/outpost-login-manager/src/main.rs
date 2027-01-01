@@ -68,9 +68,6 @@ mod linux {
     fn login_tty() -> &'static str {
         if headless_test() { "" } else { "tty1" }
     }
-    const GREETER_ACCEPTED_TRANSITION_DELAY: Duration = Duration::from_millis(
-        outpost_tokens::LOGIN_HANDOFF_ANIMATION_MS + outpost_tokens::LOGIN_HANDOFF_GRACE_MS,
-    );
     const DEFAULT_LOGIN_BACKGROUND_PATH: &str = "/usr/share/outpost/backgrounds/aurora-fold.png";
     const USER_LOGIN_BACKGROUND_DIRECTORY: &str = "/var/lib/outpost";
     const USER_LOGIN_BACKGROUND_PATH: &str = "/var/lib/outpost/login-background.user.png";
@@ -181,7 +178,9 @@ mod linux {
                 .unwrap_or_default()
                 .as_nanos()
         );
-        let _ = fs::remove_file(handoff::IMAGE);
+        for index in 0..4 {
+            let _ = fs::remove_file(handoff::frame_path(Path::new(handoff::IMAGE), index));
+        }
         let empty = SecretBytes::new(Vec::new()).map_err(io::Error::other)?;
         let mut greeter_backend =
             PamBackend::new(GREETER_PAM_SERVICE, login_tty(), "outpost-greeter")
@@ -194,7 +193,9 @@ mod linux {
             greeter_login.identity().uid,
             handoff::SOURCE_NAME
         ));
-        let _ = fs::remove_file(&branding_source);
+        for index in 0..4 {
+            let _ = fs::remove_file(handoff::frame_path(&branding_source, index));
+        }
         let socket = bind_socket(greeter_login.identity().uid, greeter_login.identity().gid)?;
         socket.set_nonblocking(true)?;
         let saved_presentation = load_user_login_presentation();
@@ -347,19 +348,17 @@ mod linux {
             "authentication-accepted",
             &format!("uid={} session={}", login.identity().uid, session.id),
         );
-        thread::sleep(GREETER_ACCEPTED_TRANSITION_DELAY);
-        // The GTK branding widget publishes its final, opaque frame atomically.
-        // Never capture the login form or a desktop framebuffer across identities.
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let branding = loop {
-            if let Ok(bytes) = handoff::read_image(&branding_source, greeter.uid) {
-                break handoff::publish(&bytes).is_ok();
+        // The greeter prepares branding while the sign-in form is displayed.
+        // Never hold authenticated session startup for an animation cycle.
+        let mut branding = false;
+        for index in 0..4 {
+            if let Ok(bytes) =
+                handoff::read_image(&handoff::frame_path(&branding_source, index), greeter.uid)
+            {
+                let published = handoff::publish_frame(&bytes, index).is_ok();
+                branding |= index == 0 && published;
             }
-            if std::time::Instant::now() >= deadline {
-                break false;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
+        }
         log_event(
             "branding-handoff",
             if branding {
@@ -603,7 +602,9 @@ mod linux {
         if let Some(greeter) = retained_greeter.take() {
             stop_greeter_worker(greeter)?;
         }
-        let _ = fs::remove_file(handoff::IMAGE);
+        for index in 0..4 {
+            let _ = fs::remove_file(handoff::frame_path(Path::new(handoff::IMAGE), index));
+        }
         drop(unlock_socket);
         remove_socket()?;
         if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {

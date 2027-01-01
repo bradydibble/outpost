@@ -1421,7 +1421,7 @@ impl State {
         out.size = logical;
         out.overview_wallpaper = wallpaper;
         out.overview_chrome = chrome;
-        out.session_transition_overlay = transition;
+        out.session_transition_overlays = vec![transition];
         out.overview_hover_overlay = None;
         out.overview_menu_state = None;
         out.workspace_close_confirmation_state = None;

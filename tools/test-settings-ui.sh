@@ -58,6 +58,7 @@ checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_stat
 checked_test rail_settings::tests::native_running_window_hover_commands_preserve_click_activation
 checked_test rail_settings::tests::native_running_window_focus_updates_without_replacing_buttons
 checked_test rail_settings::tests::native_rail_labels_fit_and_focus_preserves_positions
+checked_test window_menu::tests::native_menu_dispatches_exact_window_and_confirms_kill
 checked_test monitors::display_editor_round_trip
 checked_test monitors::native_display_page_review
 for variant in compact standard hidpi; do

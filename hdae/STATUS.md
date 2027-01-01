@@ -1,3 +1,59 @@
+# Login startup delay and looping branding
+
+Removed OLM's fixed 3.4-second post-authentication sleep and up-to-three-second
+artwork polling. The greeter prepares up to four branding-only PNGs before sign-in;
+OLM validates and transfers them without waiting for an animation cycle. The
+greeter departure animation now keeps looping, and the desktop's existing cover
+crossfades the transferred frames while shell startup is pending. Existing rail
+readiness triggers the desktop fade immediately; reduced motion remains static.
+Temporary full-output branding buffers are released after the fade.
+
+Verification: Rocky greeter unit tests (16), login-manager tests (44), native GTK
+splash regression (including all four distinct exported images and continued
+cycling after 3.4 seconds), focused compositor handoff/fade tests, and strict
+Clippy for greeter/login-manager/compositor passed. Live login timing and visual
+acceptance remain pending; this change has not been deployed to the demo VM.
+
+# Rail kill confirmation correction
+
+Replaced the rail-anchored confirmation popover with a stock GTK MessageDialog.
+The selected app is restored/focused first; same-client rail transients now use
+existing compositor modal handling before rail classification, centered over the
+app and clamped to its monitor. Cancel is the default; only explicit confirmation
+sends SIGKILL. The dialog keeps GTK theme colors and standard destructive styling.
+A transient whose app disappears is closed rather than classified as another rail.
+
+Verification: native GTK icon/label menu and modal confirmation test passed in
+an isolated Rocky/Weston display; native capture inspected. Three focused dialog/
+placement tests, all 36 token tests, and strict shell/compositor Clippy passed.
+The live VM desktop has not been redeployed with this correction or the preceding
+softer highlight change; live compositor visual acceptance remains pending.
+
+# Rail window context menus
+
+Owner requested right-click menus on running icons and labels, and explicitly
+specified SIGKILL for Kill. Implemented in the primary `./outpost` checkout on
+`fix/rail-stability-and-labels`. No push or live-VM deployment requested for this
+addition yet; the prior spacing fix was deployed and owner-verified.
+
+Native GTK popovers offer Show window, Minimize, Maximize, Restore size, Close
+window, and Kill application. Kill uses a separate confirmation popup with
+Cancel focused. Commands identify the exact WindowId and require the unlocked
+owning Workspace; stale windows and unsupported sizing return errors.
+Force termination pins actual Wayland peers with Linux pidfds. Named peers use
+SO_PEERPIDFD; inherited socket owners are resolved inside the Workspace process
+tree, pinned, and rechecked before SIGKILL. No app-name matching, arbitrary PID
+input, process-group kill, or Workspace termination fallback is used.
+
+Verification: Rocky compositor suite passed 331 tests (15 optional ignored),
+shell suite passed 86 (36 optional ignored), followed by the final four targeted
+process/authorization tests and native GTK menu/confirmation test. Strict
+compositor and shell Clippy passed. Native checks cover exact command dispatch,
+icons and labels, and cancel-versus-confirm kill. Process tests kill disposable
+fixtures and preserve a neighboring process; named-peer and stale-handle cases
+are covered. Physical sandbox-policy and live desktop interaction remain for
+owner validation; permission failures are reported without a fallback.
+
 # Per-Workspace normal window sizes
 
 Owner approved remembering normal dimensions per application and Workspace,

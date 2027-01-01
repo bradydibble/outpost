@@ -12,6 +12,7 @@ mod surface_input;
 #[cfg(test)]
 use smithay::desktop::WindowSurfaceType;
 mod touch;
+mod window_process;
 mod window_sizes;
 use desktop_gpu::{DesktopBackend, DesktopGpu};
 use outpost_platform::shortcuts::{
@@ -2992,7 +2993,9 @@ struct DirectOutput {
     workspace_close_confirmation_state: Option<WorkspaceCloseConfirmation>,
     zoom_notice: Option<MemoryRenderBuffer>,
     notification_toasts: Option<MemoryRenderBuffer>,
-    session_transition_overlay: MemoryRenderBuffer,
+    session_transition_overlays: Vec<MemoryRenderBuffer>,
+    session_animation_started: Instant,
+    session_animation_enabled: bool,
     sleep_transition_overlay: MemoryRenderBuffer,
 }
 
@@ -4136,19 +4139,39 @@ impl DirectOutput {
                 )
             })
             .transpose()?;
-        let session_transition = (session_fade_alpha > 0.0)
-            .then(|| {
-                MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    (0.0, 0.0),
-                    &self.session_transition_overlay,
-                    Some(session_fade_alpha),
-                    Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
-                    Some(self.size.to_logical(1)),
-                    Kind::Unspecified,
-                )
-            })
-            .transpose()?;
+        let mut session_transition = Vec::new();
+        if session_fade_alpha > 0.0 {
+            let seconds = if self.session_animation_enabled {
+                self.session_animation_started.elapsed().as_secs_f64()
+            } else {
+                0.0
+            };
+            let (current, next, mix) = outpost_login_manager::handoff::animation_frame(
+                seconds,
+                self.session_transition_overlays.len(),
+            );
+            // Render elements are front-to-back. Preserve the total cover
+            // opacity while crossfading, including during the desktop reveal.
+            let top = session_fade_alpha * mix;
+            let base = if top < 1.0 {
+                session_fade_alpha * (1.0 - mix) / (1.0 - top)
+            } else {
+                0.0
+            };
+            for (index, alpha) in [(next, top), (current, base)] {
+                if alpha > 0.0 {
+                    session_transition.push(MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        (0.0, 0.0),
+                        &self.session_transition_overlays[index],
+                        Some(alpha),
+                        Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
+                        Some(self.size.to_logical(1)),
+                        Kind::Unspecified,
+                    )?);
+                }
+            }
+        }
         {
             let views = transition_views.map_or_else(
                 || workspace_views(workspace_models, workspace_active, self.size, view_mode),
@@ -4263,9 +4286,7 @@ impl DirectOutput {
                 frame.clear(Color32F::BLACK, &damage)?;
                 draw_render_elements(&mut frame, 1.0, &saver_elements, &damage)?;
             }
-            if let Some(transition) = session_transition {
-                draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
-            }
+            draw_render_elements(&mut frame, self.scale, &session_transition, &damage)?;
             if let Some(transition) = sleep_transition {
                 draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
             }
@@ -6595,15 +6616,33 @@ impl State {
         parent: &WlSurface,
     ) -> Option<(usize, CoreRect)> {
         let record = self.record_for_surface(parent)?;
-        let SurfaceRole::Client(owner) = record.role else {
-            return None;
+        let model = &self.workspace_models[record.workspace];
+        let (owner, rail_dialog) = match record.role {
+            SurfaceRole::Client(owner) => (owner, false),
+            // Only the rail's own client may create a rail transient. Restore
+            // and focus the selected app before presenting the GTK dialog.
+            SurfaceRole::Rail
+                if surface
+                    .client()
+                    .zip(parent.client())
+                    .is_some_and(|(child, parent)| child.id() == parent.id()) =>
+            {
+                (model.focused()?, true)
+            }
+            _ => return None,
         };
-        let work_area = self.workspace_models[record.workspace].window_work(owner);
+        let work_area = model.window_work(owner);
         let (min, max) = with_states(surface, |states| {
             let cached = *states.cached_state.get::<SurfaceCachedState>().current();
             (cached.min_size, cached.max_size)
         });
-        let geometry = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+        let geometry = if rail_dialog {
+            let target = model.window_geometry(owner)?;
+            let size = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+            centered_fixed_geometry(target, (size.width, size.height), work_area)
+        } else {
+            parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h))
+        };
         Some((record.workspace, geometry))
     }
 
@@ -6697,37 +6736,6 @@ impl State {
         if shell_workspace.is_some() && title.is_none() {
             return;
         }
-        if let Some(workspace) = shell_workspace {
-            self.surfaces[record_index].workspace = workspace;
-            let empty = title
-                .as_deref()
-                .is_some_and(|title| title.starts_with("Outpost Empty Workspace"));
-            self.surfaces[record_index].role = if empty {
-                SurfaceRole::Empty
-            } else {
-                SurfaceRole::Rail
-            };
-            let size = if empty {
-                let work_area = self.workspace_models[workspace].work_area();
-                (work_area.width, work_area.height)
-            } else {
-                let rail = self.workspace_models[workspace].rail_geometry();
-                (rail.width, rail.height)
-            };
-            surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Activated);
-                state.size = Some(size.into());
-            });
-            surface.send_configure();
-            tracing::info!(
-                workspace = workspace + 1,
-                empty,
-                "mapped native GTK shell surface"
-            );
-            self.damage_workspace(workspace, true);
-            return;
-        }
-
         if let Some((workspace, geometry)) = parent
             .as_ref()
             .and_then(|parent| self.parented_dialog_geometry(surface.wl_surface(), parent))
@@ -6759,6 +6767,43 @@ impl State {
             // own surface damage. Force the transition into both scanouts on
             // its first frame so pointer motion is not needed to complete it.
             self.full_output_damage = true;
+            return;
+        }
+
+        if let Some(workspace) = shell_workspace {
+            // A transient whose target vanished must never become a second
+            // rail (for example, if an app exits while confirmation opens).
+            if parent.is_some() {
+                surface.send_close();
+                return;
+            }
+            self.surfaces[record_index].workspace = workspace;
+            let empty = title
+                .as_deref()
+                .is_some_and(|title| title.starts_with("Outpost Empty Workspace"));
+            self.surfaces[record_index].role = if empty {
+                SurfaceRole::Empty
+            } else {
+                SurfaceRole::Rail
+            };
+            let size = if empty {
+                let work_area = self.workspace_models[workspace].work_area();
+                (work_area.width, work_area.height)
+            } else {
+                let rail = self.workspace_models[workspace].rail_geometry();
+                (rail.width, rail.height)
+            };
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Activated);
+                state.size = Some(size.into());
+            });
+            surface.send_configure();
+            tracing::info!(
+                workspace = workspace + 1,
+                empty,
+                "mapped native GTK shell surface"
+            );
+            self.damage_workspace(workspace, true);
             return;
         }
 
@@ -7763,6 +7808,69 @@ impl State {
                 }
                 Ok(())
             }
+            ["v1", "window-action", workspace, window, action] => {
+                let workspace = parse_workspace(workspace, self.workspace_models.len())
+                    .filter(|index| self.workspace_active[*index])
+                    .ok_or("That Workspace is not available.")?;
+                if !window_process::authorized(
+                    requesting_workspace,
+                    workspace,
+                    self.session_lock.is_some(),
+                ) {
+                    return Err("Window actions require the unlocked owning Workspace.".into());
+                }
+                let window = window
+                    .parse::<u64>()
+                    .map(WindowId)
+                    .map_err(|_| "That window is not available.")?;
+                let surface = self
+                    .surfaces
+                    .iter()
+                    .find(|record| {
+                        record.workspace == workspace && record.role == SurfaceRole::Client(window)
+                    })
+                    .map(|record| record.toplevel.clone())
+                    .ok_or("That window is not available.")?;
+                match *action {
+                    "show" => self.activate_window(workspace, window)?,
+                    "minimize" => self.minimize_window(&surface),
+                    "close" => surface.send_close(),
+                    "kill" => {
+                        let client = surface
+                            .wl_surface()
+                            .client()
+                            .ok_or("That application has exited.")?;
+                        let data = client
+                            .get_data::<WaylandClientState>()
+                            .ok_or("Process tracking is unavailable.")?;
+                        let supervisor = self.workspace_supervisors[workspace]
+                            .as_ref()
+                            .ok_or("That Workspace is no longer running.")?;
+                        data.process
+                            .kill(supervisor.id())
+                            .map_err(|error| format!("Could not kill application: {error}"))?;
+                    }
+                    "maximize" | "restore" => {
+                        if self.workspace_models[workspace].layout_mode() != LayoutMode::Floating {
+                            return Err("Window sizing is managed by the tiled layout.".into());
+                        }
+                        if exact_toplevel_size(surface.wl_surface()).is_some() {
+                            return Err("This window has a fixed size.".into());
+                        }
+                        self.activate_window(workspace, window)?;
+                        self.set_requested_floating_placement(
+                            &surface,
+                            if *action == "maximize" {
+                                FloatingPlacement::Maximized
+                            } else {
+                                FloatingPlacement::Normal
+                            },
+                        );
+                    }
+                    _ => return Err("That window action is not available.".into()),
+                }
+                Ok(())
+            }
             ["v1", "activate-window", workspace, window] => {
                 let workspace = parse_workspace(workspace, self.workspace_models.len())
                     .ok_or_else(|| "That Workspace is not available.".to_owned())?;
@@ -7922,6 +8030,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -7972,6 +8081,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8003,6 +8113,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8030,6 +8141,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8067,6 +8179,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8100,6 +8213,7 @@ impl State {
         let client = self.display_handle.insert_client(
             server_stream,
             Arc::new(WaylandClientState {
+                process: window_process::Target::inherited(&client_stream),
                 compositor_state: CompositorClientState::default(),
                 disconnected_clients: self.disconnected_clients.clone(),
             }),
@@ -8255,6 +8369,10 @@ impl State {
         self.prune_dead_surfaces();
         let now = Instant::now();
         if self.session_fade_pending {
+            if !self.preferences.reduced_motion && self.output.session_transition_overlays.len() > 1
+            {
+                self.output_dirty = true;
+            }
             let rails_ready = self
                 .workspace_active
                 .iter()
@@ -8373,7 +8491,9 @@ impl State {
                 .max(workspace_render_started.elapsed().as_micros() as u64);
             self.metrics.workspace_frames[index] += 1;
         }
-        let full_output_damage = self.full_output_damage;
+        let full_output_damage = self.full_output_damage
+            || self.session_fade_pending
+            || self.session_fade_started.is_some();
         let mut output_damage = output_damage(
             &self.workspace_models,
             &self.workspace_active,
@@ -8466,6 +8586,7 @@ impl State {
                 })
                 .collect();
             self.output.privacy = self.session_lock.is_some() || self.greeter_mode;
+            self.output.session_animation_enabled = !self.preferences.reduced_motion;
             self.output.render(
                 &mut self.renderer,
                 &self.workspace_buffers,
@@ -8665,8 +8786,9 @@ impl State {
         }) {
             self.output_dirty = true;
             self.full_output_damage = true;
-        } else {
-            self.session_fade_started = None;
+        } else if self.session_fade_started.take().is_some() {
+            // Full-output branding textures are only needed during startup.
+            self.output.session_transition_overlays.clear();
         }
         if let Some(preview) = self.snap_preview
             && !self.preferences.reduced_motion
@@ -11749,6 +11871,7 @@ fn scaled_axis_value(
 }
 
 struct WaylandClientState {
+    process: window_process::Target,
     compositor_state: CompositorClientState,
     disconnected_clients: Arc<Mutex<Vec<ClientId>>>,
 }
@@ -12478,9 +12601,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!("rejected unattributed named-socket Wayland client");
                 return;
             };
+            let process = window_process::Target::peer(&stream, pid);
             match state.display_handle.insert_client(
                 stream,
                 Arc::new(WaylandClientState {
+                    process,
                     compositor_state: CompositorClientState::default(),
                     disconnected_clients: disconnected_clients.clone(),
                 }),
@@ -13819,7 +13944,7 @@ fn try_card(
         vec![0; pitch * height as usize],
         vec![0; pitch * height as usize],
     ];
-    let handoff_surface = load_login_handoff(output_size);
+    let handoff_surface = load_login_handoff(output_size, 0);
     if let Some(surface) = handoff_surface.as_ref() {
         surface.flush();
         surface.with_data(|data| {
@@ -13906,22 +14031,37 @@ fn try_card(
             workspace_close_confirmation_state: None,
             zoom_notice: None,
             notification_toasts: None,
-            session_transition_overlay: if let Some(mut surface) = handoff_surface {
-                surface.flush();
-                let data = surface.data()?;
-                MemoryRenderBuffer::from_slice(
-                    &data,
-                    Fourcc::Argb8888,
-                    (output_size.w, output_size.h),
-                    1,
-                    Transform::Normal,
-                    Some(vec![Rectangle::from_size(
-                        (output_size.w, output_size.h).into(),
-                    )]),
-                )
-            } else {
-                create_session_transition_overlay(output_size)?
+            session_transition_overlays: {
+                let mut buffers = Vec::new();
+                for index in 0..4 {
+                    let surface = if index == 0 {
+                        handoff_surface.clone()
+                    } else {
+                        load_login_handoff(output_size, index)
+                    };
+                    let Some(surface) = surface else { break };
+                    surface.flush();
+                    // clone the surface data, without needing exclusive Cairo ownership.
+                    let mut pixels = Vec::new();
+                    surface.with_data(|data| pixels.extend_from_slice(data))?;
+                    buffers.push(MemoryRenderBuffer::from_slice(
+                        &pixels,
+                        Fourcc::Argb8888,
+                        (output_size.w, output_size.h),
+                        1,
+                        Transform::Normal,
+                        Some(vec![Rectangle::from_size(
+                            (output_size.w, output_size.h).into(),
+                        )]),
+                    ));
+                }
+                if buffers.is_empty() {
+                    buffers.push(create_session_transition_overlay(output_size)?);
+                }
+                buffers
             },
+            session_animation_started: Instant::now(),
+            session_animation_enabled: true,
             sleep_transition_overlay: MemoryRenderBuffer::from_slice(
                 &[0, 0, 0, 255],
                 Fourcc::Argb8888,
@@ -13996,7 +14136,7 @@ fn create_overview_chrome(
     ))
 }
 
-fn load_login_handoff(size: Size<i32, Physical>) -> Option<cairo::ImageSurface> {
+fn load_login_handoff(size: Size<i32, Physical>, index: usize) -> Option<cairo::ImageSurface> {
     use outpost_login_manager::handoff;
     if env::var(handoff::TOKEN_ENV)
         .ok()
@@ -14006,7 +14146,8 @@ fn load_login_handoff(size: Size<i32, Physical>) -> Option<cairo::ImageSurface> 
     {
         return None;
     }
-    let bytes = handoff::read_image(Path::new(handoff::IMAGE), 0).ok()?;
+    let bytes =
+        handoff::read_image(&handoff::frame_path(Path::new(handoff::IMAGE), index), 0).ok()?;
     let image = cairo::ImageSurface::create_from_png(&mut std::io::Cursor::new(bytes)).ok()?;
     compose_handoff_image(&image, size).ok()
 }
@@ -20822,6 +20963,23 @@ mod tests {
             assert_eq!(dialog.x - work_area.x, work_area.right() - dialog.right());
             assert_eq!(dialog.y - work_area.y, work_area.bottom() - dialog.bottom());
         }
+    }
+
+    #[test]
+    fn rail_confirmation_centers_on_selected_window_and_fits_its_monitor() {
+        let work = CoreRect::new(1280, 0, 1280, 740);
+        let selected = CoreRect::new(1400, 100, 800, 500);
+        let size = parented_dialog_rect(work, (360, 180), (360, 180));
+        assert_eq!(
+            centered_fixed_geometry(selected, (size.width, size.height), work),
+            CoreRect::new(1620, 260, 360, 180)
+        );
+        let edge = centered_fixed_geometry(
+            CoreRect::new(2460, 640, 100, 100),
+            (size.width, size.height),
+            work,
+        );
+        assert_eq!(edge, CoreRect::new(2200, 560, 360, 180));
     }
 
     #[test]

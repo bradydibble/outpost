@@ -45,6 +45,7 @@ mod system_settings;
 mod system_status;
 mod ui;
 mod wifi;
+mod window_menu;
 mod wired;
 mod workflows;
 mod workspace_creation;
@@ -925,6 +926,7 @@ fn update_running_windows(
                 issue_command(&format!("v1 preview-window {workspace} none\n"));
             });
 
+            window_menu::attach(&button, workspace, id);
             container.append(&button);
             button
         };
