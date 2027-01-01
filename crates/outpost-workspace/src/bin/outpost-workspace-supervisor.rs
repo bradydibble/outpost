@@ -1104,7 +1104,12 @@ fn application_command(
         ApplicationLaunch::Browser => {
             let profile = firefox_profile(workspace, private_runtime, launch_sequence);
             let mut command = Command::new("firefox");
-            command.args(["--profile", &profile, "--new-window", "about:blank"]);
+            command.args([
+                "--profile",
+                &profile,
+                "--new-window",
+                "https://outpost-desktop.org",
+            ]);
             if private_runtime {
                 command.arg("--no-remote");
             } else if start_browser_instance {
@@ -1546,6 +1551,35 @@ Recommended applications:\n\
         assert_eq!(
             Path::new(&private_profile),
             runtime.join("outpost-firefox-workspace-3-8")
+        );
+    }
+
+    #[test]
+    fn browser_launcher_opens_outpost_without_changing_explicit_destinations() {
+        for private in [false, true] {
+            for first_instance in [false, true] {
+                let command = application_command(
+                    1,
+                    private,
+                    ApplicationLaunch::Browser,
+                    1,
+                    first_instance,
+                    None,
+                );
+                assert!(
+                    command
+                        .get_args()
+                        .any(|arg| arg == "https://outpost-desktop.org")
+                );
+                assert!(!command.get_args().any(|arg| arg == "about:blank"));
+            }
+        }
+        let command = path_command_for(PathApplication::Browser, Path::new("/tmp/example.html"));
+        assert!(command.get_args().any(|arg| arg == "/tmp/example.html"));
+        assert!(
+            !command
+                .get_args()
+                .any(|arg| arg == "https://outpost-desktop.org")
         );
     }
 
