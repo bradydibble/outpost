@@ -33,8 +33,10 @@ const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 
 const PAM_TTY: c_int = 3;
+const PAM_CONV: c_int = 5;
 const PAM_ESTABLISH_CRED: c_int = 0x0002;
 const PAM_DELETE_CRED: c_int = 0x0004;
+const PAM_CHANGE_AUTHTOK: c_int = 0x0020;
 const PAM_SILENT: c_int = 0x8000;
 
 #[repr(C)]
@@ -78,6 +80,7 @@ unsafe extern "C" {
     fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
     fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_acct_mgmt(pamh: *mut PamHandle, flags: c_int) -> c_int;
+    fn pam_chauthtok(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_setcred(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_open_session(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_close_session(pamh: *mut PamHandle, flags: c_int) -> c_int;
@@ -161,12 +164,29 @@ pub fn clear_exec_context() -> io::Result<()> {
     }
 }
 
-struct Credentials {
+/// Answers the questions of a password change. The bytes are a secret and are
+/// zeroed when dropped.
+pub type Prompter = Box<dyn FnMut(&str) -> io::Result<SecretBytes>>;
+
+/// Receives PAM information and error text as PAM reports it.
+pub type MessageSink = Box<dyn FnMut(bool, &str)>;
+
+struct Conversation {
     username: CString,
     password: Vec<u8>,
+    // Only the change of an expired password asks the person. A question before
+    // that would tell a stranger that the account exists.
+    changing_password: bool,
+    prompter: Option<Prompter>,
+    message_sink: Option<MessageSink>,
+    // pam_authenticate's text is held until its status is known so an
+    // unknown account is never confirmed by module text; later phases
+    // report each message at once.
+    hold_messages: bool,
+    messages: Vec<(bool, String)>,
 }
 
-impl Drop for Credentials {
+impl Drop for Conversation {
     fn drop(&mut self) {
         self.password.fill(0);
         std::hint::black_box(&self.password);
@@ -179,6 +199,8 @@ pub struct PamBackend {
     desktop: String,
     selinux: SelinuxTransition,
     session_environment: BTreeMap<String, String>,
+    prompter: Option<Prompter>,
+    message_sink: Option<MessageSink>,
 }
 
 impl PamBackend {
@@ -189,6 +211,8 @@ impl PamBackend {
             desktop: desktop.to_owned(),
             selinux: SelinuxTransition::default(),
             session_environment: BTreeMap::new(),
+            prompter: None,
+            message_sink: None,
         })
     }
 
@@ -203,6 +227,16 @@ impl PamBackend {
         value: impl Into<String>,
     ) -> Self {
         self.session_environment.insert(name.into(), value.into());
+        self
+    }
+
+    pub fn with_prompter(mut self, prompter: Prompter) -> Self {
+        self.prompter = Some(prompter);
+        self
+    }
+
+    pub fn with_message_sink(mut self, sink: MessageSink) -> Self {
+        self.message_sink = Some(sink);
         self
     }
 }
@@ -222,31 +256,34 @@ impl AuthenticationBackend for PamBackend {
         username: &str,
         password: &SecretBytes,
     ) -> Result<Self::Login, AuthenticationError> {
-        let mut credentials = Credentials {
+        let mut conversation = Conversation {
             username: CString::new(username).map_err(|_| AuthenticationError::Denied)?,
             password: CString::new(password.expose())
                 .map_err(|_| AuthenticationError::Denied)?
-                .into_bytes_with_nul(),
+                .into_bytes(),
+            changing_password: false,
+            prompter: self.prompter.take(),
+            message_sink: self.message_sink.take(),
+            hold_messages: true,
+            messages: Vec::new(),
         };
-        let conversation = PamConversation {
+        // PAM reaches the conversation through this pointer, so no reference to
+        // it may live across a PAM call.
+        let name = conversation.username.as_ptr();
+        let conversation = &raw mut conversation;
+        let pam_conversation = PamConversation {
             conv: Some(converse),
-            appdata_ptr: (&mut credentials as *mut Credentials).cast(),
+            appdata_ptr: conversation.cast(),
         };
         let mut handle = ptr::null_mut();
         // SAFETY: all pointers remain valid for the synchronous pam_start call.
-        let status = unsafe {
-            pam_start(
-                self.service.as_ptr(),
-                credentials.username.as_ptr(),
-                &conversation,
-                &mut handle,
-            )
-        };
+        let status =
+            unsafe { pam_start(self.service.as_ptr(), name, &pam_conversation, &mut handle) };
         if status != PAM_SUCCESS || handle.is_null() {
             return Err(map_status(status));
         }
 
-        let result = self.finish_authentication(handle, username);
+        let result = self.finish_authentication(handle, username, conversation);
         if result.is_err() {
             // SAFETY: pam_start returned this live handle and no owner escaped.
             unsafe { pam_end(handle, status) };
@@ -260,13 +297,38 @@ impl PamBackend {
         &self,
         handle: *mut PamHandle,
         username: &str,
+        conversation: *mut Conversation,
     ) -> Result<PamLogin, AuthenticationError> {
         // SAFETY: handle is a live libpam handle owned by this function.
         check(unsafe { pam_set_item(handle, PAM_TTY, self.tty.as_ptr().cast()) })?;
         // SAFETY: PAM calls are serialized on this owned handle.
-        check(unsafe { pam_authenticate(handle, PAM_SILENT) })?;
+        let status = unsafe { pam_authenticate(handle, 0) };
+        // A message before the right password, such as the one about a locked
+        // account, would tell a stranger that the account exists.
+        check(status)?;
+        {
+            // SAFETY: the pointer is live, and no PAM call runs in this block.
+            let conversation = unsafe { &mut *conversation };
+            for (error, text) in mem::take(&mut conversation.messages) {
+                if let Some(sink) = conversation.message_sink.as_mut() {
+                    sink(error, &text);
+                }
+            }
+            conversation.hold_messages = false;
+        }
         // SAFETY: PAM calls are serialized on this owned handle.
-        check(unsafe { pam_acct_mgmt(handle, PAM_SILENT) })?;
+        let status = unsafe { pam_acct_mgmt(handle, 0) };
+        if status == PAM_NEW_AUTHTOK_REQD {
+            // The modules ask for the current password again and then for the new
+            // one. An application cannot hand them the first password: libpam
+            // reserves the PAM_OLDAUTHTOK item for modules.
+            // SAFETY: the pointer is live, and no PAM call runs now.
+            unsafe { (*conversation).changing_password = true };
+            // SAFETY: PAM calls are serialized on this owned handle.
+            check(unsafe { pam_chauthtok(handle, PAM_CHANGE_AUTHTOK) })?;
+        } else {
+            check(status)?;
+        }
 
         let mut environment = vec![
             "XDG_SESSION_TYPE=wayland".to_owned(),
@@ -286,6 +348,15 @@ impl PamBackend {
         }
 
         let identity = lookup_identity(username)?;
+
+        // The handle outlives the conversation of this login. Modules that speak
+        // while the session opens or closes get a refusal in its place.
+        let ended = PamConversation {
+            conv: Some(converse),
+            appdata_ptr: ptr::null_mut(),
+        };
+        // SAFETY: libpam copies the conversation before returning.
+        check(unsafe { pam_set_item(handle, PAM_CONV, (&raw const ended).cast()) })?;
 
         Ok(PamLogin {
             handle,
@@ -362,6 +433,36 @@ impl Drop for PamLogin {
     }
 }
 
+/// Pure per-message decision so conversation routing is testable without libpam.
+fn respond(
+    conversation: &mut Conversation,
+    style: c_int,
+    text: &str,
+) -> Result<Option<SecretBytes>, ()> {
+    match style {
+        PAM_PROMPT_ECHO_OFF | PAM_PROMPT_ECHO_ON if conversation.changing_password => {
+            let prompter = conversation.prompter.as_mut().ok_or(())?;
+            prompter(text).map(Some).map_err(|_| ())
+        }
+        PAM_PROMPT_ECHO_OFF => SecretBytes::new(conversation.password.clone())
+            .map(Some)
+            .map_err(|_| ()),
+        PAM_PROMPT_ECHO_ON => SecretBytes::new(conversation.username.as_bytes().to_vec())
+            .map(Some)
+            .map_err(|_| ()),
+        PAM_ERROR_MSG | PAM_TEXT_INFO => {
+            let error = style == PAM_ERROR_MSG;
+            if conversation.hold_messages {
+                conversation.messages.push((error, text.to_owned()));
+            } else if let Some(sink) = conversation.message_sink.as_mut() {
+                sink(error, text);
+            }
+            Ok(None)
+        }
+        _ => Err(()),
+    }
+}
+
 unsafe extern "C" fn converse(
     message_count: c_int,
     messages: *mut *const PamMessage,
@@ -380,8 +481,8 @@ unsafe extern "C" fn converse(
     if responses.is_null() {
         return PAM_CONV_ERR;
     }
-    // SAFETY: the callback appdata is the live Credentials value from authenticate.
-    let credentials = unsafe { &*(appdata.cast::<Credentials>()) };
+    // SAFETY: the callback appdata is the live Conversation value from authenticate.
+    let conversation = unsafe { &mut *(appdata.cast::<Conversation>()) };
 
     for (index, message) in messages.iter().enumerate() {
         if message.is_null() {
@@ -391,26 +492,46 @@ unsafe extern "C" fn converse(
         }
         // SAFETY: non-null message pointers are provided by libpam for this call.
         let style = unsafe { (**message).msg_style };
-        let answer = match style {
-            PAM_PROMPT_ECHO_OFF => Some(credentials.password.as_ptr().cast()),
-            PAM_PROMPT_ECHO_ON => Some(credentials.username.as_ptr()),
-            PAM_ERROR_MSG | PAM_TEXT_INFO => None,
-            _ => {
-                // SAFETY: response allocations created so far are owned here.
-                unsafe { free_responses(responses, count) };
-                return PAM_CONV_ERR;
-            }
+        // SAFETY: libpam supplies a NUL-terminated message string, if any.
+        let text = if unsafe { (**message).msg }.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr((**message).msg) }
+                .to_string_lossy()
+                .into_owned()
         };
-        if let Some(answer) = answer {
-            // SAFETY: answer is a valid NUL-terminated CString.
-            let duplicate = unsafe { libc::strdup(answer) };
-            if duplicate.is_null() {
+        match respond(conversation, style, &text) {
+            Ok(Some(answer)) => {
+                let bytes = answer.expose();
+                // A prompter may return bytes with interior NULs; PAM cannot
+                // carry those, so fail closed instead of truncating.
+                if bytes.contains(&0) {
+                    // SAFETY: response allocations created so far are owned here.
+                    unsafe { free_responses(responses, count) };
+                    return PAM_CONV_ERR;
+                }
+                // SAFETY: calloc returns len+1 zeroed bytes, checked for null
+                // below; the copy fills them and the last byte stays the NUL
+                // that libpam frees.
+                let duplicate = unsafe { libc::calloc(bytes.len() + 1, 1) }.cast::<c_char>();
+                if duplicate.is_null() {
+                    // SAFETY: response allocations created so far are owned here.
+                    unsafe { free_responses(responses, count) };
+                    return PAM_CONV_ERR;
+                }
+                // SAFETY: duplicate has bytes.len()+1 writable bytes.
+                unsafe {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), duplicate.cast::<u8>(), bytes.len());
+                }
+                // SAFETY: responses has `count` initialized elements.
+                unsafe { (*responses.add(index)).resp = duplicate };
+            }
+            Ok(None) => {}
+            Err(()) => {
                 // SAFETY: response allocations created so far are owned here.
                 unsafe { free_responses(responses, count) };
                 return PAM_CONV_ERR;
             }
-            // SAFETY: responses has `count` initialized elements.
-            unsafe { (*responses.add(index)).resp = duplicate };
         }
     }
     // SAFETY: libpam owns and frees the returned response array after the callback.
@@ -423,7 +544,7 @@ unsafe fn free_responses(responses: *mut PamResponse, count: usize) {
         // SAFETY: caller guarantees `responses` has `count` elements.
         let response = unsafe { (*responses.add(index)).resp };
         if !response.is_null() {
-            // SAFETY: each response was allocated by strdup.
+            // SAFETY: each response was allocated by calloc above.
             unsafe { libc::free(response.cast()) };
         }
     }
@@ -515,4 +636,139 @@ fn pam_environment(handle: *mut PamHandle) -> BTreeMap<String, String> {
     // SAFETY: pam_getenvlist documents caller ownership via free.
     unsafe { libc::free(values.cast()) };
     environment
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+    /// Questions observed by a test.
+    type AskedLog = Rc<RefCell<Vec<String>>>;
+    /// Messages observed by a test: (error flag, text).
+    type ReportedLog = Rc<RefCell<Vec<(bool, String)>>>;
+
+    fn conversation_with(answers: Vec<Vec<u8>>) -> (Conversation, AskedLog, ReportedLog) {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let mut remaining = VecDeque::from(answers);
+        let prompter: Prompter = {
+            let asked = Rc::clone(&asked);
+            Box::new(move |question| {
+                asked.borrow_mut().push(question.to_owned());
+                let answer = remaining
+                    .pop_front()
+                    .ok_or_else(|| io::Error::other("no answer"))?;
+                SecretBytes::new(answer).map_err(|_| io::Error::other("test answer too long"))
+            })
+        };
+        let sink: MessageSink = {
+            let reported = Rc::clone(&reported);
+            Box::new(move |error, text| {
+                reported.borrow_mut().push((error, text.to_owned()));
+            })
+        };
+        (
+            Conversation {
+                username: CString::new("alice").unwrap(),
+                password: b"secret".to_vec(),
+                changing_password: false,
+                prompter: Some(prompter),
+                message_sink: Some(sink),
+                hold_messages: false,
+                messages: Vec::new(),
+            },
+            asked,
+            reported,
+        )
+    }
+
+    fn answer(conversation: &mut Conversation, style: c_int, question: &str) -> Vec<u8> {
+        respond(conversation, style, question)
+            .unwrap()
+            .unwrap()
+            .expose()
+            .to_vec()
+    }
+
+    #[test]
+    fn only_a_password_change_asks_the_person() {
+        let (mut conversation, asked, _) =
+            conversation_with(vec![b"secret".to_vec(), b"renewed".to_vec()]);
+        for question in ["Password:", "PIN:"] {
+            assert_eq!(
+                answer(&mut conversation, PAM_PROMPT_ECHO_OFF, question),
+                b"secret"
+            );
+        }
+        assert_eq!(
+            answer(&mut conversation, PAM_PROMPT_ECHO_ON, "login:"),
+            b"alice"
+        );
+        assert!(asked.borrow().is_empty());
+
+        conversation.changing_password = true;
+        assert_eq!(
+            answer(&mut conversation, PAM_PROMPT_ECHO_OFF, "Current password:"),
+            b"secret"
+        );
+        assert_eq!(
+            answer(&mut conversation, PAM_PROMPT_ECHO_OFF, "New password:"),
+            b"renewed"
+        );
+        assert_eq!(*asked.borrow(), ["Current password:", "New password:"]);
+    }
+
+    #[test]
+    fn message_styles_reach_the_sink_or_the_held_buffer() {
+        let (mut conversation, _, reported) = conversation_with(Vec::new());
+        assert!(
+            respond(&mut conversation, PAM_ERROR_MSG, "locked out")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            respond(&mut conversation, PAM_TEXT_INFO, "welcome")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            *reported.borrow(),
+            vec![
+                (true, "locked out".to_owned()),
+                (false, "welcome".to_owned())
+            ]
+        );
+        conversation.hold_messages = true;
+        assert!(
+            respond(&mut conversation, PAM_ERROR_MSG, "held back")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(conversation.messages, vec![(true, "held back".to_owned())]);
+    }
+
+    #[test]
+    fn prompter_errors_and_unknown_styles_fail_closed() {
+        let (mut conversation, _, _) = conversation_with(Vec::new());
+        conversation.changing_password = true;
+        assert!(respond(&mut conversation, PAM_PROMPT_ECHO_OFF, "New password:").is_err());
+        assert!(respond(&mut conversation, 99, "odd").is_err());
+        conversation.prompter = None;
+        assert!(respond(&mut conversation, PAM_PROMPT_ECHO_OFF, "New password:").is_err());
+    }
+
+    #[test]
+    fn an_ended_conversation_refuses_every_message() {
+        let message = PamMessage {
+            msg_style: PAM_TEXT_INFO,
+            msg: c"Last login".as_ptr(),
+        };
+        let mut messages = [&raw const message];
+        let mut responses = ptr::null_mut();
+        // SAFETY: the message outlives the call and a null conversation is allowed.
+        let status = unsafe { converse(1, messages.as_mut_ptr(), &mut responses, ptr::null_mut()) };
+        assert_eq!(status, PAM_CONV_ERR);
+        assert!(responses.is_null());
+    }
 }

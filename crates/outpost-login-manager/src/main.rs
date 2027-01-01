@@ -29,21 +29,26 @@ mod linux {
 
     use outpost_login_manager::handoff;
     use outpost_login_manager::{
-        AuthenticationBackend, AuthenticationError, AuthenticationResponse, LoginClockFormat,
-        LoginManagerRequest, LoginPresentation, ManagedLogin, SecretBytes, Session, SystemAction,
+        ANSWER_LIMIT, AuthenticationBackend, AuthenticationError, AuthenticationResponse,
+        DeadlineReader, LoginClockFormat, LoginManagerRequest, LoginPresentation, ManagedLogin,
+        SecretBytes, Session, SystemAction,
         configuration::{
             AuthenticationMode, LoginManagerConfiguration, load_trusted_configuration,
             validate_faillock_policy,
         },
         load_system_sessions,
-        pam::{PamBackend, capture_exec_context, clear_exec_context, restore_exec_context},
-        read_login_manager_request,
+        pam::{
+            MessageSink, PamBackend, Prompter, capture_exec_context, clear_exec_context,
+            restore_exec_context,
+        },
+        read_answer_frame, read_login_manager_request, sanitize_display_text,
         supervisor::{
             ACTIVE_SESSION_PATH, ActiveSession, cleanup_ended_session, cleanup_recorded_session,
             cleanup_session_process_group, process_start_time, remove_active_session,
             spawn_session, terminate_recorded_process, terminate_session, write_active_session,
         },
-        validate_login_background_png, write_authentication_response,
+        validate_login_background_png, write_authentication_response, write_message_frame,
+        write_prompt_frame,
     };
 
     const SOCKET_PATH: &str = "/run/outpost/login-manager-v1.sock";
@@ -313,6 +318,28 @@ mod linux {
                     .with_session_environment("OUTPOST_INITIAL_OVERVIEW_BACKGROUND", background);
             }
             let requested_presentation = request.presentation.clone();
+            // Prompts and messages are answered on clones of the request
+            // stream; the long limit covers a user typing a new password at
+            // the greeter.
+            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+            let mut prompt_stream = stream.try_clone()?;
+            let mut prompt_count = 0_u32;
+            let prompter: Prompter = Box::new(move |question| {
+                prompt_count += 1;
+                let question = sanitize_display_text(question);
+                write_prompt_frame(&mut prompt_stream, prompt_count, &question)?;
+                prompt_stream.flush()?;
+                let reader = DeadlineReader::new(&prompt_stream, ANSWER_LIMIT);
+                read_answer_frame(reader, prompt_count)
+            });
+            backend = backend.with_prompter(prompter);
+            let mut message_stream = stream.try_clone()?;
+            let sink: MessageSink = Box::new(move |error, text| {
+                let text = sanitize_display_text(text);
+                let _ = write_message_frame(&mut message_stream, error, &text);
+                let _ = message_stream.flush();
+            });
+            backend = backend.with_message_sink(sink);
             let login = backend.authenticate(&request.username, &request.password);
             drop(request.password);
             match login {
@@ -320,7 +347,9 @@ mod linux {
                 Err(error) => {
                     log_authentication_denial(error);
                     let mut stream = stream;
-                    write_authentication_response(&mut stream, AuthenticationResponse::Denied)?;
+                    // The login screen may have closed the connection to end a question.
+                    let _ =
+                        write_authentication_response(&mut stream, AuthenticationResponse::Denied);
                 }
             }
         };

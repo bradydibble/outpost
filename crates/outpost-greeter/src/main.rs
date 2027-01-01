@@ -2,23 +2,24 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     env,
-    io::{BufRead, Read},
+    io::{Read, Write},
     os::unix::net::UnixStream,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
 use gtk::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label,
-    Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner, StringList, Switch, gdk, glib,
-    prelude::*,
+    Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner, StringList, Switch, accessible,
+    gdk, glib, prelude::*,
 };
 use outpost_login_manager::{
-    AuthenticationResponse, LoginClockFormat, LoginPresentation, SystemAction,
-    write_authenticate_request, write_authenticate_request_with_presentation,
-    write_system_action_request,
+    AuthenticationResponse, ConversationFrame, LoginClockFormat, LoginPresentation, SecretBytes,
+    SystemAction, read_conversation_frame, write_answer_frame, write_authenticate_request,
+    write_authenticate_request_with_presentation, write_system_action_request,
 };
 
 mod banner;
@@ -37,34 +38,57 @@ const MARK_TILE_SIZE: i32 = 91;
 #[cfg(test)]
 const MARK_SPACING: i32 = 13;
 
-fn login_actions() -> (GtkBox, Button, GtkBox, Spinner, Label) {
+/// A text of PAM, up to 160 characters, wraps in the form and never widens it.
+fn keep_in_form(label: &Label) {
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_width_chars(1);
+    label.set_max_width_chars(1);
+    label.set_lines(3);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+}
+
+/// The next question starts hidden, also when the person looked at the last answer.
+fn clear_password(password: &PasswordEntry) {
+    password.set_text("");
+    if let Some(text) = password.delegate().and_downcast::<gtk::Text>() {
+        text.set_visibility(false);
+    }
+}
+
+fn login_actions() -> (GtkBox, Button, Button, GtkBox, Spinner, Label) {
     let actions = GtkBox::new(Orientation::Vertical, 8);
-    actions.set_margin_top(31);
     let spinner = Spinner::new();
     spinner.set_opacity(0.0);
     spinner.set_size_request(20, 20);
-    spinner.set_valign(Align::Center);
+    spinner.set_valign(Align::Start);
     let status = Label::new(None);
     status.add_css_class("login-status");
-    status.set_halign(Align::Start);
-    status.set_wrap(true);
+    keep_in_form(&status);
+    status.set_yalign(0.0);
     status.set_hexpand(true);
-    status.set_width_chars(1);
-    status.set_lines(2);
-    status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let sign_in = Button::with_label("Sign In");
     sign_in.set_hexpand(true);
     sign_in.add_css_class("suggested-action");
+    // Shown only while a question waits for its answer.
+    let cancel = Button::with_label("Cancel");
+    cancel.add_css_class("login-cancel");
+    cancel.set_visible(false);
+    let buttons = GtkBox::new(Orientation::Horizontal, 8);
+    buttons.append(&sign_in);
+    buttons.append(&cancel);
     let progress = GtkBox::new(Orientation::Horizontal, 8);
     // Keep the feedback row allocated even while it is empty. Hiding it
     // changes the centered form height and moves the password/button.
-    progress.set_height_request(48);
+    progress.set_height_request(56);
     progress.set_opacity(0.0);
-    progress.append(&spinner);
     progress.append(&status);
-    actions.append(&sign_in);
+    progress.append(&spinner);
+    // The message explains the field above it before the buttons follow.
     actions.append(&progress);
-    (actions, sign_in, progress, spinner, status)
+    actions.append(&buttons);
+    (actions, sign_in, cancel, progress, spinner, status)
 }
 
 fn main() -> glib::ExitCode {
@@ -190,13 +214,16 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
         "Password"
     }));
     password_label.add_css_class("field-label");
-    password_label.set_halign(Align::Start);
+    keep_in_form(&password_label);
     card.append(&password_label);
     let password = PasswordEntry::builder().show_peek_icon(true).build();
     password.add_css_class("line-entry");
     password.set_hexpand(true);
-    password.set_margin_bottom(27);
+    password.set_margin_bottom(8);
     card.append(&password);
+    // Set while a question waits; the password field then takes the answer.
+    let question = Rc::new(RefCell::new(None::<mpsc::Sender<SecretBytes>>));
+    let cancelled = Rc::new(Cell::new(false));
 
     let sessions = session_choices();
     let session_model = StringList::new(
@@ -210,8 +237,13 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
     session.set_hexpand(true);
     session.set_tooltip_text(Some("Desktop session"));
 
-    let (actions, sign_in, progress, spinner, status) = login_actions();
+    let (actions, sign_in, cancel, progress, spinner, status) = login_actions();
     card.append(&actions);
+    // The label and the message change with every question.
+    password.update_relation(&[
+        accessible::Relation::LabelledBy(&[password_label.upcast_ref()]),
+        accessible::Relation::DescribedBy(&[status.upcast_ref()]),
+    ]);
 
     let submitting = Rc::new(Cell::new(false));
     let selected_background = Rc::new(Cell::new(0_u32));
@@ -220,6 +252,11 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
     let submit = {
         let username = username.clone();
         let password = password.clone();
+        let password_label = password_label.clone();
+        let title = title.clone();
+        let question = Rc::clone(&question);
+        let cancelled = Rc::clone(&cancelled);
+        let cancel = cancel.clone();
         let session = session.clone();
         let sessions = sessions.clone();
         let status = status.clone();
@@ -235,6 +272,20 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
         let high_contrast = Rc::clone(&high_contrast);
         let selected_background_for_submit = Rc::clone(&selected_background);
         move || {
+            if let Some(answers) = question.take() {
+                if let Ok(answer) = SecretBytes::new(password.text().as_bytes().to_vec()) {
+                    let _ = answers.send(answer);
+                }
+                clear_password(&password);
+                // Nothing that is typed now belongs to the next question.
+                password.set_editable(false);
+                // The message belongs to the question that was just answered.
+                status.set_text("");
+                sign_in.set_sensitive(false);
+                cancel.set_visible(false);
+                spinner.set_opacity(1.0);
+                return;
+            }
             if username.text().trim().is_empty() && username.is_sensitive() {
                 focus::restore(&username, &password);
                 return;
@@ -242,11 +293,15 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
             if submitting.replace(true) {
                 return;
             }
+            cancelled.set(false);
+            password.set_editable(false);
             status.set_text("");
             progress.set_opacity(1.0);
             spinner.set_opacity(1.0);
             spinner.start();
             sign_in.set_sensitive(false);
+            // Every answer belongs to the account that is sent now.
+            username.set_sensitive(false);
             mark.add_css_class("authenticating");
             let username_value = username.text().to_string();
             let password_value = password.text().as_bytes().to_vec();
@@ -279,24 +334,79 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
             let departure_overlay = departure_overlay.clone();
             let departure_login = departure_login.clone();
             let departure_focus = username.clone();
-            let pending = Arc::new(Mutex::new(None));
+            let password_label_clone = password_label.clone();
+            let title_clone = title.clone();
+            let title_text = title.text();
+            let password_label_text = password_label.text();
+            let mut asked = false;
+            let question_clone = Rc::clone(&question);
+            let cancel_clone = cancel.clone();
+            let cancelled_clone = Rc::clone(&cancelled);
+            let pending = Arc::new(Mutex::new(VecDeque::<WorkerEvent>::new()));
             let pending_worker = Arc::clone(&pending);
             std::thread::spawn(move || {
-                let response = authenticate(
+                let post = |event: WorkerEvent| {
+                    if let Ok(mut queue) = pending_worker.lock() {
+                        queue.push_back(event);
+                    }
+                };
+                authenticate(
                     &username_value,
                     &password_value,
                     &session_id,
                     presentation.as_ref(),
+                    &post,
                 );
-                if let Ok(mut slot) = pending_worker.lock() {
-                    *slot = Some(response);
-                }
             });
             glib::timeout_add_local(Duration::from_millis(40), move || {
-                let response = pending.lock().ok().and_then(|mut slot| slot.take());
+                let events = pending
+                    .lock()
+                    .map(|mut queue| std::mem::take(&mut *queue))
+                    .unwrap_or_default();
+                let mut response = None;
+                for event in events {
+                    match event {
+                        WorkerEvent::Message(text) => {
+                            // PAM can explain one step with several messages.
+                            let shown = status_clone.text();
+                            status_clone.set_text(format!("{shown} {text}").trim_start());
+                            progress_clone.set_opacity(1.0);
+                        }
+                        // The message of the question could fill all lines.
+                        WorkerEvent::TimedOut => status_clone.set_text("Time ran out."),
+                        // Without a sender the worker ends the conversation.
+                        WorkerEvent::Prompt(..) if cancelled_clone.get() => {}
+                        WorkerEvent::Prompt(text, answers) => {
+                            asked = true;
+                            title_clone.set_text("Change password");
+                            sign_in_clone.set_label("Continue");
+                            cancel_clone.set_visible(true);
+                            let question = text.trim_end_matches([':', ' ']);
+                            password_label_clone.set_text(if question.is_empty() {
+                                &password_label_text
+                            } else {
+                                question
+                            });
+                            clear_password(&password_clone);
+                            password_clone.set_editable(true);
+                            password_clone.grab_focus();
+                            spinner_clone.set_opacity(0.0);
+                            sign_in_clone.set_sensitive(true);
+                            question_clone.replace(Some(answers));
+                        }
+                        WorkerEvent::Finished(reply) => response = Some(reply),
+                    }
+                }
                 let Some(response) = response else {
                     return glib::ControlFlow::Continue;
                 };
+                question_clone.take();
+                password_clone.set_editable(true);
+                password_label_clone.set_text(&password_label_text);
+                username_clone.set_sensitive(!lock_mode);
+                title_clone.set_text(&title_text);
+                sign_in_clone.set_label("Sign In");
+                cancel_clone.set_visible(false);
                 spinner_clone.stop();
                 spinner_clone.set_opacity(0.0);
                 mark_clone.remove_css_class("authenticating");
@@ -335,8 +445,20 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
                         }
                     }
                     AuthenticationResponse::Denied | AuthenticationResponse::Failed => {
-                        status_clone.set_text("That sign-in could not be completed.");
-                        password_clone.set_text("");
+                        // A denial keeps the messages of PAM on the screen.
+                        if cancelled_clone.take() {
+                            status_clone.set_text("Sign-in cancelled.");
+                        } else if status_clone.text().is_empty()
+                            || response == AuthenticationResponse::Failed
+                        {
+                            status_clone.set_text("That sign-in could not be completed.");
+                        } else if asked {
+                            status_clone.set_text(&format!(
+                                "{} Start again with your current password.",
+                                status_clone.text()
+                            ));
+                        }
+                        clear_password(&password_clone);
                         focus::restore(&username_clone, &password_clone);
                     }
                 }
@@ -357,16 +479,37 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
     });
     focus::install(&window, &root, &username, &password);
     window.set_default_widget(Some(&sign_in));
+    let cancel_question = {
+        let cancelled = Rc::clone(&cancelled);
+        move || {
+            // Without a sender the worker ends the conversation.
+            let waiting = question.take().is_some();
+            if waiting {
+                cancelled.set(true);
+            }
+            waiting
+        }
+    };
+    cancel.connect_clicked({
+        let cancel_question = cancel_question.clone();
+        move |_| {
+            cancel_question();
+        }
+    });
 
     let key_controller = gtk::EventControllerKey::new();
     key_controller.connect_key_pressed({
+        let cancel_question = cancel_question.clone();
         let username = username.clone();
         let password = password.clone();
         let status = status.clone();
         let submitting = Rc::clone(&submitting);
         move |_, key, _, _| {
+            if key == gdk::Key::Escape && cancel_question() {
+                return glib::Propagation::Stop;
+            }
             if key == gdk::Key::Escape && !submitting.get() {
-                password.set_text("");
+                clear_password(&password);
                 status.set_text("");
                 progress.set_opacity(0.0);
                 // The user name of a locked session cannot be typed again.
@@ -557,7 +700,14 @@ fn build_ui_for_mode(application: &Application, lock_mode: bool) {
     if !lock_mode {
         // The login manager refuses both for the unlock form.
         if power_actions {
-            power::install(&window, &content, &[&center, &footer], &footer);
+            // The manager serves one request at a time. A waiting question ends
+            // first, and a sign-in that still runs asks none.
+            let act = move |action| {
+                cancel_question();
+                cancelled.set(submitting.get());
+                system_action(action);
+            };
+            power::install(&window, &content, &[&center, &footer], &footer, act);
         }
         startup::install(&transition_overlay, &root, &username, reduced_motion.get());
     }
@@ -650,16 +800,47 @@ fn login_background_path(selected: u32) -> Option<std::path::PathBuf> {
     }
 }
 
+/// How long a question waits for its answer.
+#[cfg(not(test))]
+const ANSWER_TIME: Duration = outpost_login_manager::ANSWER_TIME;
+#[cfg(test)]
+const ANSWER_TIME: Duration = Duration::from_millis(200);
+
+/// One step of the manager conversation, drained by the UI poll.
+enum WorkerEvent {
+    Message(String),
+    TimedOut,
+    Prompt(String, mpsc::Sender<SecretBytes>),
+    Finished(AuthenticationResponse),
+}
+
 fn authenticate(
     username: &str,
     password: &[u8],
     session: &str,
     presentation: Option<&LoginPresentation>,
-) -> AuthenticationResponse {
+    post: &dyn Fn(WorkerEvent),
+) {
     let socket = env::var("OUTPOST_LOGIN_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET.to_owned());
-    let Ok(mut stream) = UnixStream::connect(socket) else {
-        return AuthenticationResponse::Failed;
+    let Ok(stream) = UnixStream::connect(socket) else {
+        // A refused socket keeps the existing Failed path; the finished
+        // event still reaches the form.
+        post(WorkerEvent::Finished(AuthenticationResponse::Failed));
+        return;
     };
+    let response =
+        authenticate_conversation(stream, username, password, session, presentation, post);
+    post(WorkerEvent::Finished(response));
+}
+
+fn authenticate_conversation(
+    mut stream: UnixStream,
+    username: &str,
+    password: &[u8],
+    session: &str,
+    presentation: Option<&LoginPresentation>,
+    post: &dyn Fn(WorkerEvent),
+) -> AuthenticationResponse {
     let request = match presentation {
         Some(presentation) => write_authenticate_request_with_presentation(
             &mut stream,
@@ -673,22 +854,39 @@ fn authenticate(
     if request.is_err() {
         return AuthenticationResponse::Failed;
     }
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    read_authentication_reply(stream)
-}
-
-fn read_authentication_reply(stream: impl Read) -> AuthenticationResponse {
-    let mut response = String::new();
-    if std::io::BufReader::new(stream.take(32))
-        .read_line(&mut response)
-        .is_err()
-    {
+    // The manager may ask further hidden questions on this socket; the write
+    // half stays open so answers return on the same connection.
+    let Ok(read_half) = stream.try_clone() else {
         return AuthenticationResponse::Failed;
-    }
-    match response.trim() {
-        "v1 accepted" => AuthenticationResponse::Accepted,
-        "v1 denied" => AuthenticationResponse::Denied,
-        _ => AuthenticationResponse::Failed,
+    };
+    let mut reader = std::io::BufReader::new(read_half);
+    loop {
+        let Ok(frame) = read_conversation_frame(&mut reader) else {
+            return AuthenticationResponse::Failed;
+        };
+        match frame {
+            ConversationFrame::Message { text } => post(WorkerEvent::Message(text)),
+            ConversationFrame::Prompt { number, question } => {
+                let (sender, answers) = mpsc::channel();
+                post(WorkerEvent::Prompt(question, sender));
+                let answer = match answers.recv_timeout(ANSWER_TIME) {
+                    Ok(answer) => answer,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        post(WorkerEvent::TimedOut);
+                        return AuthenticationResponse::Denied;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return AuthenticationResponse::Failed;
+                    }
+                };
+                if write_answer_frame(&mut stream, number, answer.expose()).is_err()
+                    || stream.flush().is_err()
+                {
+                    return AuthenticationResponse::Failed;
+                }
+            }
+            ConversationFrame::Reply(response) => return response,
+        }
     }
 }
 
@@ -823,13 +1021,16 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
          .field-label {{ color: {text}; font-size: 17px; font-weight: 700; margin-bottom: 4px; }}\n\
          .line-entry, .line-dropdown {{ min-height: 32px; padding: 0 6px; background: transparent; color: {text}; border: none; border-bottom: 1px solid rgba(244, 239, 229, 0.56); border-radius: 0; box-shadow: none; outline: none; }}\n\
          .line-entry:focus-within {{ border: none; border-bottom: 2px solid {focus}; outline: none; box-shadow: none; }}\n\
+         .line-entry:disabled {{ opacity: 0.6; }}\n\
          .line-entry text, .line-dropdown button, .line-dropdown button:hover, .line-dropdown button:active {{ background: transparent; color: {text}; border: none; border-radius: 0; box-shadow: none; }}\n\
          .line-entry image, .line-dropdown arrow {{ color: {text}; opacity: 1; }}\n\
          .line-dropdown {{ font-size: 17px; padding-left: 0; }}\n\
          .line-dropdown button {{ min-height: 32px; padding: 0 5px; }}\n\
-         .login-status {{ color: {muted}; font-size: 13px; }}\n\
+         .login-status {{ color: {text}; font-size: 13px; }}\n\
          button.suggested-action {{ min-height: 44px; padding: 0 24px; border: none; border-radius: 6px; background: {accent}; color: #17130e; font-size: 18px; font-weight: 750; box-shadow: 0 12px 28px rgba(0,0,0,0.28); }}\n\
          button.suggested-action:hover {{ background: shade({accent}, 1.08); }}\n\
+         button.login-cancel {{ min-height: 44px; padding: 0 16px; color: {text}; background: {surface}; border: 1px solid {muted}; border-radius: 6px; box-shadow: none; font-size: 18px; }}\n\
+         button.login-cancel:hover {{ border-color: {text}; }}\n\
          .greeter-clock {{ color: {text}; }}\n\
          .greeter-horizon.high-contrast .login-form, .greeter-horizon.high-contrast .greeter-clock, .greeter-horizon.high-contrast .authentication-label {{ background: rgba(0,0,0,0.74); }}\n\
          .greeter-horizon.high-contrast .login-form {{ padding: 18px; }}\n\
@@ -869,6 +1070,9 @@ fn stylesheet_for(tint: Option<outpost_tokens::WorkspaceTint>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use outpost_login_manager::{
+        read_answer_frame, write_authentication_response, write_message_frame, write_prompt_frame,
+    };
 
     #[test]
     fn a_held_enter_signs_in_once() {
@@ -914,7 +1118,7 @@ mod tests {
     #[ignore = "requires an isolated GTK display"]
     fn login_feedback_keeps_the_button_and_form_geometry_stable() {
         install_test_stylesheet();
-        let (actions, button, progress, spinner, status) = login_actions();
+        let (actions, button, cancel, progress, spinner, status) = login_actions();
         let window = gtk::Window::new();
         window.set_default_size(600, 500);
         actions.set_width_request(FORM_WIDTH);
@@ -925,11 +1129,13 @@ mod tests {
         settle();
         let geometry = || (actions.allocation(), button.allocation());
         let baseline = geometry();
-        assert_eq!(actions.first_child(), Some(button.clone().upcast()));
+        assert_eq!(actions.last_child(), button.parent());
+        assert!(!cancel.is_visible());
         for message in [
             "",
             "That sign-in could not be completed.",
             "Opening your workspace…",
+            "You are required to change your password immediately (administrator enforced).",
         ] {
             progress.set_opacity(1.0);
             spinner.set_opacity(if message.is_empty() { 1.0 } else { 0.0 });
@@ -941,6 +1147,47 @@ mod tests {
         progress.set_opacity(0.0);
         settle();
         assert_eq!(geometry(), baseline);
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display"]
+    fn the_next_answer_starts_hidden() {
+        gtk::init().unwrap();
+        let password = PasswordEntry::builder().show_peek_icon(true).build();
+        let text = password.delegate().and_downcast::<gtk::Text>().unwrap();
+        password.set_text("current");
+        text.set_visibility(true);
+        clear_password(&password);
+        assert!(password.text().is_empty());
+        assert!(!text.property::<bool>("visibility"));
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display"]
+    fn a_long_question_wraps_in_the_form() {
+        install_test_stylesheet();
+        let form = GtkBox::new(Orientation::Vertical, 0);
+        form.set_width_request(FORM_WIDTH);
+        form.set_halign(Align::Center);
+        form.set_valign(Align::Center);
+        let label = Label::new(Some("New password"));
+        label.add_css_class("field-label");
+        keep_in_form(&label);
+        form.append(&label);
+        let window = gtk::Window::new();
+        window.set_default_size(1280, 800);
+        window.set_child(Some(&form));
+        window.present();
+        settle();
+        let line = label.height();
+        assert_eq!(label.width(), FORM_WIDTH);
+        for question in ["word ".repeat(32), "x".repeat(160)] {
+            label.set_text(&question);
+            settle();
+            assert_eq!(form.width(), FORM_WIDTH, "{question}");
+            assert!(label.height() > line && label.height() <= 3 * line);
+        }
         window.close();
     }
 
@@ -960,7 +1207,7 @@ mod tests {
             (1024, 600, &word),
             (1280, 800, &word),
         ] {
-            let (form, _sign_in, _progress, _spinner, _status) = login_actions();
+            let (form, _sign_in, _cancel, _progress, _spinner, _status) = login_actions();
             form.set_size_request(FORM_WIDTH, 420);
             form.set_halign(Align::Center);
             form.set_valign(Align::Center);
@@ -1199,18 +1446,85 @@ mod tests {
 
     #[test]
     fn acceptance_is_delivered_before_the_manager_closes_the_connection() {
-        use std::io::Write;
-        let (reader, mut manager) = UnixStream::pair().unwrap();
-        reader
-            .set_read_timeout(Some(Duration::from_millis(100)))
+        for (frame, expected) in [
+            (&b"v1 accepted\n"[..], AuthenticationResponse::Accepted),
+            (&b"v1 denied\n"[..], AuthenticationResponse::Denied),
+        ] {
+            let (client, mut manager) = UnixStream::pair().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_millis(2000)))
+                .unwrap();
+            manager.write_all(frame).unwrap();
+            let post = |_: WorkerEvent| {};
+            assert_eq!(
+                authenticate_conversation(client, "alice", b"secret", "outpost", None, &post),
+                expected
+            );
+            // The manager still owns this connection during its handoff delay.
+            assert!(manager.peer_addr().is_ok());
+        }
+    }
+
+    /// A manager that sends one message and one question. `answer` is what the
+    /// person does with the question. Returns the reply and what the manager read.
+    fn question_exchange(
+        answer: impl Fn(mpsc::Sender<SecretBytes>),
+    ) -> (AuthenticationResponse, Option<Vec<u8>>, String) {
+        let (client, mut manager) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(2000)))
             .unwrap();
-        manager.write_all(b"v1 accepted\n").unwrap();
-        assert_eq!(
-            read_authentication_reply(reader),
-            AuthenticationResponse::Accepted
-        );
-        // The manager still owns this connection during its handoff delay.
-        assert!(manager.peer_addr().is_ok());
+        let manager_thread = std::thread::spawn(move || {
+            let request = outpost_login_manager::read_authenticate_request(&mut manager).unwrap();
+            assert_eq!(request.username, "alice");
+            write_message_frame(&mut manager, false, "account fine").unwrap();
+            write_prompt_frame(&mut manager, 1, "New password: ").unwrap();
+            let answer = read_answer_frame(&mut manager, 1).ok()?;
+            write_authentication_response(&mut manager, AuthenticationResponse::Denied).unwrap();
+            Some(answer.expose().to_vec())
+        });
+        let seen = RefCell::new(String::new());
+        let post = |event: WorkerEvent| match event {
+            WorkerEvent::Message(text) => seen.borrow_mut().push_str(&text),
+            WorkerEvent::Prompt(text, sender) => {
+                seen.borrow_mut().push_str(&format!("|{text}"));
+                answer(sender);
+            }
+            WorkerEvent::TimedOut => seen.borrow_mut().push_str("|time ran out"),
+            WorkerEvent::Finished(_) => unreachable!(),
+        };
+        let response =
+            authenticate_conversation(client, "alice", b"secret", "outpost", None, &post);
+        (response, manager_thread.join().unwrap(), seen.into_inner())
+    }
+
+    #[test]
+    fn a_question_is_answered_on_the_same_connection() {
+        let (response, answered, seen) = question_exchange(|sender| {
+            let answer = SecretBytes::new(b"renewed-secret".to_vec()).unwrap();
+            sender.send(answer).unwrap();
+        });
+        assert_eq!(response, AuthenticationResponse::Denied);
+        assert_eq!(answered.as_deref(), Some(&b"renewed-secret"[..]));
+        assert_eq!(seen, "account fine|New password: ");
+    }
+
+    #[test]
+    fn a_cancelled_question_ends_the_sign_in_without_an_answer() {
+        let (response, answered, _) = question_exchange(drop);
+        assert_eq!(response, AuthenticationResponse::Failed);
+        assert_eq!(answered, None);
+    }
+
+    #[test]
+    fn a_question_without_an_answer_says_that_the_time_ran_out() {
+        let waiting = RefCell::new(None);
+        let (response, answered, seen) = question_exchange(|sender| {
+            waiting.replace(Some(sender));
+        });
+        assert_eq!(response, AuthenticationResponse::Denied);
+        assert_eq!(answered, None);
+        assert!(seen.ends_with("|time ran out"), "{seen}");
     }
 
     #[test]

@@ -510,12 +510,14 @@ request_authentication() {
     test_username=$1
     test_password=$2
     expected_response=$3
-    ssh_guest "sudo -u outpost-greeter env TEST_USERNAME='$test_username' TEST_PASSWORD='$test_password' EXPECTED_RESPONSE='$expected_response' python3 - <<'PY'
+    test_answers=${4:-}
+    ssh_guest "sudo -u outpost-greeter env TEST_USERNAME='$test_username' TEST_PASSWORD='$test_password' TEST_ANSWERS='$test_answers' EXPECTED_RESPONSE='$expected_response' python3 - <<'PY'
 import os
 import socket
 
 username = os.environ['TEST_USERNAME'].encode()
 password = os.environ['TEST_PASSWORD'].encode()
+answers = [part.encode() for part in os.environ['TEST_ANSWERS'].split(',') if part]
 session = b'outpost'
 frame = (
     f'v1 authenticate {len(username)} {len(password)} {len(session)}\\n'.encode()
@@ -524,12 +526,40 @@ frame = (
 client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 client.connect('/run/outpost/login-manager-v1.sock')
 client.sendall(frame)
-client.shutdown(socket.SHUT_WR)
-response = client.recv(32)
-expected = f\"v1 {os.environ['EXPECTED_RESPONSE']}\\n\".encode()
-if response != expected:
-    raise SystemExit(f'authentication failed: {response!r}')
+# The write half stays open: PAM prompts are answered on this connection.
+stream = client.makefile('rb')
+while True:
+    line = stream.readline().decode(errors='replace')
+    fields = line.split()
+    if len(fields) >= 3 and fields[0] == 'v1' and fields[1] in ('info', 'error'):
+        if len(stream.read(int(fields[2]))) != int(fields[2]):
+            raise SystemExit('message frame was truncated')
+        continue
+    if len(fields) >= 4 and fields[0] == 'v1' and fields[1] == 'prompt':
+        number, length = int(fields[2]), int(fields[3])
+        if len(stream.read(length)) != length:
+            raise SystemExit('prompt frame was truncated')
+        if not answers:
+            raise SystemExit('prompt arrived without a prepared answer')
+        answer = answers.pop(0)
+        client.sendall(f'v1 answer {number} {len(answer)}\\n'.encode() + answer)
+        continue
+    break
+if len(fields) < 2 or fields[0] != 'v1' or fields[1] != os.environ['EXPECTED_RESPONSE']:
+    raise SystemExit(f'authentication failed: {line!r}')
+if answers:
+    raise SystemExit('a prepared answer was not asked for')
 PY"
+}
+
+sign_in_and_out() {
+    ssh_guest 'test ! -e /run/outpost/active-session-v1'
+    request_authentication "$1" "$2" accepted "${3:-}"
+    wait_for_guest_condition 'test -f /run/outpost/active-session-v1'
+    session_pid=$(ssh_guest "sed -n 's/^pid=//p' /run/outpost/active-session-v1")
+    ssh_guest "sudo kill -TERM -- -$session_pid 2>/dev/null || true"
+    wait_for_login_manager
+    ssh_guest 'test ! -e /run/outpost/active-session-v1'
 }
 
 authenticate_test_user() {
@@ -1143,7 +1173,13 @@ verify_stig_pam_controls() {
         sudo usermod -p "$hash" outpost-expired
         sudo chage -d 0 outpost-expired
     '
-    request_authentication outpost-expired outpost denied
+    # The expired token is renewed inside one conversation: PAM asks for the
+    # current password again and then twice for the new one. After that the new
+    # password alone is enough.
+    sign_in_and_out outpost-expired outpost 'outpost,Re7new-Al4Vau-Lt9!,Re7new-Al4Vau-Lt9!'
+    sign_in_and_out outpost-expired 'Re7new-Al4Vau-Lt9!'
+    # systemd keeps the service manager of the account for some seconds.
+    wait_for_guest_condition '! pgrep -u outpost-expired'
     ssh_guest '
         set -eu
         sudo userdel --remove outpost-expired

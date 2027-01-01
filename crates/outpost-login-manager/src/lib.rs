@@ -7,8 +7,9 @@ use std::{
     ffi::{OsStr, OsString},
     fmt, fs,
     io::{self, Read, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 mod authentication;
@@ -38,6 +39,17 @@ pub const MAX_FRAME_BYTES: usize = MAX_USERNAME_BYTES
     + MAX_PASSWORD_BYTES
     + MAX_SESSION_ID_BYTES
     + MAX_PRESENTATION_BACKGROUND_BYTES;
+/// One bound for every text the manager shows or asks: PAM messages and
+/// prompt questions are capped at this many characters.
+pub const MAX_DISPLAY_TEXT_CHARS: usize = 160;
+/// How long the login screen waits for a person to answer a question.
+pub const ANSWER_TIME: Duration = Duration::from_secs(120);
+/// The login manager waits longer. The login screen always ends a question first
+/// and can say that the time ran out.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(130);
+/// The byte bound for framed conversation text: four UTF-8 bytes per
+/// character of the cap.
+const MAX_DISPLAY_TEXT_BYTES: usize = 4 * MAX_DISPLAY_TEXT_CHARS;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LoginClockFormat {
@@ -110,6 +122,148 @@ pub fn write_authentication_response(
         AuthenticationResponse::Failed => "v1 failed\n",
     };
     writer.write_all(value.as_bytes())
+}
+
+/// Strip what must never reach a login form: C0/C1 controls, redundant
+/// whitespace, and anything past the display cap on a char boundary.
+pub fn sanitize_display_text(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut previous_space = false;
+    for character in text.chars() {
+        let space = matches!(character, ' ' | '\t' | '\n' | '\r');
+        if space {
+            if !previous_space {
+                cleaned.push(' ');
+            }
+        } else if !character.is_control() {
+            cleaned.push(character);
+        }
+        previous_space = space;
+    }
+    if cleaned.chars().count() > MAX_DISPLAY_TEXT_CHARS {
+        cleaned = cleaned.chars().take(MAX_DISPLAY_TEXT_CHARS).collect();
+    }
+    cleaned
+}
+
+/// One manager-to-greeter conversation frame: a message, a prompt, or the
+/// final reply that ends the exchange.
+#[derive(Debug, Eq, PartialEq)]
+pub enum ConversationFrame {
+    Message { text: String },
+    Prompt { number: u32, question: String },
+    Reply(AuthenticationResponse),
+}
+
+/// PAM information or error text, framed as it is reported.
+pub fn write_message_frame(mut writer: impl Write, error: bool, text: &str) -> io::Result<()> {
+    let kind = if error { "error" } else { "info" };
+    writeln!(writer, "v1 {kind} {}", text.len())?;
+    writer.write_all(text.as_bytes())
+}
+
+/// One PAM question, numbered in the order the manager asks it.
+pub fn write_prompt_frame(mut writer: impl Write, number: u32, question: &str) -> io::Result<()> {
+    writeln!(writer, "v1 prompt {number} {}", question.len())?;
+    writer.write_all(question.as_bytes())
+}
+
+/// One greeter answer; the bytes are a secret.
+pub fn write_answer_frame(mut writer: impl Write, number: u32, answer: &[u8]) -> io::Result<()> {
+    writeln!(writer, "v1 answer {number} {}", answer.len())?;
+    writer.write_all(answer)
+}
+
+/// Read one conversation frame; the reply variants end the exchange.
+pub fn read_conversation_frame(mut reader: impl Read) -> io::Result<ConversationFrame> {
+    let header =
+        read_header(&mut reader).map_err(|_| invalid_data("invalid conversation frame"))?;
+    let fields = header.split_ascii_whitespace().collect::<Vec<_>>();
+    match fields[..] {
+        ["v1", "info" | "error", length] => {
+            let text = read_display_text(&mut reader, length)?;
+            Ok(ConversationFrame::Message { text })
+        }
+        ["v1", "prompt", number, length] => {
+            let number = number
+                .parse::<u32>()
+                .map_err(|_| invalid_data("invalid prompt number"))?;
+            let question = read_display_text(&mut reader, length)?;
+            Ok(ConversationFrame::Prompt { number, question })
+        }
+        ["v1", "accepted"] => Ok(ConversationFrame::Reply(AuthenticationResponse::Accepted)),
+        ["v1", "failed"] => Ok(ConversationFrame::Reply(AuthenticationResponse::Failed)),
+        ["v1", "denied"] => Ok(ConversationFrame::Reply(AuthenticationResponse::Denied)),
+        _ => Err(invalid_data("invalid conversation frame")),
+    }
+}
+
+/// Reads from the socket until one point in time. A plain read timeout starts
+/// again with every byte, so a slow peer could hold the login manager for hours.
+pub struct DeadlineReader<'a> {
+    stream: &'a UnixStream,
+    deadline: Instant,
+}
+
+impl<'a> DeadlineReader<'a> {
+    pub fn new(stream: &'a UnixStream, limit: Duration) -> Self {
+        Self {
+            stream,
+            deadline: Instant::now() + limit,
+        }
+    }
+}
+
+impl Read for DeadlineReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buffer)
+    }
+}
+
+/// Read one "v1 answer <n> <len>" frame; the bytes are a secret and are
+/// zeroed when dropped, and any io or size error fails the conversation.
+pub fn read_answer_frame(mut reader: impl Read, expected: u32) -> io::Result<SecretBytes> {
+    let header = read_header(&mut reader).map_err(|_| invalid_data("invalid answer frame"))?;
+    let fields = header.split_ascii_whitespace().collect::<Vec<_>>();
+    let ["v1", "answer", number, length] = fields[..] else {
+        return Err(invalid_data("invalid answer frame"));
+    };
+    if number.parse() != Ok(expected) {
+        return Err(invalid_data("answer number mismatch"));
+    }
+    // Zeroes a part of the answer too, when the rest does not come.
+    let mut answer = SecretBytes(vec![0_u8; parse_display_length(length)?]);
+    reader.read_exact(&mut answer.0)?;
+    Ok(answer)
+}
+
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn parse_display_length(value: &str) -> io::Result<usize> {
+    let length = value
+        .parse::<usize>()
+        .map_err(|_| invalid_data("invalid frame length"))?;
+    if length > MAX_PASSWORD_BYTES {
+        return Err(invalid_data("frame exceeds password limit"));
+    }
+    Ok(length)
+}
+
+fn read_display_text(mut reader: impl Read, length: &str) -> io::Result<String> {
+    let length = parse_display_length(length)?;
+    if length > MAX_DISPLAY_TEXT_BYTES {
+        return Err(invalid_data("conversation text exceeds display limit"));
+    }
+    let mut bytes = vec![0_u8; length];
+    reader.read_exact(&mut bytes)?;
+    String::from_utf8(bytes).map_err(|_| invalid_data("conversation text is not UTF-8"))
 }
 
 impl fmt::Display for ProtocolError {
@@ -908,6 +1062,101 @@ mod tests {
             .kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn sanitize_display_text_removes_controls_collapses_spaces_and_caps_length() {
+        assert_eq!(sanitize_display_text("a\u{1}b\u{7f}c\u{85}d"), "abcd");
+        assert_eq!(sanitize_display_text("a  \t b"), "a b");
+        assert_eq!(sanitize_display_text("one\r\ntwo"), "one two");
+        assert_eq!(sanitize_display_text("  spaced   out  "), " spaced out ");
+        assert_eq!(sanitize_display_text(""), "");
+        let capped = sanitize_display_text(&"x".repeat(200));
+        assert_eq!(capped.chars().count(), 160);
+        // The cap lands on a char boundary for multi-byte text.
+        let capped = sanitize_display_text(&"日本".repeat(100));
+        assert_eq!(capped.chars().count(), 160);
+        assert!(std::str::from_utf8(capped.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn an_answer_sent_byte_by_byte_ends_at_the_deadline() {
+        let (manager, mut greeter) = UnixStream::pair().unwrap();
+        let sender = std::thread::spawn(move || {
+            for byte in b"v1 answer 1 400\n".iter().chain(&[b'x'; 400]) {
+                if greeter.write_all(&[*byte]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let started = Instant::now();
+        let reader = DeadlineReader::new(&manager, Duration::from_millis(200));
+        assert!(read_answer_frame(reader, 1).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(manager);
+        sender.join().unwrap();
+
+        // An answer in the last moment of the login screen still has time to arrive.
+        assert!(ANSWER_LIMIT - ANSWER_TIME >= Duration::from_secs(5));
+        let (manager, mut greeter) = UnixStream::pair().unwrap();
+        write_answer_frame(&mut greeter, 1, b"secret").unwrap();
+        let reader = DeadlineReader::new(&manager, Duration::from_secs(5));
+        assert_eq!(read_answer_frame(reader, 1).unwrap().expose(), b"secret");
+    }
+
+    #[test]
+    fn conversation_frames_round_trip_with_bounded_text() {
+        let mut bytes = Vec::new();
+        write_message_frame(&mut bytes, true, "account locked").unwrap();
+        write_message_frame(&mut bytes, false, "welcome").unwrap();
+        write_prompt_frame(&mut bytes, 1, "New password:").unwrap();
+        write_answer_frame(&mut bytes, 1, b"renewed").unwrap();
+        write_authentication_response(&mut bytes, AuthenticationResponse::Denied).unwrap();
+        let mut frames = bytes.as_slice();
+        for text in ["account locked", "welcome"] {
+            assert_eq!(
+                read_conversation_frame(&mut frames).unwrap(),
+                ConversationFrame::Message {
+                    text: text.to_owned()
+                }
+            );
+        }
+        assert_eq!(
+            read_conversation_frame(&mut frames).unwrap(),
+            ConversationFrame::Prompt {
+                number: 1,
+                question: "New password:".to_owned()
+            }
+        );
+        assert_eq!(
+            read_answer_frame(&mut frames, 1).unwrap().expose(),
+            b"renewed"
+        );
+        assert_eq!(
+            read_conversation_frame(&mut frames).unwrap(),
+            ConversationFrame::Reply(AuthenticationResponse::Denied)
+        );
+        let oversized = format!("v1 info {}\n", MAX_PASSWORD_BYTES + 1);
+        assert!(read_conversation_frame(oversized.as_bytes()).is_err());
+        for frame in [
+            "v1 denied now\n",
+            "v1 info 2 2\nab",
+            "v1 info 3\nab",
+            "v1 prompt 1\n",
+        ] {
+            assert!(
+                read_conversation_frame(frame.as_bytes()).is_err(),
+                "{frame}"
+            );
+        }
+        for frame in [
+            "v1 answer 9 3\nxyz",
+            "v1 answer 2 3 1\nxyz",
+            "v1 answer 2 3\nxy",
+        ] {
+            assert!(read_answer_frame(frame.as_bytes(), 2).is_err(), "{frame}");
+        }
     }
 
     #[test]

@@ -13,7 +13,13 @@ use outpost_login_manager::SystemAction;
 const DIALOG_WIDTH: i32 = 360;
 
 /// Add the two buttons to the footer and their question on top of the content.
-pub fn install(window: &ApplicationWindow, content: &Overlay, behind: &[&GtkBox], footer: &GtkBox) {
+pub fn install(
+    window: &ApplicationWindow,
+    content: &Overlay,
+    behind: &[&GtkBox],
+    footer: &GtkBox,
+    act: impl Fn(SystemAction) + 'static,
+) {
     let icon = |name| {
         let icon = Image::from_icon_name(name);
         icon.set_pixel_size(20);
@@ -30,7 +36,7 @@ pub fn install(window: &ApplicationWindow, content: &Overlay, behind: &[&GtkBox]
     power.set_child(Some(&label));
     power.add_css_class("power-action");
 
-    let question = Question::new(window, content, behind, super::system_action);
+    let question = Question::new(window, content, behind, act);
     for (button, action) in [
         (&restart, SystemAction::Restart),
         (&power, SystemAction::PowerOff),
@@ -56,7 +62,7 @@ struct Question {
     /// GTK has not delivered when the question closes can then not answer the
     /// next one.
     answers: RefCell<Option<[Button; 2]>>,
-    act: fn(SystemAction),
+    act: Box<dyn Fn(SystemAction)>,
     previous_focus: glib::WeakRef<gtk::Widget>,
     this: Weak<Self>,
 }
@@ -66,7 +72,7 @@ impl Question {
         window: &ApplicationWindow,
         content: &Overlay,
         behind: &[&GtkBox],
-        act: fn(SystemAction),
+        act: impl Fn(SystemAction) + 'static,
     ) -> Rc<Self> {
         let title = Label::new(None);
         title.add_css_class("power-question-title");
@@ -101,7 +107,7 @@ impl Question {
             title,
             buttons,
             answers: RefCell::new(None),
-            act,
+            act: Box::new(act),
             previous_focus: glib::WeakRef::new(),
             this: this.clone(),
         });
