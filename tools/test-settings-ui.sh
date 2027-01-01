@@ -27,7 +27,7 @@ pid=$!
 for attempt in 1 2 3 4 5; do [ ! -S "$XDG_RUNTIME_DIR/review" ] || break; sleep 1; done
 export WAYLAND_DISPLAY=review GDK_BACKEND=wayland GSK_RENDERER=cairo
 export OUTPOST_ALLOWED_SCREENSAVERS=outpost-drift,outpost-tide,outpost-aurora,outpost-relay,ember-field,orbit-garden
-export OUTPOST_SETTINGS_TEST=1 OUTPOST_SHORTCUT_TEST=1
+export OUTPOST_SETTINGS_TEST=1 OUTPOST_SHORTCUT_TEST=1 XDG_CURRENT_DESKTOP=Outpost
 checked_test() {
  filter=$1
  "$exe" "$filter" --ignored --list | grep -Fx "$filter: test" >/dev/null || {
@@ -52,6 +52,14 @@ checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored 
 checked_test panel_tests::global_panel_refits_when_logical_output_changes --ignored --nocapture
 checked_test panel_tests::applications_use_equal_full_width_tiles_and_reset_favorites --ignored --nocapture
 checked_test panel_tests::setting_rows_share_one_height_and_reserve_no_empty_line
+checked_test panel_tests::a_chosen_application_opens_all_types_of_its_row --ignored --nocapture
+checked_test panel_tests::a_save_leaves_the_open_menu_of_another_row --ignored --nocapture
+checked_test panel_tests::different_defaults_are_shown_until_one_application_is_chosen --ignored --nocapture
+checked_test panel_tests::an_application_that_opens_one_type_of_a_row_stays_the_choice --ignored --nocapture
+checked_test panel_tests::a_save_that_misses_the_first_type_reports_it_and_keeps_the_choice --ignored --nocapture
+checked_test panel_tests::applications_with_the_same_name_show_their_ids --ignored --nocapture
+checked_test panel_tests::the_last_of_many_applications_can_be_reached --ignored --nocapture
+checked_test panel_tests::a_removed_default_application_is_no_longer_the_choice --ignored --nocapture
 checked_test applications::tests::native_storefront_navigation_and_full_catalog_search --ignored --nocapture
 checked_test rail_settings::tests::native_battery_icon_tracks_capacity_charging_and_removal
 checked_test rail_settings::tests::native_volume_icon_tracks_published_sink_state
