@@ -46,6 +46,7 @@ checked_test panel_tests::files_restore_folder_sort_selection_and_scroll --ignor
 checked_test panel_tests::panel_resize_remembers_size_and_ignores_interior_drags --ignored --nocapture
 checked_test panel_tests::rail_buttons_open_and_switch_popovers --ignored --nocapture
 checked_test panel_tests::escape_in_a_search_field_closes_its_panel --ignored --nocapture
+checked_test panel_tests::escape_closes_a_panel_without_keyboard_focus
 checked_test panel_tests::enter_in_search_opens_the_first_result --ignored --nocapture
 checked_test panel_tests::panel_search_fields_take_focus_and_select_the_previous_query --ignored --nocapture
 checked_test panel_tests::hot_corner_controls_follow_screen_positions --ignored --nocapture

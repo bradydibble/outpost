@@ -556,6 +556,49 @@ fn escape_in_a_search_field_closes_its_panel() {
 
 #[test]
 #[ignore = "requires isolated native GTK display"]
+fn escape_closes_a_panel_without_keyboard_focus() {
+    gtk::init().unwrap();
+    let rail = GtkBox::new(Orientation::Vertical, 4);
+    let buttons = ["Audio", "Battery"].map(|name| {
+        let content = Label::new(Some("Nothing here takes the focus"));
+        let button = ui::status_panel_button(901, "folder-symbolic", name, &content);
+        rail.append(button.widget());
+        button
+    });
+    ui::coordinate_panel_buttons(&buttons);
+    let window = show(&rail);
+    // The test display has no keyboard, so the shortcut of the window is run here.
+    let controllers = buttons[0].widget().observe_controllers();
+    let escape = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .find_map(|controller| controller.downcast::<gtk::ShortcutController>().ok())
+        .unwrap();
+    assert_eq!(escape.scope(), gtk::ShortcutScope::Global);
+    let shortcut = escape.item(0).and_downcast::<gtk::Shortcut>().unwrap();
+    assert_eq!(shortcut.trigger().unwrap().to_str(), "Escape");
+    let press = || {
+        let action = shortcut.action().unwrap();
+        let used = action.activate(gtk::ShortcutActionFlags::empty(), &rail, None);
+        std::thread::sleep(Duration::from_millis(300));
+        settle();
+        used
+    };
+    assert!(
+        !press(),
+        "Escape without an open panel belongs to somebody else"
+    );
+    for button in &buttons {
+        button.popup();
+        settle();
+        assert!(button.popover().is_mapped());
+        assert!(press());
+        assert!(!button.popover().is_mapped());
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display"]
 fn applications_use_equal_full_width_tiles_and_reset_favorites() {
     gtk::init().unwrap();
     let control = || {
