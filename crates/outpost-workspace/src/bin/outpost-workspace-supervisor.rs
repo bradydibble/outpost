@@ -1023,29 +1023,39 @@ fn prepare_private_application_appearance(appearance: ApplicationAppearance) -> 
         ApplicationAppearance::Dark => outpost_tokens::Appearance::Dark,
         ApplicationAppearance::Light => outpost_tokens::Appearance::Light,
     };
-    // The compositor owns one generated theme per Workspace. Preserve that
-    // palette in private homes instead of overwriting it with the global default.
+    // The compositor owns one generated theme per Workspace.
     let workspace_theme = env::var("GTK_THEME").ok().filter(|name| {
         name.strip_prefix("Outpost-Workspace-")
             .is_some_and(|id| id.parse::<u32>().is_ok())
     });
-    let stylesheet = workspace_theme
-        .as_ref()
-        .and_then(|name| {
-            std::fs::read_to_string(
-                outpost_tokens::gtk_theme_data_dir()
-                    .join("themes")
-                    .join(name)
-                    .join("gtk-4.0/gtk.css"),
-            )
-            .ok()
-        })
-        .unwrap_or_else(|| outpost_tokens::gtk_theme_stylesheet_for(token_appearance));
-    let stylesheet = format!("{}\n{}", stylesheet, outpost_tokens::gtk_user_stylesheet());
+    // GTK_THEME names that theme. A private runtime directory does not have it,
+    // so GTK gets Outpost's default theme under the same name in the private home.
+    if let Some(name) = &workspace_theme
+        && !outpost_tokens::gtk_theme_data_dir()
+            .join("themes")
+            .join(name)
+            .join("gtk-4.0/gtk.css")
+            .is_file()
+    {
+        let data_home = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "application data home missing")
+            })?;
+        outpost_tokens::write_gtk_theme(
+            &data_home.join("themes").join(name),
+            token_appearance,
+            &outpost_tokens::gtk_theme_stylesheet_for(token_appearance),
+        )?;
+    }
     for version in ["gtk-4.0", "gtk-3.0"] {
         let directory = config_home.join(version);
         std::fs::create_dir_all(&directory)?;
-        std::fs::write(directory.join("gtk.css"), &stylesheet)?;
+        std::fs::write(
+            directory.join("gtk.css"),
+            outpost_tokens::gtk_user_stylesheet(),
+        )?;
     }
     let (color_scheme, gtk_theme, application_style) = match appearance {
         ApplicationAppearance::Dark => ("prefer-dark", "Outpost", "dark"),
