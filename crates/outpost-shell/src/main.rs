@@ -37,6 +37,7 @@ mod overview;
 mod panel_state;
 mod printers;
 mod rail_settings;
+mod rail_strip;
 mod running_icons;
 mod session_lock;
 mod shortcuts;
@@ -564,7 +565,7 @@ fn build_ui(application: &Application, workspace: usize) {
     rail.add_css_class("outpost-rail");
     rail.set_width_request(RAIL_WIDTH);
 
-    let overview = ui::icon_button("outpost-overview-symbolic", "Show Overview");
+    let overview = ui::icon_button("outpost-overview", "Show Overview");
     overview.connect_clicked(|_| {
         issue_command("v1 overview\n");
     });
@@ -626,7 +627,7 @@ fn build_ui(application: &Application, workspace: usize) {
     rail.append(settings_button.widget());
     let rail_separator = Separator::new(Orientation::Horizontal);
     rail.append(&rail_separator);
-    let running_windows = GtkBox::new(Orientation::Vertical, 4);
+    let running_windows = rail_strip::RailStrip::new();
     running_windows.add_css_class("outpost-running-windows");
     rail.append(&running_windows);
     watch_running_windows(workspace, &running_windows);
@@ -846,7 +847,7 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
     if lines.next() != Some("v2") {
         return Vec::new();
     }
-    lines
+    let mut entries: Vec<_> = lines
         .filter_map(|line| {
             let mut fields = line.splitn(4, '\t');
             let id = fields.next()?.parse().ok()?;
@@ -864,12 +865,17 @@ fn parse_running_windows(contents: &str) -> Vec<RunningWindow> {
                 title: fields.next()?.to_owned(),
             })
         })
-        .collect()
+        .collect();
+    // The compositor publishes stacking order, which changes on activation.
+    // Window IDs increase on creation: preserve opening order in the rail so
+    // focusing/minimizing a window never moves its button under the pointer.
+    entries.sort_by_key(|entry| entry.id);
+    entries
 }
 
 fn update_running_windows(
     workspace: usize,
-    container: &GtkBox,
+    container: &rail_strip::RailStrip,
     path: &Path,
     icons: &mut running_icons::Cache,
 ) {
@@ -884,19 +890,22 @@ fn update_running_windows(
         child = widget.next_sibling();
         existing.push(widget.downcast::<Button>().unwrap());
     }
-    let reuse = existing.len() == entries.len()
-        && existing
+    for button in &existing {
+        if !entries
             .iter()
-            .zip(&entries)
-            .all(|(button, entry)| button.widget_name() == entry.id.to_string());
-    if !reuse {
-        for button in &existing {
+            .any(|entry| button.widget_name() == entry.id.to_string())
+        {
             container.remove(button);
         }
     }
-    for (index, entry) in entries.into_iter().enumerate() {
-        let button = if reuse {
-            existing[index].clone()
+    let style = rail_settings::running_style(workspace);
+    let mut previous: Option<Button> = None;
+    for entry in entries {
+        let button = if let Some(button) = existing
+            .iter()
+            .find(|button| button.widget_name() == entry.id.to_string())
+        {
+            button.clone()
         } else {
             let button = ui::icon_button(&entry.icon, &entry.title);
             button.set_widget_name(&entry.id.to_string());
@@ -919,12 +928,12 @@ fn update_running_windows(
             container.append(&button);
             button
         };
-        button.set_tooltip_text(Some(&entry.title));
-        if let Some(image) = button.child().and_downcast::<Image>() {
-            image.set_icon_name(Some(&entry.icon));
+        if button.prev_sibling().as_ref() != previous.as_ref().map(|b| b.upcast_ref()) {
+            container.reorder_child_after(&button, previous.as_ref());
         }
-        button.add_css_class("outpost-running-window");
-        rail_settings::scale_running_icon(workspace, &button);
+        previous = Some(button.clone());
+        button.set_tooltip_text(Some(&entry.title));
+        rail_settings::update_running_button(&button, &entry.icon, &entry.title, style);
         for (class, enabled) in [
             ("minimized", entry.minimized),
             ("window-focused", entry.focused),
@@ -938,7 +947,7 @@ fn update_running_windows(
     }
 }
 
-fn watch_running_windows(workspace: usize, container: &GtkBox) {
+fn watch_running_windows(workspace: usize, container: &rail_strip::RailStrip) {
     let path = window_state_path(workspace);
     let mut icons = running_icons::Cache::default();
     update_running_windows(workspace, container, &path, &mut icons);
@@ -6027,6 +6036,31 @@ mod tests {
     }
 
     #[test]
+    fn running_window_rail_order_survives_focus_title_and_minimize_changes() {
+        let first = parse_running_windows(
+            "v2\n41\tfirefox\tvisible\tBrowser\n42\tptyxis\tfocused\tTerminal\n",
+        );
+        let raised = parse_running_windows(
+            "v2\n42\tptyxis\tminimized\tChanged title\n41\tfirefox\tfocused\tBrowser\n",
+        );
+        let ids =
+            |entries: &[RunningWindow]| entries.iter().map(|entry| entry.id).collect::<Vec<_>>();
+        assert_eq!(ids(&first), vec![41, 42]);
+        assert_eq!(ids(&raised), ids(&first));
+        assert!(raised[0].focused);
+        assert!(raised[1].minimized);
+        assert_eq!(raised[1].title, "Changed title");
+        let opened = parse_running_windows(
+            "v2\n43\teditor\tfocused\tEditor\n42\tptyxis\tvisible\tTerminal\n41\tfirefox\tvisible\tBrowser\n",
+        );
+        assert_eq!(ids(&opened), vec![41, 42, 43]);
+        let closed = parse_running_windows(
+            "v2\n43\teditor\tvisible\tEditor\n41\tfirefox\tfocused\tBrowser\n",
+        );
+        assert_eq!(ids(&closed), vec![41, 43]);
+    }
+
+    #[test]
     fn standard_desktop_color_scheme_selects_the_shell_palette() {
         assert_eq!(appearance_from_label("prefer-dark"), Appearance::Dark);
         assert_eq!(appearance_from_label("default"), Appearance::Light);
@@ -6047,9 +6081,9 @@ mod tests {
     }
 
     #[test]
-    fn rail_icons_are_embedded_symbolic_svg_resources() {
+    fn rail_icons_are_embedded_svg_resources() {
         let icons = [
-            include_str!("../resources/icons/scalable/actions/outpost-overview-symbolic.svg"),
+            include_str!("../resources/icons/scalable/actions/outpost-overview.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-power-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-applications-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-files-symbolic.svg"),
@@ -6072,7 +6106,7 @@ mod tests {
     #[test]
     fn precision_outline_icons_share_the_embedded_geometry_contract() {
         let icons = [
-            include_str!("../resources/icons/scalable/actions/outpost-overview-symbolic.svg"),
+            include_str!("../resources/icons/scalable/actions/outpost-overview.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-power-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-applications-symbolic.svg"),
             include_str!("../resources/icons/scalable/actions/outpost-files-symbolic.svg"),

@@ -1,3 +1,98 @@
+# Per-Workspace normal window sizes
+
+Owner approved remembering normal dimensions per application and Workspace,
+without restoring maximized/minimized/fullscreen/snapped state. Implemented as
+bounded maintenance on `fix/rail-stability-and-labels`; no publication or
+installed-session deployment is authorized. Active skill:
+`.agents/skills/hdae-development/SKILL.md`; reload it and this checkpoint after
+any context shift.
+
+The compositor records logical width/height once after an actual user resize,
+through both client-requested and compositor-border resize release paths. It
+requires a normal, visible, floating, non-fullscreen, resizable window and a
+bounded application identity. Closing, moving, maximizing, snapping, fullscreen,
+or changing monitors does not overwrite saved dimensions. New floating windows
+prefer saved dimensions, then initial client geometry when available, then a
+larger browser default (80% width / 85% height, capped at 1440x960) or the existing
+912x600 general default. All sizes obey current work-area bounds and client
+limits. Fixed-size clients, parented dialogs, tiling and explicit app fullscreen
+requests retain their existing handling; no window state is persisted.
+
+Preferences use one bounded 256-app table per Workspace, with encoded app IDs
+and dimensions only. Disposable Workspace teardown clears its table. Old
+preferences migrate naturally to empty tables; invalid sizes/IDs are ignored.
+
+Verification: all 328 compositor tests passed on Rocky ARM64 (15 existing
+optional tests ignored), including five new regressions for defaults, preferred
+size precedence, monitor/client bounds, state exclusions, bounded storage and
+per-Workspace preference round trips. Strict all-target compositor Clippy and
+formatting pass. VM logs: `/tmp/window-size-tests.log`,
+`/tmp/window-sizing-full.log`, `/tmp/window-sizing-clippy.log`.
+No live browser/terminal session was redeployed or visually qualified in this
+step. Next: owner reviews and authorizes publication/deployment.
+
+---
+
+# Overview rail logo accent
+
+Owner requested the Outpost logo's gentle yellow glow on the Overview button's
+upper-right square. The embedded 24px icon now uses a full-color SVG so GTK
+preserves the brand's #FFB12D outline and soft Gaussian glow; the other three
+outlines use the logo's ivory. Geometry, button size and activation are unchanged.
+The existing six focused icon checks pass, and the native rail regression passed
+on private Rocky/Weston. Inspected capture:
+`/tmp/outpost-overview-logo-rail.png`; VM log `/tmp/overview-logo-review.log`.
+Committed with the rail changes on `fix/rail-stability-and-labels`; no push or
+installed-session deployment. Next: owner review/publication direction.
+
+---
+
+# Stable rail order and optional labeled buttons
+
+Owner requested that clicking running-window icons never reorder them, plus an
+optional Windows-style labeled-button mode on horizontal rails that shrinks to
+fit. Bounded maintenance on `fix/rail-stability-and-labels`, based on main
+`59bd1b4`; no push, PR, merge, or installed-session deployment is authorized.
+Active skill: `.agents/skills/hdae-development/SKILL.md`; reload it and project
+records after a context shift.
+
+Cause: the shell consumed compositor stacking order directly. The previous
+opening-order correction existed on `fix/stable-rail-order` (`2fabc08`) but was
+not in main. Commit `8930c65` carries it forward and preserves surviving GTK
+buttons when windows open/close, rather than rebuilding the entire strip.
+
+The display option uses the existing per-Workspace preference/control path:
+Workspace Settings > Running windows > Icons / Labeled buttons. Icons remain
+the default. Labels use window titles, with an unnamed-window fallback. Left
+and right rails hide this option and render only icons, while retaining the
+saved horizontal preference. One native GTK strip divides the space remaining
+after launchers and status controls into equal bounded slots. Labels ellipsize;
+at extreme density the same GTK buttons scale with their native hit targets.
+No focus/title-dependent sizing, polling, preview, or alternate hit-test path.
+
+Evidence on the isolated Rocky ARM64 development VM:
+- Shell: 86 passed, 35 optional GUI tests ignored in the unit run.
+- Compositor: 323 passed, 15 optional tests ignored.
+- Complete `tools/test-settings-ui.sh` passed, including the new native rail
+  regression; that regression is now part of the existing PR/main CI lane.
+- Final rail regression passed again on a private 1280x800 Weston display:
+  stable widget identities/bounds after reversed stacking/focus, preserved
+  survivors on open/close, 40/200-window fit and native pointer picking,
+  all four edges, and icon/label switching. The broader run used 3200x2000.
+- Tokens: 36 tests passed on the host. Strict Shell Clippy and formatting pass.
+- Host full Shell run cannot run the existing D-Bus session-lock test because
+  macOS lacks its service executable; the complete Rocky Shell run passes.
+- The isolated VM has an existing accessibility-bus service permission warning;
+  these are GTK layout/input assertions, not an AT-SPI qualification claim.
+
+VM evidence: `/tmp/rail-shell-final.log`, `/tmp/rail-compositor-tests.log`,
+`/tmp/rail-ui-tests.log`, `/tmp/rail-ui-final.log`, and `/tmp/rail-ui-final/`.
+Host-inspected native captures: `/tmp/rail-labeled-buttons.png` and
+`/tmp/rail-labeled-buttons-crowded.png`. No live laptop/VM session was replaced.
+Next: owner reviews the local implementation; publication remains unrequested.
+
+---
+
 # PR 83 CI repair
 
 Owner authorized repairing the failed/slow checks and pushing the PR branch.

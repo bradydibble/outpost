@@ -106,10 +106,27 @@ shared; no additional rendering or preview pipeline is introduced.
 
 The shell's running-window rail is a projection of compositor-owned WindowIds,
 not a process or application grouping. Each visible item activates one exact
-window. Rail items intentionally do not show hover previews: sampling the final
+window. Items retain window-opening order and surviving GTK buttons across
+focus, title, minimize and inventory updates. Horizontal rails optionally show
+window-title buttons; vertical rails always show icons. The per-Workspace
+`rail-items=icons|labels` preference defaults to icons and is retained while the
+rail is vertical. One native GTK strip allocates the space left by launchers
+and status controls, with equal bounded slots, ellipsized labels and proportional
+button scaling at extreme density. Titles and focus never influence slot width. Rail items intentionally do not show hover previews: sampling the final
 Workspace framebuffer includes any occluding window, while rendering an
 isolated window would create a second application-preview path and additional
 work. Exact activation remains deterministic and inexpensive.
+
+Normal window sizing is per application identity and per Workspace. A completed
+user resize stores logical width/height through the existing preferences file;
+normal-size memory never stores position, title, minimized/maximized/fullscreen
+state, or snapped geometry. New floating windows use saved dimensions first,
+then initial client geometry when supplied, then application defaults (larger
+for recognized browsers). Client size constraints and the current monitor's
+usable area bound the result. Fixed-size clients, parented dialogs, tiling and
+explicit client fullscreen requests retain their existing handling. Each
+Workspace has a bounded 256-application table; disposable Workspace teardown
+clears its table. Focus, close, snap, and monitor changes do not rewrite it.
 
 Every Workspace also owns one containerized isolation domain. Every application
 and descendant process launched in that Workspace executes inside that domain.

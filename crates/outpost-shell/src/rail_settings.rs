@@ -39,12 +39,49 @@ pub fn controls(workspace: usize) -> GtkBox {
         ]
         .map(|(label, width)| (label, format!("v1 rail-size {width}\n"), size == width)),
     ));
+    let style = setting_choice_row(
+        "Running windows",
+        "Icons or window titles. Buttons shrink to fit the rail.",
+        [
+            (
+                "Icons",
+                "v1 rail-items icons\n".to_owned(),
+                !labeled_buttons(workspace),
+            ),
+            (
+                "Labeled buttons",
+                "v1 rail-items labels\n".to_owned(),
+                labeled_buttons(workspace),
+            ),
+        ],
+    );
+    style.set_visible(matches!(edge.as_str(), "top" | "bottom"));
+    let weak = style.downgrade();
+    if let Some(parent) = preferences_path().parent()
+        && let Ok(monitor) = gio::File::for_path(parent)
+            .monitor_directory(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>)
+    {
+        monitor.connect_changed(move |_, file, _, _| {
+            if file.path().as_deref() == Some(preferences_path().as_path())
+                && let Some(style) = weak.upgrade()
+            {
+                style.set_visible(matches!(
+                    configuration(workspace).0.as_str(),
+                    "top" | "bottom"
+                ));
+            }
+        });
+        style.connect_destroy(move |_| {
+            monitor.cancel();
+        });
+    }
+    content.append(&style);
     content
 }
 
 pub struct Layout {
     pub rail: GtkBox,
-    pub running: GtkBox,
+    pub running: rail_strip::RailStrip,
     pub spacer: GtkBox,
     pub status: GtkBox,
     pub tray: GtkBox,
@@ -66,12 +103,12 @@ pub fn watch(workspace: usize, window: &ApplicationWindow, layout: Layout) {
         let Some(window) = weak.upgrade() else {
             return;
         };
-        let config = configuration(workspace);
+        let config = (configuration(workspace), labeled_buttons(workspace));
         if previous.borrow().as_ref() == Some(&config) {
             return;
         }
         *previous.borrow_mut() = Some(config.clone());
-        let (edge, size) = config;
+        let ((edge, size), labels) = config;
         let horizontal = matches!(edge.as_str(), "top" | "bottom");
         let orientation = if horizontal {
             Orientation::Horizontal
@@ -87,7 +124,7 @@ pub fn watch(workspace: usize, window: &ApplicationWindow, layout: Layout) {
                 _ => PositionType::Right,
             });
         }
-        for container in [&layout.rail, &layout.running, &layout.status, &layout.tray] {
+        for container in [&layout.rail, &layout.status, &layout.tray] {
             container.set_orientation(orientation);
         }
         for separator in [&layout.separator, &layout.clock_separator] {
@@ -103,8 +140,8 @@ pub fn watch(workspace: usize, window: &ApplicationWindow, layout: Layout) {
         );
         layout.clock_separator.set_halign(Align::Center);
         layout.clock_separator.set_valign(Align::Center);
-        layout.spacer.set_hexpand(horizontal);
-        layout.spacer.set_vexpand(!horizontal);
+        layout.spacer.set_hexpand(false);
+        layout.spacer.set_vexpand(false);
         layout.rail.set_size_request(
             if horizontal { -1 } else { size },
             if horizontal { size } else { -1 },
@@ -162,6 +199,12 @@ pub fn watch(workspace: usize, window: &ApplicationWindow, layout: Layout) {
             }
         }
         resize_icons(layout.rail.upcast_ref(), icon, status_icon, false);
+        layout
+            .running
+            .configure(horizontal, if horizontal && labels { 180 } else { target });
+        for button in layout.running.buttons() {
+            apply_running_style(&button, horizontal && labels, icon);
+        }
         // A compositor configure can arrive before the preference monitor has
         // reduced GTK's minimum size. Reassert the desired toplevel size after
         // updating the widgets, rather than retaining that larger allocation.
@@ -205,11 +248,71 @@ fn icon_size(rail_size: i32, minimum: i32) -> i32 {
     ((minimum as f64 * rail_size as f64 / RAIL_WIDTH as f64 / 2.0).round() as i32 * 2).max(minimum)
 }
 
-pub fn scale_running_icon(workspace: usize, button: &Button) {
-    button.set_size_request(-1, -1);
-    if let Some(image) = button.child().and_then(|w| w.downcast::<Image>().ok()) {
-        image.set_pixel_size(icon_size(configuration(workspace).1, 24));
+fn labeled_buttons(workspace: usize) -> bool {
+    scoped_preference(
+        &fs::read_to_string(preferences_path()).unwrap_or_default(),
+        workspace,
+        "rail-items",
+    )
+    .is_some_and(|value| value == "labels")
+}
+
+fn apply_running_style(button: &Button, labels: bool, icon_size: i32) {
+    if labels {
+        button.add_css_class("outpost-labeled-window");
+    } else {
+        button.remove_css_class("outpost-labeled-window");
     }
+    if let Some(content) = button.child().and_downcast::<GtkBox>() {
+        content.set_halign(if labels { Align::Fill } else { Align::Center });
+        if let Some(image) = content.first_child().and_downcast::<Image>() {
+            image.set_pixel_size(icon_size);
+        }
+        if let Some(label) = content.last_child().and_downcast::<Label>() {
+            label.set_visible(labels);
+        }
+    }
+}
+
+pub fn running_style(workspace: usize) -> (bool, i32) {
+    let (edge, size) = configuration(workspace);
+    (
+        matches!(edge.as_str(), "top" | "bottom") && labeled_buttons(workspace),
+        icon_size(size, 24),
+    )
+}
+
+pub fn update_running_button(button: &Button, icon: &str, title: &str, style: (bool, i32)) {
+    let content = button.child().and_downcast::<GtkBox>().unwrap_or_else(|| {
+        let content = GtkBox::new(Orientation::Horizontal, 8);
+        content.append(&Image::new());
+        let label = Label::new(None);
+        label.set_ellipsize(pango::EllipsizeMode::End);
+        label.set_width_chars(0);
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        content.append(&label);
+        button.set_child(Some(&content));
+        content
+    });
+    content
+        .first_child()
+        .and_downcast::<Image>()
+        .unwrap()
+        .set_icon_name(Some(icon));
+    let title = if title.trim().is_empty() {
+        "Application window"
+    } else {
+        title
+    };
+    content
+        .last_child()
+        .and_downcast::<Label>()
+        .unwrap()
+        .set_text(title);
+    button.set_tooltip_text(Some(title));
+    button.add_css_class("outpost-running-window");
+    apply_running_style(button, style.0, style.1);
 }
 
 #[cfg(test)]
@@ -217,7 +320,7 @@ mod tests {
     use super::*;
     use crate::overview::tests::{capture, descendants, settle, window};
 
-    fn refresh_running_windows(workspace: usize, container: &GtkBox, path: &Path) {
+    fn refresh_running_windows(workspace: usize, container: &rail_strip::RailStrip, path: &Path) {
         update_running_windows(workspace, container, path, &mut Default::default());
     }
 
@@ -231,6 +334,130 @@ mod tests {
                 assert!(pixels <= size - 12);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires isolated GTK display"]
+    fn native_rail_labels_fit_and_focus_preserves_positions() {
+        gtk::init().unwrap();
+        let app = Application::builder()
+            .application_id("org.resf.outpost.RailLabelsTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+        fs::create_dir_all(preferences_path().parent().unwrap()).unwrap();
+        let path = window_state_path(1);
+        let state = |count: u64, reverse: bool| {
+            let mut ids: Vec<_> = (1..=count).collect();
+            if reverse {
+                ids.reverse();
+            }
+            format!("v2\n{}", ids.into_iter().map(|id| format!("{id}\toutpost-terminal-symbolic\t{}\tTerminal {id} — a long window title to ellipsize\n", if reverse && id == 1 { "focused" } else { "visible" })).collect::<String>())
+        };
+        fs::write(
+            preferences_path(),
+            "workspace.1.rail-edge=bottom\nworkspace.1.rail-items=labels\n",
+        )
+        .unwrap();
+        fs::write(&path, state(3, false)).unwrap();
+        build_ui(&app, 1);
+        settle();
+        let w = window(&app, "Outpost Shell Workspace 1");
+        let strip = descendants(&w.child().unwrap())
+            .into_iter()
+            .find_map(|widget| widget.downcast::<rail_strip::RailStrip>().ok())
+            .unwrap();
+        let buttons = strip.buttons();
+        assert_eq!(buttons.len(), 3);
+        let bounds: Vec<_> = buttons
+            .iter()
+            .map(|button| button.compute_bounds(&strip).unwrap())
+            .collect();
+        let control = controls(1);
+        let style = control.last_child().unwrap();
+        assert!(style.is_visible());
+        for button in &buttons {
+            assert!(button.has_css_class("outpost-labeled-window"));
+            assert!(button.child().unwrap().last_child().unwrap().is_visible());
+        }
+        capture(&w, "rail-labeled-buttons");
+        fs::write(&path, state(3, true)).unwrap();
+        settle();
+        assert_eq!(strip.buttons(), buttons);
+        for (button, before) in buttons.iter().zip(bounds) {
+            assert_eq!(button.compute_bounds(&strip).unwrap(), before);
+            let center = gtk::graphene::Point::new(
+                before.x() + before.width() / 2.0,
+                before.y() + before.height() / 2.0,
+            );
+            let picked = strip
+                .pick(
+                    center.x() as f64,
+                    center.y() as f64,
+                    gtk::PickFlags::DEFAULT,
+                )
+                .unwrap();
+            assert!(picked == *button.upcast_ref::<gtk::Widget>() || picked.is_ancestor(button));
+        }
+        // Opening/closing other windows must retain each surviving button.
+        for count in [40, 200, 2] {
+            fs::write(&path, state(count, true)).unwrap();
+            settle();
+            assert_eq!(strip.buttons()[0], buttons[0]);
+            assert_eq!(strip.buttons()[1], buttons[1]);
+            let mut end = 0.0;
+            for button in strip.buttons() {
+                let bounds = button.compute_bounds(&strip).unwrap();
+                assert!(bounds.x() >= end - 0.1);
+                end = bounds.x() + bounds.width();
+                assert!(
+                    end <= strip.width() as f32 + 0.1,
+                    "buttons must fit: {end} > {}",
+                    strip.width()
+                );
+                let picked = strip
+                    .pick(
+                        (bounds.x() + bounds.width() / 2.0) as f64,
+                        (bounds.y() + bounds.height() / 2.0) as f64,
+                        gtk::PickFlags::DEFAULT,
+                    )
+                    .unwrap();
+                assert!(
+                    picked == *button.upcast_ref::<gtk::Widget>() || picked.is_ancestor(&button),
+                    "compressed button must keep its pointer target"
+                );
+            }
+            if count == 40 {
+                capture(&w, "rail-labeled-buttons-crowded");
+            }
+        }
+        for edge in ["left", "right", "top", "bottom"] {
+            fs::write(
+                preferences_path(),
+                format!("workspace.1.rail-edge={edge}\nworkspace.1.rail-items=labels\n"),
+            )
+            .unwrap();
+            settle();
+            let horizontal = matches!(edge, "top" | "bottom");
+            assert_eq!(style.is_visible(), horizontal);
+            for button in strip.buttons() {
+                assert_eq!(button.has_css_class("outpost-labeled-window"), horizontal);
+                assert_eq!(
+                    button.child().unwrap().last_child().unwrap().is_visible(),
+                    horizontal
+                );
+            }
+        }
+        fs::write(
+            preferences_path(),
+            "workspace.1.rail-edge=bottom\nworkspace.1.rail-items=icons\n",
+        )
+        .unwrap();
+        settle();
+        assert!(!strip.buttons()[0].has_css_class("outpost-labeled-window"));
+        capture(&w, "rail-icons");
+        w.close();
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -335,7 +562,7 @@ mod tests {
         });
         let path = outpost_tokens::runtime_path("hover-test-windows");
         fs::write(&path, "v2\n1\toutpost-terminal-symbolic\tvisible\tTerminal — build\n2\toutpost-terminal-symbolic\tfocused\tTerminal — logs\n").unwrap();
-        let container = GtkBox::new(Orientation::Horizontal, 4);
+        let container = rail_strip::RailStrip::new();
         refresh_running_windows(1, &container, &path);
         let button = container
             .first_child()
@@ -388,14 +615,14 @@ mod tests {
             window.close();
         }
         let path = outpost_tokens::runtime_path("rail-focus-test");
-        let container = GtkBox::new(Orientation::Horizontal, 4);
+        let container = rail_strip::RailStrip::new();
         fs::write(&path, "v2\n1\toutpost-files-symbolic\tfocused\tFiles\n2\toutpost-search-symbolic\tvisible\tSearch\n").unwrap();
         refresh_running_windows(1, &container, &path);
         let first = container.first_child().unwrap();
         let second = first.next_sibling().unwrap();
         assert!(first.has_css_class("window-focused"));
         assert!(!second.has_css_class("window-focused"));
-        fs::write(&path, "v2\n1\toutpost-files-symbolic\tminimized\tFiles\n2\toutpost-search-symbolic\tfocused\tSearch\n").unwrap();
+        fs::write(&path, "v2\n2\toutpost-search-symbolic\tfocused\tSearch\n1\toutpost-files-symbolic\tminimized\tFiles\n").unwrap();
         refresh_running_windows(1, &container, &path);
         assert_eq!(container.first_child(), Some(first.clone()));
         assert_eq!(first.next_sibling(), Some(second.clone()));
