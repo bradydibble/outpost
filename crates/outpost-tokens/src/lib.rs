@@ -2,7 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::{env, ffi::OsString, path::PathBuf};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 /// Destinations owned by session-wide Settings, shared by navigation and routing.
 pub const GLOBAL_SETTINGS_PAGES: &[&str] = &[
@@ -1416,14 +1420,16 @@ pub fn gtk_theme_stylesheet() -> String {
          headerbar, .titlebar {{ min-height: {header_height}px; padding: 0 5px; background-color: {surface}; background-image: none; color: {text}; border-bottom: 1px solid {border}; border-radius: 0; box-shadow: none; }}\n\
          headerbar .title {{ font-size: 12px; font-weight: 600; }}\n\
          headerbar image {{ -gtk-icon-size: 16px; }}\n\
-         headerbar button {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0 4px; margin: 0 1px; border-radius: 0; }}\n\
-         headerbar windowcontrols button, headerbar button.titlebutton {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0; }}\n\
+         headerbar button {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0 4px; margin: 0 1px; border-radius: 0; background-color: transparent; border-color: transparent; }}\n\
+         headerbar windowcontrols button, headerbar .titlebutton {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0; background-color: {raised}; border-color: {border}; }}\n\
+         headerbar windowcontrols button image, headerbar windowcontrols button:hover image, headerbar windowcontrols button:active image {{ background-color: transparent; padding: 0; }}\n\
          headerbar:backdrop, .titlebar:backdrop {{ background-color: {canvas}; color: {muted}; }}\n\
          popover > contents, menu, .menu {{ background-color: {surface}; color: {text}; border: 1px solid {border}; border-radius: 0; box-shadow: 0 16px 42px rgba(0, 0, 0, 0.50); }}\n\
          entry, textview, treeview.view, listview, columnview {{ background-color: {surface}; color: {text}; }}\n\
          button {{ background-color: {raised}; background-image: none; color: {text}; border: 1px solid {border}; border-radius: 0; box-shadow: none; }}\n\
-         button:hover {{ background-color: {accent_soft}; border-color: {accent}; }}\n\
-         button:checked, button:active, .suggested-action {{ background-color: {accent}; color: #17130e; border-color: {accent}; }}\n\
+         button:hover {{ background-image: image(alpha(currentColor, 0.1)); border-color: {border_strong}; }}\n\
+         button:checked, button:active {{ background-color: {accent_soft}; color: {text}; border-color: {accent}; box-shadow: inset 0 -2px {accent}; }}\n\
+         .suggested-action, .suggested-action:hover, .suggested-action:active {{ background-color: {accent}; color: #17130e; border-color: transparent; }}\n\
          switch {{ min-width: 42px; min-height: 22px; border-radius: 12px; }}\n\
          switch slider {{ min-width: 20px; min-height: 20px; border-radius: 10px; }}\n\
          selection, *:selected {{ background-color: {accent_soft}; color: {text}; }}\n\
@@ -1472,20 +1478,66 @@ pub fn gtk_theme_stylesheet_for(appearance: Appearance) -> String {
          headerbar, .titlebar {{ min-height: {header_height}px; padding: 0 5px; background-color: {surface}; background-image: none; color: {text}; border-bottom: 1px solid {border}; border-radius: 0; box-shadow: none; }}\n\
          headerbar .title {{ font-size: 12px; font-weight: 600; }}\n\
          headerbar image {{ -gtk-icon-size: 16px; }}\n\
-         headerbar button {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0 4px; margin: 0 1px; border-radius: 0; }}\n\
-         headerbar windowcontrols button, headerbar button.titlebutton {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0; }}\n\
+         headerbar button {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0 4px; margin: 0 1px; border-radius: 0; background-color: transparent; border-color: transparent; }}\n\
+         headerbar windowcontrols button, headerbar .titlebutton {{ min-width: {header_control}px; min-height: {header_control}px; padding: 0; background-color: {raised}; border-color: {border}; }}\n\
+         headerbar windowcontrols button image, headerbar windowcontrols button:hover image, headerbar windowcontrols button:active image {{ background-color: transparent; padding: 0; }}\n\
          headerbar:backdrop, .titlebar:backdrop {{ background-color: {canvas}; color: {muted}; }}\n\
          popover > contents, menu, .menu {{ background-color: {surface}; color: {text}; border: 1px solid {border}; border-radius: 0; box-shadow: 0 16px 42px rgba(13, 27, 26, 0.22); }}\n\
          entry, textview, treeview.view, listview, columnview {{ background-color: {surface}; color: {text}; }}\n\
          button {{ background-color: {raised}; background-image: none; color: {text}; border: 1px solid {border}; border-radius: 0; box-shadow: none; }}\n\
-         button:hover {{ background-color: {accent_soft}; border-color: {accent}; }}\n\
-         button:checked, button:active, .suggested-action {{ background-color: {accent}; color: #fffaf4; border-color: {accent}; }}\n\
+         button:hover {{ background-image: image(alpha(currentColor, 0.1)); border-color: {border_strong}; }}\n\
+         button:checked, button:active {{ background-color: {accent_soft}; color: {text}; border-color: {accent}; box-shadow: inset 0 -2px {accent}; }}\n\
+         .suggested-action, .suggested-action:hover, .suggested-action:active {{ background-color: {accent}; color: #fffaf4; border-color: transparent; }}\n\
          switch {{ min-width: 42px; min-height: 22px; border-radius: 12px; }}\n\
          switch slider {{ min-width: 20px; min-height: 20px; border-radius: 10px; }}\n\
          selection, *:selected {{ background-color: {accent_soft}; color: {text}; }}\n\
          scrollbar slider {{ background-color: {border_strong}; border-radius: 0; min-width: 8px; min-height: 8px; }}",
         header_height = APPLICATION_HEADER_HEIGHT,
         header_control = APPLICATION_HEADER_CONTROL,
+    )
+}
+
+/// Writes a theme folder for GTK 4 and GTK 3 programs.
+pub fn write_gtk_theme(
+    folder: &Path,
+    appearance: Appearance,
+    stylesheet: &str,
+) -> std::io::Result<()> {
+    let gtk4 = gtk4_theme_file(appearance, stylesheet);
+    for (version, contents) in [("gtk-4.0", gtk4.as_str()), ("gtk-3.0", stylesheet)] {
+        let directory = folder.join(version);
+        std::fs::create_dir_all(&directory)?;
+        std::fs::write(directory.join("gtk.css"), contents)?;
+    }
+    Ok(())
+}
+
+/// The gtk.css of a GTK 4 theme. libadwaita leaves out its own style when
+/// GTK_THEME names a theme, so the theme brings that style for its programs and
+/// gives it Outpost's colors. Other GTK 4 programs skip the two imports.
+fn gtk4_theme_file(appearance: Appearance, stylesheet: &str) -> String {
+    let defaults = match appearance {
+        Appearance::Dark => "dark",
+        Appearance::Light => "light",
+    };
+    format!(
+        "@import url(\"resource:///org/gnome/Adwaita/styles/base.css\");\n\
+         @import url(\"resource:///org/gnome/Adwaita/styles/defaults-{defaults}.css\");\n\
+         @define-color headerbar_bg_color @view_bg_color;\n\
+         @define-color headerbar_fg_color @window_fg_color;\n\
+         @define-color headerbar_backdrop_color @window_bg_color;\n\
+         @define-color sidebar_bg_color @view_bg_color;\n\
+         @define-color sidebar_fg_color @window_fg_color;\n\
+         @define-color sidebar_backdrop_color @window_bg_color;\n\
+         @define-color secondary_sidebar_bg_color @view_bg_color;\n\
+         @define-color secondary_sidebar_fg_color @window_fg_color;\n\
+         @define-color secondary_sidebar_backdrop_color @window_bg_color;\n\
+         @define-color card_fg_color @window_fg_color;\n\
+         @define-color dialog_bg_color @view_bg_color;\n\
+         @define-color dialog_fg_color @window_fg_color;\n\
+         @define-color popover_bg_color @view_bg_color;\n\
+         @define-color popover_fg_color @window_fg_color;\n\
+         {stylesheet}"
     )
 }
 
@@ -1841,6 +1893,31 @@ mod tests {
         assert!(css.contains("min-height: 36px"));
         assert!(css.contains("headerbar windowcontrols button"));
         assert!(css.contains("accent_bg_color"));
+    }
+
+    #[test]
+    fn gtk4_theme_file_brings_the_libadwaita_style_in_outpost_colors() {
+        for (appearance, defaults) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
+            let stylesheet = gtk_theme_stylesheet_for(appearance);
+            let file = gtk4_theme_file(appearance, &stylesheet);
+            // GTK ignores an import after the first rule.
+            let mut lines = file.lines();
+            for name in ["base", &format!("defaults-{defaults}")] {
+                assert_eq!(
+                    lines.next().unwrap(),
+                    format!("@import url(\"resource:///org/gnome/Adwaita/styles/{name}.css\");")
+                );
+            }
+            assert!(file.ends_with(&stylesheet));
+            assert!(!stylesheet.contains("@import"));
+            assert!(
+                stylesheet.contains("background-color: transparent; border-color: transparent;")
+            );
+            // A chosen button next to the one under the pointer.
+            assert_eq!(stylesheet.matches("box-shadow: inset 0 -2px").count(), 1);
+            let hovered = stylesheet.split("\nbutton:hover {").nth(1).unwrap();
+            assert!(!hovered.lines().next().unwrap().contains("accent"));
+        }
     }
 
     #[test]

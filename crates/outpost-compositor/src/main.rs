@@ -380,11 +380,7 @@ fn install_gtk_theme() -> io::Result<()> {
                 let stylesheet = outpost_tokens::gtk_theme_stylesheet_for_customization(
                     appearance, theme, accent,
                 );
-                for version in ["gtk-4.0", "gtk-3.0"] {
-                    let directory = theme_root.join(version);
-                    std::fs::create_dir_all(&directory)?;
-                    std::fs::write(directory.join("gtk.css"), &stylesheet)?;
-                }
+                outpost_tokens::write_gtk_theme(&theme_root, appearance, &stylesheet)?;
             }
         }
     }
@@ -1879,11 +1875,7 @@ fn install_workspace_gtk_theme(
     let root = outpost_tokens::gtk_theme_data_dir()
         .join("themes")
         .join(&name);
-    for version in ["gtk-4.0", "gtk-3.0"] {
-        let directory = root.join(version);
-        fs::create_dir_all(&directory)?;
-        fs::write(directory.join("gtk.css"), &stylesheet)?;
-    }
+    outpost_tokens::write_gtk_theme(&root, appearance, &stylesheet)?;
     Ok(name)
 }
 
