@@ -75,7 +75,9 @@ pub(super) fn memory_output(
         workspace_close_confirmation_state: None,
         zoom_notice: None,
         notification_toasts: None,
-        session_transition_overlay: create_session_transition_overlay(size)?,
+        session_transition_overlays: vec![create_session_transition_overlay(size)?],
+        session_animation_started: Instant::now(),
+        session_animation_enabled: true,
         sleep_transition_overlay: MemoryRenderBuffer::from_slice(
             &[0, 0, 0, 255],
             Fourcc::Argb8888,

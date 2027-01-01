@@ -35,12 +35,16 @@ narrow privileged children such as the Workspace network broker; they are not
 separate systemd services. No desktop process runs as root.
 
 Login branding uses the native greeter widget as its sole rendering source. After
-accepted authentication, OLM copies its bounded, owner-checked, branding-only PNG
-into a root-owned runtime file. OLM reserves a free VT for the authenticated
+accepted authentication, OLM copies up to four bounded, owner-checked, branding-only
+PNGs prepared before sign-in into root-owned runtime files. Authentication does
+not wait for an animation cycle or poll for missing artwork. OLM reserves a free VT for the authenticated
 session, sets graphics mode before activation, and activates the greeter's VT on
 return. Separate logind sessions cannot overlap on the same VT. The authenticated
 compositor primes its initial
-scanouts and existing fade overlay with that frame. OLM retains the seat-paused
+scanouts and existing fade overlay with those frames, crossfading continuously
+until the desktop is ready and then fading out without a minimum display time.
+Reduced-motion mode stays on the first frame. Temporary branding buffers are
+released after the fade. OLM retains the seat-paused
 greeter until a per-login readiness token acknowledges desktop presentation, with
 a ten-second bound. Login forms, credentials and Workspace pixels are not
 transferred across identities. Missing/corrupt artwork uses an opaque black cover.

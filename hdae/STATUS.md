@@ -1,3 +1,19 @@
+# Login startup delay and looping branding
+
+Removed OLM's fixed 3.4-second post-authentication sleep and up-to-three-second
+artwork polling. The greeter prepares up to four branding-only PNGs before sign-in;
+OLM validates and transfers them without waiting for an animation cycle. The
+greeter departure animation now keeps looping, and the desktop's existing cover
+crossfades the transferred frames while shell startup is pending. Existing rail
+readiness triggers the desktop fade immediately; reduced motion remains static.
+Temporary full-output branding buffers are released after the fade.
+
+Verification: Rocky greeter unit tests (16), login-manager tests (44), native GTK
+splash regression (including all four distinct exported images and continued
+cycling after 3.4 seconds), focused compositor handoff/fade tests, and strict
+Clippy for greeter/login-manager/compositor passed. Live login timing and visual
+acceptance remain pending; this change has not been deployed to the demo VM.
+
 # Rail kill confirmation correction
 
 Replaced the rail-anchored confirmation popover with a stock GTK MessageDialog.

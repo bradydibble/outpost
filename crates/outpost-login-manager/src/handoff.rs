@@ -12,6 +12,30 @@ pub const READY_NAME: &str = "outpost-login-ready";
 pub const TOKEN_ENV: &str = "OUTPOST_LOGIN_HANDOFF";
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The initial frame keeps the original path for static-logo compatibility.
+pub fn frame_path(base: &Path, index: usize) -> std::path::PathBuf {
+    if index == 0 {
+        base.to_path_buf()
+    } else {
+        base.with_extension(format!("{index}.png"))
+    }
+}
+
+/// Crossfade consecutive branding frames continuously while startup is pending.
+pub fn animation_frame(seconds: f64, count: usize) -> (usize, usize, f32) {
+    if count <= 1 {
+        return (0, 0, 0.0);
+    }
+    let phase = seconds.max(0.0) / 0.5;
+    let current = phase.floor() as usize % count;
+    let mix = phase.fract() as f32;
+    (
+        current,
+        (current + 1) % count,
+        mix * mix * (3.0 - 2.0 * mix),
+    )
+}
+
 pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 33
         || bytes.len() as u64 > MAX_BYTES
@@ -58,16 +82,27 @@ pub fn is_ready(path: &Path, token: &str) -> bool {
         .is_some_and(|value| !token.is_empty() && value == token)
 }
 
-pub fn publish(bytes: &[u8]) -> io::Result<()> {
-    let temporary = format!("{IMAGE}.new");
+pub fn publish_frame(bytes: &[u8], index: usize) -> io::Result<()> {
+    let destination = frame_path(Path::new(IMAGE), index);
+    let temporary = destination.with_extension("new");
     fs::write(&temporary, bytes)?;
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o644))?;
-    fs::rename(temporary, IMAGE)
+    fs::rename(temporary, destination)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn branding_animation_wraps_without_a_deadline() {
+        for seconds in [0.0, 2.0, 20.0, 200.0] {
+            assert_eq!(animation_frame(seconds, 4), (0, 1, 0.0));
+            assert_eq!(animation_frame(seconds + 0.25, 4), (0, 1, 0.5));
+            assert_eq!(animation_frame(seconds + 1.75, 4), (3, 0, 0.5));
+        }
+        assert_eq!(animation_frame(100.0, 1), (0, 0, 0.0));
+    }
+
     #[test]
     fn bounded_frame_dimensions() {
         let mut bytes = vec![0; 33];

@@ -2969,7 +2969,9 @@ struct DirectOutput {
     workspace_close_confirmation_state: Option<WorkspaceCloseConfirmation>,
     zoom_notice: Option<MemoryRenderBuffer>,
     notification_toasts: Option<MemoryRenderBuffer>,
-    session_transition_overlay: MemoryRenderBuffer,
+    session_transition_overlays: Vec<MemoryRenderBuffer>,
+    session_animation_started: Instant,
+    session_animation_enabled: bool,
     sleep_transition_overlay: MemoryRenderBuffer,
 }
 
@@ -4113,19 +4115,39 @@ impl DirectOutput {
                 )
             })
             .transpose()?;
-        let session_transition = (session_fade_alpha > 0.0)
-            .then(|| {
-                MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    (0.0, 0.0),
-                    &self.session_transition_overlay,
-                    Some(session_fade_alpha),
-                    Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
-                    Some(self.size.to_logical(1)),
-                    Kind::Unspecified,
-                )
-            })
-            .transpose()?;
+        let mut session_transition = Vec::new();
+        if session_fade_alpha > 0.0 {
+            let seconds = if self.session_animation_enabled {
+                self.session_animation_started.elapsed().as_secs_f64()
+            } else {
+                0.0
+            };
+            let (current, next, mix) = outpost_login_manager::handoff::animation_frame(
+                seconds,
+                self.session_transition_overlays.len(),
+            );
+            // Render elements are front-to-back. Preserve the total cover
+            // opacity while crossfading, including during the desktop reveal.
+            let top = session_fade_alpha * mix;
+            let base = if top < 1.0 {
+                session_fade_alpha * (1.0 - mix) / (1.0 - top)
+            } else {
+                0.0
+            };
+            for (index, alpha) in [(next, top), (current, base)] {
+                if alpha > 0.0 {
+                    session_transition.push(MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        (0.0, 0.0),
+                        &self.session_transition_overlays[index],
+                        Some(alpha),
+                        Some(Rectangle::from_size(self.physical_size.to_logical(1)).to_f64()),
+                        Some(self.size.to_logical(1)),
+                        Kind::Unspecified,
+                    )?);
+                }
+            }
+        }
         {
             let views = transition_views.map_or_else(
                 || workspace_views(workspace_models, workspace_active, self.size, view_mode),
@@ -4240,9 +4262,7 @@ impl DirectOutput {
                 frame.clear(Color32F::BLACK, &damage)?;
                 draw_render_elements(&mut frame, 1.0, &saver_elements, &damage)?;
             }
-            if let Some(transition) = session_transition {
-                draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
-            }
+            draw_render_elements(&mut frame, self.scale, &session_transition, &damage)?;
             if let Some(transition) = sleep_transition {
                 draw_render_elements(&mut frame, self.scale, &[transition], &damage)?;
             }
@@ -8287,6 +8307,10 @@ impl State {
         self.prune_dead_surfaces();
         let now = Instant::now();
         if self.session_fade_pending {
+            if !self.preferences.reduced_motion && self.output.session_transition_overlays.len() > 1
+            {
+                self.output_dirty = true;
+            }
             let rails_ready = self
                 .workspace_active
                 .iter()
@@ -8405,7 +8429,9 @@ impl State {
                 .max(workspace_render_started.elapsed().as_micros() as u64);
             self.metrics.workspace_frames[index] += 1;
         }
-        let full_output_damage = self.full_output_damage;
+        let full_output_damage = self.full_output_damage
+            || self.session_fade_pending
+            || self.session_fade_started.is_some();
         let mut output_damage = output_damage(
             &self.workspace_models,
             &self.workspace_active,
@@ -8498,6 +8524,7 @@ impl State {
                 })
                 .collect();
             self.output.privacy = self.session_lock.is_some() || self.greeter_mode;
+            self.output.session_animation_enabled = !self.preferences.reduced_motion;
             self.output.render(
                 &mut self.renderer,
                 &self.workspace_buffers,
@@ -8697,8 +8724,9 @@ impl State {
         }) {
             self.output_dirty = true;
             self.full_output_damage = true;
-        } else {
-            self.session_fade_started = None;
+        } else if self.session_fade_started.take().is_some() {
+            // Full-output branding textures are only needed during startup.
+            self.output.session_transition_overlays.clear();
         }
         if let Some(preview) = self.snap_preview
             && !self.preferences.reduced_motion
@@ -13820,7 +13848,7 @@ fn try_card(
         vec![0; pitch * height as usize],
         vec![0; pitch * height as usize],
     ];
-    let handoff_surface = load_login_handoff(output_size);
+    let handoff_surface = load_login_handoff(output_size, 0);
     if let Some(surface) = handoff_surface.as_ref() {
         surface.flush();
         surface.with_data(|data| {
@@ -13907,22 +13935,37 @@ fn try_card(
             workspace_close_confirmation_state: None,
             zoom_notice: None,
             notification_toasts: None,
-            session_transition_overlay: if let Some(mut surface) = handoff_surface {
-                surface.flush();
-                let data = surface.data()?;
-                MemoryRenderBuffer::from_slice(
-                    &data,
-                    Fourcc::Argb8888,
-                    (output_size.w, output_size.h),
-                    1,
-                    Transform::Normal,
-                    Some(vec![Rectangle::from_size(
-                        (output_size.w, output_size.h).into(),
-                    )]),
-                )
-            } else {
-                create_session_transition_overlay(output_size)?
+            session_transition_overlays: {
+                let mut buffers = Vec::new();
+                for index in 0..4 {
+                    let surface = if index == 0 {
+                        handoff_surface.clone()
+                    } else {
+                        load_login_handoff(output_size, index)
+                    };
+                    let Some(surface) = surface else { break };
+                    surface.flush();
+                    // clone the surface data, without needing exclusive Cairo ownership.
+                    let mut pixels = Vec::new();
+                    surface.with_data(|data| pixels.extend_from_slice(data))?;
+                    buffers.push(MemoryRenderBuffer::from_slice(
+                        &pixels,
+                        Fourcc::Argb8888,
+                        (output_size.w, output_size.h),
+                        1,
+                        Transform::Normal,
+                        Some(vec![Rectangle::from_size(
+                            (output_size.w, output_size.h).into(),
+                        )]),
+                    ));
+                }
+                if buffers.is_empty() {
+                    buffers.push(create_session_transition_overlay(output_size)?);
+                }
+                buffers
             },
+            session_animation_started: Instant::now(),
+            session_animation_enabled: true,
             sleep_transition_overlay: MemoryRenderBuffer::from_slice(
                 &[0, 0, 0, 255],
                 Fourcc::Argb8888,
@@ -13997,7 +14040,7 @@ fn create_overview_chrome(
     ))
 }
 
-fn load_login_handoff(size: Size<i32, Physical>) -> Option<cairo::ImageSurface> {
+fn load_login_handoff(size: Size<i32, Physical>, index: usize) -> Option<cairo::ImageSurface> {
     use outpost_login_manager::handoff;
     if env::var(handoff::TOKEN_ENV)
         .ok()
@@ -14007,7 +14050,8 @@ fn load_login_handoff(size: Size<i32, Physical>) -> Option<cairo::ImageSurface> 
     {
         return None;
     }
-    let bytes = handoff::read_image(Path::new(handoff::IMAGE), 0).ok()?;
+    let bytes =
+        handoff::read_image(&handoff::frame_path(Path::new(handoff::IMAGE), index), 0).ok()?;
     let image = cairo::ImageSurface::create_from_png(&mut std::io::Cursor::new(bytes)).ok()?;
     compose_handoff_image(&image, size).ok()
 }
