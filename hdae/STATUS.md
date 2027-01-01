@@ -1,3 +1,18 @@
+# Rail kill confirmation correction
+
+Replaced the rail-anchored confirmation popover with a stock GTK MessageDialog.
+The selected app is restored/focused first; same-client rail transients now use
+existing compositor modal handling before rail classification, centered over the
+app and clamped to its monitor. Cancel is the default; only explicit confirmation
+sends SIGKILL. The dialog keeps GTK theme colors and standard destructive styling.
+A transient whose app disappears is closed rather than classified as another rail.
+
+Verification: native GTK icon/label menu and modal confirmation test passed in
+an isolated Rocky/Weston display; native capture inspected. Three focused dialog/
+placement tests, all 36 token tests, and strict shell/compositor Clippy passed.
+The live VM desktop has not been redeployed with this correction or the preceding
+softer highlight change; live compositor visual acceptance remains pending.
+
 # Rail window context menus
 
 Owner requested right-click menus on running icons and labels, and explicitly

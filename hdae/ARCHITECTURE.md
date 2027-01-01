@@ -120,7 +120,11 @@ work. Exact activation remains deterministic and inexpensive.
 Rail context menus use native GTK popovers and compositor-validated WindowIds.
 Show, minimize, maximize, restore and graceful close reuse the existing window
 operations. The owning unlocked Workspace alone may issue a window action.
-Kill requires confirmation and sends SIGKILL through a stable Linux pidfd: named
+Kill restores/focuses the selected window, then uses a standard GTK MessageDialog
+with Cancel as the default. Same-client rail transients map through the existing
+Workspace modal path before shell/rail classification; they center on the focused
+application and remain inside its monitor. The dialog uses GTK theme colors rather
+than the transparent rail surface. Confirmation sends SIGKILL through a stable Linux pidfd: named
 Wayland peers supply SO_PEERPIDFD, while inherited socket connections resolve
 and recheck socket holders only within the owning Workspace's process tree.
 No application-name matching or caller-provided PID is used. Missing process

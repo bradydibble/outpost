@@ -6534,15 +6534,33 @@ impl State {
         parent: &WlSurface,
     ) -> Option<(usize, CoreRect)> {
         let record = self.record_for_surface(parent)?;
-        let SurfaceRole::Client(owner) = record.role else {
-            return None;
+        let model = &self.workspace_models[record.workspace];
+        let (owner, rail_dialog) = match record.role {
+            SurfaceRole::Client(owner) => (owner, false),
+            // Only the rail's own client may create a rail transient. Restore
+            // and focus the selected app before presenting the GTK dialog.
+            SurfaceRole::Rail
+                if surface
+                    .client()
+                    .zip(parent.client())
+                    .is_some_and(|(child, parent)| child.id() == parent.id()) =>
+            {
+                (model.focused()?, true)
+            }
+            _ => return None,
         };
-        let work_area = self.workspace_models[record.workspace].window_work(owner);
+        let work_area = model.window_work(owner);
         let (min, max) = with_states(surface, |states| {
             let cached = *states.cached_state.get::<SurfaceCachedState>().current();
             (cached.min_size, cached.max_size)
         });
-        let geometry = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+        let geometry = if rail_dialog {
+            let target = model.window_geometry(owner)?;
+            let size = parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h));
+            centered_fixed_geometry(target, (size.width, size.height), work_area)
+        } else {
+            parented_dialog_rect(work_area, (min.w, min.h), (max.w, max.h))
+        };
         Some((record.workspace, geometry))
     }
 
@@ -6636,37 +6654,6 @@ impl State {
         if shell_workspace.is_some() && title.is_none() {
             return;
         }
-        if let Some(workspace) = shell_workspace {
-            self.surfaces[record_index].workspace = workspace;
-            let empty = title
-                .as_deref()
-                .is_some_and(|title| title.starts_with("Outpost Empty Workspace"));
-            self.surfaces[record_index].role = if empty {
-                SurfaceRole::Empty
-            } else {
-                SurfaceRole::Rail
-            };
-            let size = if empty {
-                let work_area = self.workspace_models[workspace].work_area();
-                (work_area.width, work_area.height)
-            } else {
-                let rail = self.workspace_models[workspace].rail_geometry();
-                (rail.width, rail.height)
-            };
-            surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Activated);
-                state.size = Some(size.into());
-            });
-            surface.send_configure();
-            tracing::info!(
-                workspace = workspace + 1,
-                empty,
-                "mapped native GTK shell surface"
-            );
-            self.damage_workspace(workspace, true);
-            return;
-        }
-
         if let Some((workspace, geometry)) = parent
             .as_ref()
             .and_then(|parent| self.parented_dialog_geometry(surface.wl_surface(), parent))
@@ -6698,6 +6685,43 @@ impl State {
             // own surface damage. Force the transition into both scanouts on
             // its first frame so pointer motion is not needed to complete it.
             self.full_output_damage = true;
+            return;
+        }
+
+        if let Some(workspace) = shell_workspace {
+            // A transient whose target vanished must never become a second
+            // rail (for example, if an app exits while confirmation opens).
+            if parent.is_some() {
+                surface.send_close();
+                return;
+            }
+            self.surfaces[record_index].workspace = workspace;
+            let empty = title
+                .as_deref()
+                .is_some_and(|title| title.starts_with("Outpost Empty Workspace"));
+            self.surfaces[record_index].role = if empty {
+                SurfaceRole::Empty
+            } else {
+                SurfaceRole::Rail
+            };
+            let size = if empty {
+                let work_area = self.workspace_models[workspace].work_area();
+                (work_area.width, work_area.height)
+            } else {
+                let rail = self.workspace_models[workspace].rail_geometry();
+                (rail.width, rail.height)
+            };
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Activated);
+                state.size = Some(size.into());
+            });
+            surface.send_configure();
+            tracing::info!(
+                workspace = workspace + 1,
+                empty,
+                "mapped native GTK shell surface"
+            );
+            self.damage_workspace(workspace, true);
             return;
         }
 
@@ -20799,6 +20823,23 @@ mod tests {
             assert_eq!(dialog.x - work_area.x, work_area.right() - dialog.right());
             assert_eq!(dialog.y - work_area.y, work_area.bottom() - dialog.bottom());
         }
+    }
+
+    #[test]
+    fn rail_confirmation_centers_on_selected_window_and_fits_its_monitor() {
+        let work = CoreRect::new(1280, 0, 1280, 740);
+        let selected = CoreRect::new(1400, 100, 800, 500);
+        let size = parented_dialog_rect(work, (360, 180), (360, 180));
+        assert_eq!(
+            centered_fixed_geometry(selected, (size.width, size.height), work),
+            CoreRect::new(1620, 260, 360, 180)
+        );
+        let edge = centered_fixed_geometry(
+            CoreRect::new(2460, 640, 100, 100),
+            (size.width, size.height),
+            work,
+        );
+        assert_eq!(edge, CoreRect::new(2200, 560, 360, 180));
     }
 
     #[test]

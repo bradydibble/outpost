@@ -64,51 +64,54 @@ fn present(button: &Button, workspace: usize, window: u64, x: f64, y: f64) {
 }
 
 fn confirm_kill(owner: &Button, workspace: usize, window: u64) {
-    // Rail dialogs must be Wayland popups, not additional shell toplevels:
-    // the compositor reserves shell toplevels for the rail itself.
-    let popover = gtk::Popover::new();
-    popover.add_css_class("outpost-file-context-menu");
-    popover.set_has_arrow(false);
-    popover.set_parent(owner);
-    let content = GtkBox::new(Orientation::Vertical, 12);
-    let warning = Label::new(Some(
-        "Kill this application?\nAll its windows will close. Unsaved work will be lost.",
-    ));
-    warning.set_wrap(true);
-    warning.set_max_width_chars(36);
-    content.append(&warning);
-    let buttons = GtkBox::new(Orientation::Horizontal, 8);
-    for (title, kill) in [("Cancel", false), ("Kill application", true)] {
-        let action = Button::with_label(title);
-        if kill {
-            action.add_css_class("destructive-action");
-        }
-        let weak = popover.downgrade();
-        let owner = owner.downgrade();
-        action.connect_clicked(move |_| {
-            if let Some(popover) = weak.upgrade() {
-                popover.popdown();
+    // Restore/focus the selected window before mapping its confirmation. The
+    // compositor centers rail-owned transient dialogs over that window.
+    let weak = owner.downgrade();
+    settings_command(
+        owner,
+        format!("v1 window-action {workspace} {window} show\n"),
+        move |ok| {
+            if !ok {
+                return;
             }
-            if kill && let Some(owner) = owner.upgrade() {
-                settings_command(
-                    &owner,
-                    format!("v1 window-action {workspace} {window} kill\n"),
-                    |_| {},
-                );
+            let Some(owner) = weak.upgrade() else { return };
+            let Some(parent) = owner.root().and_downcast::<gtk::Window>() else {
+                return;
+            };
+            let dialog = gtk::MessageDialog::builder()
+                .transient_for(&parent)
+                .modal(true)
+                .destroy_with_parent(true)
+                .resizable(false)
+                .title("Kill application")
+                .message_type(gtk::MessageType::Warning)
+                .text("Kill this application?")
+                .secondary_text("All its windows will close. Unsaved work will be lost.")
+                .build();
+            dialog.add_css_class("outpost-confirmation");
+            dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+            let kill = dialog.add_button("Kill application", gtk::ResponseType::Accept);
+            kill.add_css_class("destructive-action");
+            dialog.set_default_response(gtk::ResponseType::Cancel);
+            let weak = owner.downgrade();
+            dialog.connect_response(move |dialog, response| {
+                if response == gtk::ResponseType::Accept
+                    && let Some(owner) = weak.upgrade()
+                {
+                    settings_command(
+                        &owner,
+                        format!("v1 window-action {workspace} {window} kill\n"),
+                        |_| {},
+                    );
+                }
+                dialog.close();
+            });
+            dialog.present();
+            if let Some(cancel) = dialog.widget_for_response(gtk::ResponseType::Cancel) {
+                cancel.grab_focus();
             }
-        });
-        buttons.append(&action);
-    }
-    content.append(&buttons);
-    popover.set_child(Some(&content));
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        glib::idle_add_local_once(move || popover.unparent());
-    });
-    popover.popup();
-    if let Some(cancel) = buttons.first_child() {
-        cancel.grab_focus();
-    }
+        },
+    );
 }
 
 #[cfg(test)]
@@ -125,6 +128,16 @@ mod tests {
     #[ignore = "requires isolated GTK display"]
     fn native_menu_dispatches_exact_window_and_confirms_kill() {
         gtk::init().unwrap();
+        let settings = gtk::Settings::default().unwrap();
+        settings.set_gtk_theme_name(Some(outpost_tokens::GTK_THEME_NAME));
+        settings.set_gtk_application_prefer_dark_theme(true);
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data(&outpost_tokens::shell_stylesheet());
+        gtk::style_context_add_provider_for_display(
+            &gdk::Display::default().unwrap(),
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         let commands = Arc::new(Mutex::new(Vec::<String>::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let socket = outpost_tokens::runtime_path(CONTROL_SOCKET_FILE);
@@ -212,22 +225,40 @@ mod tests {
                 .unwrap();
             kill.emit_clicked();
             settle();
-            assert_eq!(commands.lock().unwrap().len(), before);
-            let title = if response == gtk::ResponseType::Accept {
-                "Kill application"
-            } else {
-                "Cancel"
-            };
-            let confirm = descendants(button.upcast_ref())
+            assert_eq!(commands.lock().unwrap().len(), before + 1);
+            assert_eq!(
+                commands.lock().unwrap().last().unwrap(),
+                "v1 window-action 2 73 show\n"
+            );
+            let dialog = gtk::Window::list_toplevels()
                 .into_iter()
-                .filter_map(|widget| widget.downcast::<Button>().ok())
-                .find(|button| button.label().as_deref() == Some(title))
+                .filter_map(|widget| widget.downcast::<gtk::MessageDialog>().ok())
+                .find(|dialog| dialog.is_visible())
+                .unwrap();
+            assert!(dialog.is_modal());
+            assert_eq!(dialog.transient_for().as_ref(), Some(&window));
+            assert!(!dialog.is_resizable());
+            let cancel = dialog
+                .widget_for_response(gtk::ResponseType::Cancel)
+                .unwrap();
+            assert_eq!(gtk::prelude::GtkWindowExt::focus(&dialog), Some(cancel));
+            assert!(
+                dialog
+                    .widget_for_response(gtk::ResponseType::Accept)
+                    .unwrap()
+                    .has_css_class("destructive-action")
+            );
+            crate::overview::tests::capture(dialog.upcast_ref(), "kill-confirmation");
+            let confirm = dialog
+                .widget_for_response(response)
+                .unwrap()
+                .downcast::<Button>()
                 .unwrap();
             confirm.emit_clicked();
             settle();
             assert_eq!(
                 commands.lock().unwrap().len(),
-                before + usize::from(response == gtk::ResponseType::Accept)
+                before + 1 + usize::from(response == gtk::ResponseType::Accept)
             );
         }
         assert_eq!(
