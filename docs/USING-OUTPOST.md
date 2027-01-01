@@ -103,7 +103,7 @@ minutes on battery.
 Power also offers **Sleep mode**: **Deep sleep** (the default), **Light sleep**,
 and **System default**. Hibernation is not offered. Unsupported modes are omitted,
 except an already selected unsupported mode remains visible but disabled with an
-explanation. Choose a supported mode to enable sleep on such a machine.
+explanation. Such a machine sleeps in its own default mode.
 Outpost reapplies the choice before each system suspend, including lid closure.
 If applying or verifying it fails, suspend is aborted. System default restores
 the kernel mode captured when the login manager first started; the snapshot

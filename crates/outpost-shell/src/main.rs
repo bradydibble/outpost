@@ -30,11 +30,13 @@ use system_status::{BatteryState, parse_audio_state, read_battery_state};
 mod applications;
 mod audio_devices;
 mod background_preview;
+mod default_applications;
 mod file_client;
 mod idle_settings;
 mod monitors;
 mod overview;
 mod panel_state;
+mod power_profiles;
 mod printers;
 mod rail_settings;
 mod rail_strip;
@@ -3744,7 +3746,10 @@ fn settings_panel_for(workspace: usize, system: bool) -> (GtkBox, SettingsSelect
         for page in [&audio_page, &network_page, &power_page] {
             page.add_css_class("outpost-settings-status");
         }
+        let (profiles, refresh_profiles) = power_profiles::control();
+        power_page.append(&profiles);
         power_page.append(&idle_settings::power_settings());
+        power_page.connect_map(move |_| refresh_profiles());
     }
     let date_time_page = if system {
         date_time_settings_page()
@@ -4007,12 +4012,8 @@ fn applications_settings_page() -> GtkBox {
         "Outpost Editor · Markdown, source code, configuration, and DSL documents",
     ));
     page.append(&information_row("Files", "Files (Nautilus)"));
-    page.append(&information_row("Web", "Firefox"));
     page.append(&information_row("Terminal", "Ptyxis"));
-    page.append(&information_row(
-        "Default handling",
-        "File associations remain compatible with standard Rocky Linux desktop entries. Per-type default selection is not yet exposed by Outpost.",
-    ));
+    page.append(&default_applications::section());
     page
 }
 
@@ -4247,6 +4248,18 @@ fn setting_dropdown_row_vec(
     detail: &str,
     choices: Vec<(&str, String, bool)>,
 ) -> GtkBox {
+    setting_dropdown_row_with(title, detail, choices, send_command, || {})
+}
+
+/// `save` runs on a worker thread with the value of the chosen entry, `tried`
+/// runs afterwards, also when it failed.
+fn setting_dropdown_row_with(
+    title: &str,
+    detail: &str,
+    choices: Vec<(&str, String, bool)>,
+    save: impl Fn(&str) -> Result<(), String> + Clone + Send + 'static,
+    tried: impl Fn() + Clone + 'static,
+) -> GtkBox {
     assert!(!choices.is_empty(), "setting dropdown requires a choice");
     let row = GtkBox::new(Orientation::Vertical, 4);
     row.add_css_class("outpost-setting-row");
@@ -4291,47 +4304,62 @@ fn setting_dropdown_row_vec(
     popover.set_has_arrow(false);
     popover.set_autohide(true);
     popover.set_position(PositionType::Bottom);
-    popover.set_child(Some(&options));
+    // The installed applications can be more than the screen has room for.
+    let scroller = ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(outpost_tokens::STATUS_POPUP_MAX_HEIGHT)
+        .child(&options)
+        .build();
+    popover.set_child(Some(&scroller));
     dropdown_button.set_popover(Some(&popover));
 
     let accepted = std::rc::Rc::new(Cell::new(selected));
-    let option_buttons = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Button>::new()));
-    for (index, (label, command, _)) in choices.into_iter().enumerate() {
+    for (index, (label, value, _)) in choices.into_iter().enumerate() {
         let label = label.to_owned();
         let option = Button::with_label(&label);
-        option.set_sensitive(!command.is_empty());
+        option.set_sensitive(!value.is_empty());
         option.add_css_class("outpost-dropdown-option");
         if index == selected {
             option.add_css_class("active");
         }
         let accepted = std::rc::Rc::clone(&accepted);
-        let option_buttons_for_click = std::rc::Rc::clone(&option_buttons);
-        let selected_option = option.clone();
         let selected_label = selected_label.clone();
-        let popover = popover.clone();
-        let owner = dropdown_button.clone();
-        option.connect_clicked(move |_| {
-            popover.popdown();
+        // The button owns its options, a strong reference back would keep both.
+        let owner = dropdown_button.downgrade();
+        let (save, tried) = (save.clone(), tried.clone());
+        option.connect_clicked(move |option| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            owner.popdown();
             if index == accepted.get() {
                 return;
             }
             let accepted = accepted.clone();
             let selected_label = selected_label.clone();
-            let buttons = option_buttons_for_click.clone();
-            let selected_option = selected_option.clone();
+            let selected_option = option.clone();
             let label = label.clone();
-            settings_command(&owner, command.clone(), move |ok| {
-                if ok {
-                    accepted.set(index);
-                    selected_label.set_text(&label);
-                    for button in buttons.borrow().iter() {
-                        button.remove_css_class("active");
+            let (save, tried, value) = (save.clone(), tried.clone(), value.clone());
+            settings_work(
+                &owner,
+                move || save(&value),
+                move |result| {
+                    if result.is_ok() {
+                        accepted.set(index);
+                        selected_label.set_text(&label);
+                        let options = selected_option.parent();
+                        let mut option = options.and_then(|options| options.first_child());
+                        while let Some(button) = option {
+                            button.remove_css_class("active");
+                            option = button.next_sibling();
+                        }
+                        selected_option.add_css_class("active");
                     }
-                    selected_option.add_css_class("active");
-                }
-            });
+                    tried();
+                },
+            );
         });
-        option_buttons.borrow_mut().push(option.clone());
         options.append(&option);
     }
     row
@@ -5622,6 +5650,16 @@ fn date_labels() -> (String, String, String) {
         .unwrap_or_default();
     let time = format_rail_time(now.hour(), now.minute(), format);
     (weekday, date, time)
+}
+
+const MACHINE_POLICY_PATH: &str = "/etc/outpost/policy.conf";
+
+/// What the IT policy of the computer allows. Without a policy file everything is.
+fn capability_allowed(capability: outpost_platform::WorkspaceCapability) -> bool {
+    match outpost_platform::load_machine_policy(Path::new(MACHINE_POLICY_PATH), 0) {
+        Ok(policy) => policy.capability_allowed(capability),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn issue_command(command: &str) -> bool {

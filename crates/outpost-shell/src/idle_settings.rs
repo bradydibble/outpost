@@ -46,22 +46,16 @@ pub fn display_sleep() -> GtkBox {
         saved().display_sleep_seconds,
     )
 }
-/// Why Suspend would fail now.
+/// Why Suspend would fail now. The kernel lists its sleep modes, or nothing when
+/// it cannot sleep. A mode that is missing in the list falls back to the default.
 pub fn suspend_problem() -> Option<&'static str> {
-    sleep_problem(
-        saved().sleep_mode,
-        &fs::read_to_string("/sys/power/mem_sleep").unwrap_or_default(),
-    )
+    sleep_problem(&fs::read_to_string("/sys/power/mem_sleep").unwrap_or_default())
 }
-/// The kernel lists its sleep modes, or nothing when it cannot sleep.
-fn sleep_problem(mode: SleepMode, available: &str) -> Option<&'static str> {
-    if available.trim().is_empty() {
-        Some("This computer cannot sleep")
-    } else if !mode.supported(available) {
-        Some("Choose another sleep mode in Settings")
-    } else {
-        None
-    }
+fn sleep_problem(available: &str) -> Option<&'static str> {
+    available
+        .trim()
+        .is_empty()
+        .then_some("This computer cannot sleep")
 }
 pub fn power_settings() -> GtkBox {
     let page = GtkBox::new(Orientation::Vertical, 14);
@@ -88,7 +82,10 @@ pub fn power_settings() -> GtkBox {
         choices,
     ));
     if !settings.sleep_mode.supported(&available) {
-        page.append(&information_row("Sleep mode unavailable", "The selected mode is unsupported on this computer. Choose another mode before sleeping."));
+        page.append(&information_row(
+            &format!("{} unavailable", settings.sleep_mode.label()),
+            "This computer does not support it and sleeps in its default mode.",
+        ));
     }
     page.append(&ui::section_title("Automatic Sleep"));
     page.append(&timeout_row(
@@ -204,14 +201,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn suspend_needs_the_chosen_sleep_mode() {
-        let problem = |available| sleep_problem(SleepMode::Deep, available);
-        assert_eq!(problem("s2idle [deep]\n"), None);
-        assert_eq!(
-            problem("[s2idle]\n"),
-            Some("Choose another sleep mode in Settings")
-        );
-        assert_eq!(problem("\n"), Some("This computer cannot sleep"));
-        assert_eq!(sleep_problem(SleepMode::Light, "[s2idle]\n"), None);
+    fn suspend_needs_a_computer_that_can_sleep() {
+        assert_eq!(sleep_problem("[s2idle]\n"), None);
+        assert_eq!(sleep_problem("s2idle [deep]\n"), None);
+        assert_eq!(sleep_problem("\n"), Some("This computer cannot sleep"));
     }
 }

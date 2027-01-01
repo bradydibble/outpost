@@ -17,10 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use outpost_platform::WorkspacePolicy;
+use outpost_platform::{SealedWorkspacePolicy, WorkspacePolicy};
 use outpost_workspace::{
-    ApplicationAppearance, ApplicationLaunch, SupervisorChannel, SupervisorRequest,
-    clear_close_on_exec,
+    ApplicationAppearance, ApplicationLaunch, ReceivedRequest, SupervisorChannel,
+    SupervisorRequest, clear_close_on_exec,
     file_service::{FileScope, encode_response},
     owned_fd_from_argument, set_close_on_exec,
 };
@@ -212,160 +212,6 @@ fn run(readiness: &mut Option<UnixStream>) -> Result<(), Box<dyn std::error::Err
             }
         };
         match received.request {
-            SupervisorRequest::Launch(request) => {
-                launch_sequence = launch_sequence.wrapping_add(1);
-                let starts_host_browser_instance = !policy.profile().is_disposable()
-                    && request.application == ApplicationLaunch::Browser
-                    && host_browser_instance.is_none();
-                let wayland_socket = received
-                    .wayland_socket
-                    .ok_or("launch request omitted its Wayland socket")?;
-                clear_close_on_exec(wayland_socket.as_raw_fd())?;
-                let child = spawn_application(
-                    policy.workspace().get(),
-                    policy.profile().is_disposable(),
-                    request.application,
-                    LaunchPreferences {
-                        scale_percent: request.application_scale_percent,
-                        appearance: request.appearance,
-                        sequence: launch_sequence,
-                        start_browser_instance: starts_host_browser_instance,
-                    },
-                    wayland_socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?;
-                if starts_host_browser_instance {
-                    host_browser_instance = Some(child.id());
-                }
-                children.push(child);
-            }
-            SupervisorRequest::LaunchFlatpak(request) => {
-                let socket = received
-                    .wayland_socket
-                    .ok_or("Flatpak launch omitted Wayland socket")?;
-                set_close_on_exec(socket.as_raw_fd())?;
-                let mut command = Command::new("flatpak");
-                command.arg("run").arg(format!("--{}", request.scope));
-                configure_flatpak_theme(
-                    &mut command,
-                    &outpost_tokens::gtk_theme_data_dir(),
-                    env::var("GTK_THEME").ok().as_deref(),
-                );
-                command.arg(&request.reference);
-                children.push(spawn_path_command(
-                    command,
-                    policy.profile().is_disposable(),
-                    request.application_scale_percent,
-                    request.appearance,
-                    socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?);
-            }
-            SupervisorRequest::LaunchDesktop(request) => {
-                launch_sequence = launch_sequence.wrapping_add(1);
-                if !outpost_desktop_application_is_installed(&request.application_id) {
-                    return Err("the requested Outpost application is not installed".into());
-                }
-                let wayland_socket = received
-                    .wayland_socket
-                    .ok_or("desktop launch request omitted its Wayland socket")?;
-                clear_close_on_exec(wayland_socket.as_raw_fd())?;
-                let mut command = Command::new("gtk-launch");
-                command.arg(&request.application_id);
-                children.push(spawn_path_command(
-                    command,
-                    policy.profile().is_disposable(),
-                    request.application_scale_percent,
-                    request.appearance,
-                    wayland_socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?);
-            }
-            SupervisorRequest::FileQuery(query) => {
-                let response = encode_response(&file_scope, &query);
-                let response_socket = received
-                    .response_socket
-                    .ok_or("file query omitted its response socket")?;
-                let mut response_socket = UnixStream::from(response_socket);
-                response_socket.write_all(&response)?;
-            }
-            SupervisorRequest::OpenPath(request) => {
-                launch_sequence = launch_sequence.wrapping_add(1);
-                let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
-                let path = file_scope.authorize(&requested)?;
-                let wayland_socket = received
-                    .wayland_socket
-                    .ok_or("open-path request omitted its Wayland socket")?;
-                clear_close_on_exec(wayland_socket.as_raw_fd())?;
-                children.push(spawn_path(
-                    policy.profile().is_disposable(),
-                    &path,
-                    LaunchPreferences {
-                        scale_percent: request.application_scale_percent,
-                        appearance: request.appearance,
-                        sequence: launch_sequence,
-                        start_browser_instance: false,
-                    },
-                    wayland_socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?);
-            }
-            SupervisorRequest::OpenPathWith(request) => {
-                launch_sequence = launch_sequence.wrapping_add(1);
-                let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
-                let path = file_scope.authorize(&requested)?;
-                if path.is_dir() && request.application != ApplicationLaunch::Terminal {
-                    return Err("an application file drop requires a file".into());
-                }
-                let wayland_socket = received
-                    .wayland_socket
-                    .ok_or("open-path-with request omitted its Wayland socket")?;
-                clear_close_on_exec(wayland_socket.as_raw_fd())?;
-                children.push(spawn_path_with(
-                    policy.workspace().get(),
-                    policy.profile().is_disposable(),
-                    request.application,
-                    &path,
-                    LaunchPreferences {
-                        scale_percent: request.application_scale_percent,
-                        appearance: request.appearance,
-                        sequence: launch_sequence,
-                        start_browser_instance: false,
-                    },
-                    wayland_socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?);
-            }
-            SupervisorRequest::OpenPathUsing(request) => {
-                launch_sequence = launch_sequence.wrapping_add(1);
-                let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
-                let path = file_scope.authorize(&requested)?;
-                if path.is_dir() {
-                    return Err("Open With requires a file".into());
-                }
-                let content_type =
-                    gio_content_type(&path).ok_or("the file content type could not be detected")?;
-                if !gio_compatible_application_ids(&content_type)
-                    .iter()
-                    .any(|id| id == &request.application_id)
-                {
-                    return Err("the selected application is not compatible with this file".into());
-                }
-                let wayland_socket = received
-                    .wayland_socket
-                    .ok_or("open-path-using request omitted its Wayland socket")?;
-                clear_close_on_exec(wayland_socket.as_raw_fd())?;
-                let mut command = Command::new("gtk-launch");
-                command.arg(&request.application_id).arg(&path);
-                children.push(spawn_path_command(
-                    command,
-                    policy.profile().is_disposable(),
-                    request.application_scale_percent,
-                    request.appearance,
-                    wayland_socket.as_raw_fd(),
-                    wayland_display.as_deref(),
-                )?);
-            }
             SupervisorRequest::StartHostPortal => {
                 if portal_pids.is_empty() && outpost_workspace::portals::uses_host_portal(&policy) {
                     host_portal.start(wayland_display.as_deref(), &mut children);
@@ -375,8 +221,189 @@ fn run(readiness: &mut Option<UnixStream>) -> Result<(), Box<dyn std::error::Err
                 shutdown_children(&mut children)?;
                 return Ok(());
             }
+            // A file or program can be gone since the shell listed it. The
+            // Workspace and its other programs keep running.
+            _ => drop(serve(
+                received,
+                &policy,
+                &file_scope,
+                wayland_display.as_deref(),
+                &mut children,
+                &mut launch_sequence,
+                &mut host_browser_instance,
+            )),
         }
     }
+}
+
+/// An error refuses this one request.
+fn serve(
+    received: ReceivedRequest,
+    policy: &SealedWorkspacePolicy,
+    file_scope: &FileScope,
+    wayland_display: Option<&OsStr>,
+    children: &mut Vec<Child>,
+    launch_sequence: &mut u64,
+    host_browser_instance: &mut Option<u32>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match received.request {
+        SupervisorRequest::Launch(request) => {
+            *launch_sequence = launch_sequence.wrapping_add(1);
+            let starts_host_browser_instance = !policy.profile().is_disposable()
+                && request.application == ApplicationLaunch::Browser
+                && host_browser_instance.is_none();
+            let wayland_socket = received
+                .wayland_socket
+                .ok_or("launch request omitted its Wayland socket")?;
+            clear_close_on_exec(wayland_socket.as_raw_fd())?;
+            let child = spawn_application(
+                policy.workspace().get(),
+                policy.profile().is_disposable(),
+                request.application,
+                LaunchPreferences {
+                    scale_percent: request.application_scale_percent,
+                    appearance: request.appearance,
+                    sequence: *launch_sequence,
+                    start_browser_instance: starts_host_browser_instance,
+                },
+                wayland_socket.as_raw_fd(),
+                wayland_display,
+            )?;
+            if starts_host_browser_instance {
+                *host_browser_instance = Some(child.id());
+            }
+            children.push(child);
+        }
+        SupervisorRequest::LaunchFlatpak(request) => {
+            let socket = received
+                .wayland_socket
+                .ok_or("Flatpak launch omitted Wayland socket")?;
+            set_close_on_exec(socket.as_raw_fd())?;
+            let mut command = Command::new("flatpak");
+            command.arg("run").arg(format!("--{}", request.scope));
+            configure_flatpak_theme(
+                &mut command,
+                &outpost_tokens::gtk_theme_data_dir(),
+                env::var("GTK_THEME").ok().as_deref(),
+            );
+            command.arg(&request.reference);
+            children.push(spawn_path_command(
+                command,
+                policy.profile().is_disposable(),
+                request.application_scale_percent,
+                request.appearance,
+                socket.as_raw_fd(),
+                wayland_display,
+            )?);
+        }
+        SupervisorRequest::LaunchDesktop(request) => {
+            *launch_sequence = launch_sequence.wrapping_add(1);
+            if !outpost_desktop_application_is_installed(&request.application_id) {
+                return Err("the requested Outpost application is not installed".into());
+            }
+            let wayland_socket = received
+                .wayland_socket
+                .ok_or("desktop launch request omitted its Wayland socket")?;
+            clear_close_on_exec(wayland_socket.as_raw_fd())?;
+            let mut command = Command::new("gtk-launch");
+            command.arg(&request.application_id);
+            children.push(spawn_path_command(
+                command,
+                policy.profile().is_disposable(),
+                request.application_scale_percent,
+                request.appearance,
+                wayland_socket.as_raw_fd(),
+                wayland_display,
+            )?);
+        }
+        SupervisorRequest::FileQuery(query) => {
+            let response = encode_response(file_scope, &query);
+            let response_socket = received
+                .response_socket
+                .ok_or("file query omitted its response socket")?;
+            let mut response_socket = UnixStream::from(response_socket);
+            response_socket.write_all(&response)?;
+        }
+        SupervisorRequest::OpenPath(request) => {
+            *launch_sequence = launch_sequence.wrapping_add(1);
+            let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
+            let path = file_scope.authorize(&requested)?;
+            let wayland_socket = received
+                .wayland_socket
+                .ok_or("open-path request omitted its Wayland socket")?;
+            clear_close_on_exec(wayland_socket.as_raw_fd())?;
+            children.push(spawn_path(
+                policy.profile().is_disposable(),
+                &path,
+                LaunchPreferences {
+                    scale_percent: request.application_scale_percent,
+                    appearance: request.appearance,
+                    sequence: *launch_sequence,
+                    start_browser_instance: false,
+                },
+                wayland_socket.as_raw_fd(),
+                wayland_display,
+            )?);
+        }
+        SupervisorRequest::OpenPathWith(request) => {
+            *launch_sequence = launch_sequence.wrapping_add(1);
+            let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
+            let path = file_scope.authorize(&requested)?;
+            if path.is_dir() && request.application != ApplicationLaunch::Terminal {
+                return Err("an application file drop requires a file".into());
+            }
+            let wayland_socket = received
+                .wayland_socket
+                .ok_or("open-path-with request omitted its Wayland socket")?;
+            clear_close_on_exec(wayland_socket.as_raw_fd())?;
+            children.push(spawn_path_with(
+                policy.workspace().get(),
+                policy.profile().is_disposable(),
+                request.application,
+                &path,
+                LaunchPreferences {
+                    scale_percent: request.application_scale_percent,
+                    appearance: request.appearance,
+                    sequence: *launch_sequence,
+                    start_browser_instance: false,
+                },
+                wayland_socket.as_raw_fd(),
+                wayland_display,
+            )?);
+        }
+        SupervisorRequest::OpenPathUsing(request) => {
+            *launch_sequence = launch_sequence.wrapping_add(1);
+            let requested = PathBuf::from(std::ffi::OsString::from_vec(request.path));
+            let path = file_scope.authorize(&requested)?;
+            if path.is_dir() {
+                return Err("Open With requires a file".into());
+            }
+            let content_type =
+                gio_content_type(&path).ok_or("the file content type could not be detected")?;
+            if !gio_compatible_application_ids(&content_type)
+                .iter()
+                .any(|id| id == &request.application_id)
+            {
+                return Err("the selected application is not compatible with this file".into());
+            }
+            let wayland_socket = received
+                .wayland_socket
+                .ok_or("open-path-using request omitted its Wayland socket")?;
+            clear_close_on_exec(wayland_socket.as_raw_fd())?;
+            let mut command = Command::new("gtk-launch");
+            command.arg(&request.application_id).arg(&path);
+            children.push(spawn_path_command(
+                command,
+                policy.profile().is_disposable(),
+                request.application_scale_percent,
+                request.appearance,
+                wayland_socket.as_raw_fd(),
+                wayland_display,
+            )?);
+        }
+        SupervisorRequest::StartHostPortal | SupervisorRequest::Shutdown => {}
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1305,6 +1332,36 @@ fn signal_process_group(pid: u32, signal: i32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_file_refuses_only_its_own_request() {
+        let home = env::temp_dir().join(format!("outpost-refused-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let file_scope = FileScope::new(home.clone(), &[]).unwrap();
+        let path = home.join("gone.txt").into_os_string().into_vec();
+        let request =
+            outpost_workspace::OpenPathRequest::new(path, 100, ApplicationAppearance::Dark)
+                .unwrap();
+        let (mut children, mut launch_sequence) = (Vec::new(), 0);
+        let served = serve(
+            ReceivedRequest {
+                request: SupervisorRequest::OpenPath(request),
+                wayland_socket: None,
+                response_socket: None,
+            },
+            &WorkspacePolicy::new(outpost_platform::WorkspaceId::new(1).unwrap())
+                .seal()
+                .unwrap(),
+            &file_scope,
+            None,
+            &mut children,
+            &mut launch_sequence,
+            &mut None,
+        );
+        assert!(served.is_err());
+        assert!(children.is_empty());
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn flatpak_theme_exposes_only_selected_generated_theme() {

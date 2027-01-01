@@ -161,7 +161,8 @@ failures stay on the login form; screen unlocking retains its existing short fad
 
 Global Settings → Power stores `sleep-mode=deep|s2idle|system` in the existing
 per-user preferences. Missing settings default to `deep`; no hibernate mode is
-accepted. The Power Actions capability governs UI changes.
+accepted. A computer without the stored mode uses the same mode as `System
+default`. The Power Actions capability governs UI changes.
 
 The RPM installs `systemd-suspend.service.d/50-outpost-sleep.conf`. Its root-only
 OLM preparation command reads the current OLM session's bounded, owner-checked

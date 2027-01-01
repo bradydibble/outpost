@@ -831,3 +831,430 @@ fn enter_in_search_opens_the_first_result() {
     assert_eq!(enter("placement"), (false, true, "workspace".to_owned()));
     window.close();
 }
+
+// Writes the files that the tests of the default applications share and removes them.
+// It stops when one of them is there already, so no account loses its own choices.
+struct DefaultApplications(Vec<PathBuf>);
+
+impl DefaultApplications {
+    fn install(ids: &[&str], content_types: &str) -> Self {
+        let applications = PathBuf::from(env::var("XDG_DATA_HOME").unwrap()).join("applications");
+        let config = PathBuf::from(env::var("XDG_CONFIG_HOME").unwrap());
+        fs::create_dir_all(&applications).unwrap();
+        let mut files = vec![
+            config.join("mimeapps.list"),
+            applications.join("mimeinfo.cache"),
+        ];
+        files.extend(
+            ids.iter()
+                .map(|id| applications.join(format!("{id}.desktop"))),
+        );
+        for file in files.iter().chain([&config.join("outpost-mimeapps.list")]) {
+            assert!(!file.exists(), "{} is not from this test", file.display());
+        }
+        let handlers = ids
+            .iter()
+            .map(|id| format!("{id}.desktop;"))
+            .collect::<String>();
+        let cache = content_types
+            .split(';')
+            .map(|content_type| format!("{content_type}={handlers}\n"))
+            .collect::<String>();
+        fs::write(&files[1], format!("[MIME Cache]\n{cache}")).unwrap();
+        for (id, file) in ids.iter().zip(&files[2..]) {
+            fs::write(
+                file,
+                format!("[Desktop Entry]\nType=Application\nName={id}\nExec=/bin/true\nMimeType={content_types};\n"),
+            )
+            .unwrap();
+        }
+        Self(files)
+    }
+}
+
+impl Drop for DefaultApplications {
+    fn drop(&mut self) {
+        for file in &self.0 {
+            fs::remove_file(file).ok();
+        }
+    }
+}
+
+// The test display has no seat, which a menu that closes on a click outside needs.
+fn open_menu(button: &gtk::MenuButton) {
+    let popover = button.popover().unwrap();
+    popover.set_autohide(false);
+    button.popup();
+    settle();
+    assert!(popover.is_mapped(), "the menu opens");
+}
+
+fn default_application_options(row: &GtkBox) -> Vec<(String, bool, Button)> {
+    descendants(row.upcast_ref())
+        .into_iter()
+        .filter(|widget| widget.has_css_class("outpost-dropdown-option"))
+        .map(|widget| {
+            let option = widget.downcast::<Button>().unwrap();
+            let name = option.label().unwrap().to_string();
+            (name, option.has_css_class("active"), option)
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn a_chosen_application_opens_all_types_of_its_row() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPES: [&str; 2] = ["application/x-outpost-one", "application/x-outpost-two"];
+    let files = DefaultApplications::install(&["alpha", "beta"], &TYPES.join(";"));
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &TYPES)]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    assert_eq!(options.len(), 2);
+    let (name, _, other) = options.iter().find(|(_, active, _)| !active).unwrap();
+    other.emit_clicked();
+    settle();
+    for content_type in TYPES {
+        let id = gio::AppInfo::default_for_type(content_type, false).and_then(|app| app.id());
+        assert_eq!(id.unwrap(), format!("{name}.desktop"), "{content_type}");
+    }
+    let shown = |wanted: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            settle();
+            let active: Vec<_> = default_application_options(&row)
+                .into_iter()
+                .filter(|(_, active, _)| *active)
+                .map(|(name, ..)| name)
+                .collect();
+            if active == [wanted] || std::time::Instant::now() > until {
+                assert_eq!(active, [wanted]);
+                return;
+            }
+        }
+    };
+    shown(name);
+    // Another program changes the defaults while the page is open.
+    let back = ["alpha", "beta"].into_iter().find(|id| id != name).unwrap();
+    let set = |id: &str| {
+        fs::write(
+            &files.0[0],
+            format!(
+                "[Default Applications]\n{}={id}.desktop\n{}={id}.desktop\n",
+                TYPES[0], TYPES[1]
+            ),
+        )
+        .unwrap();
+    };
+    let replaced = default_application_options(&row)[0].2.downgrade();
+    set(back);
+    shown(back);
+    assert!(replaced.upgrade().is_none(), "a replaced row is freed");
+    // Changes during a read: the last one counts.
+    for _ in 0..20 {
+        for id in [name.as_str(), back] {
+            set(id);
+            glib::MainContext::default().iteration(false);
+        }
+    }
+    shown(back);
+    settle();
+    shown(back);
+    // Another program puts the old choice back before the page reads its own save.
+    let options = default_application_options(&row);
+    let other = options.iter().find(|(option, ..)| option == name).unwrap();
+    other.2.emit_clicked();
+    let saved = || {
+        let id = gio::AppInfo::default_for_type(TYPES[1], false).and_then(|app| app.id());
+        id.is_some_and(|id| id == format!("{name}.desktop"))
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while !saved() {
+        assert!(std::time::Instant::now() < until, "the click was not saved");
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    set(back);
+    settle();
+    settle();
+    shown(back);
+    // The choice of the desktop wins for the second type, so a save reaches only the first.
+    let desktop = files.0[0].with_file_name("outpost-mimeapps.list");
+    fs::write(
+        &desktop,
+        format!("[Default Applications]\n{}={back}.desktop\n", TYPES[1]),
+    )
+    .unwrap();
+    let options = default_application_options(&row);
+    let other = options.iter().find(|(option, ..)| option == name).unwrap();
+    other.2.emit_clicked();
+    shown("Different applications");
+    fs::remove_file(desktop).unwrap();
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn a_save_leaves_the_open_menu_of_another_row() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPES: [&str; 2] = ["application/x-outpost-one", "application/x-outpost-two"];
+    let _files = DefaultApplications::install(&["alpha", "beta"], &TYPES.join(";"));
+    const KINDS: [default_applications::Kind; 2] = [
+        ("Saved", "", "", &[TYPES[0]]),
+        ("Open", "", "", &[TYPES[1]]),
+    ];
+    gtk::init().unwrap();
+    let rows = default_applications::rows(&KINDS);
+    let window = show(&rows);
+    let row = |child: Option<gtk::Widget>| child.and_downcast::<GtkBox>().unwrap();
+    let menu = descendants(row(rows.last_child()).upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .unwrap();
+    open_menu(&menu);
+    let options = default_application_options(&row(rows.first_child()));
+    let (name, _, other) = options.iter().find(|(_, active, _)| !active).unwrap();
+    other.emit_clicked();
+    settle();
+    assert!(!other.is_mapped(), "the saved row is made again");
+    let now = default_application_options(&row(rows.first_child()));
+    assert!(now.iter().any(|(now, active, _)| now == name && *active));
+    assert!(menu.is_mapped(), "the other row stays");
+    assert!(menu.popover().unwrap().is_mapped(), "its menu stays open");
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn different_defaults_are_shown_until_one_application_is_chosen() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPES: [&str; 2] = ["application/x-outpost-one", "application/x-outpost-two"];
+    let files = DefaultApplications::install(&["alpha", "beta", "gamma"], &TYPES.join(";"));
+    // gamma opens only the second type, so the row does not offer it.
+    fs::write(
+        &files.0[1],
+        format!(
+            "[MIME Cache]\n{}=alpha.desktop;beta.desktop;\n{}=alpha.desktop;beta.desktop;gamma.desktop;\n",
+            TYPES[0], TYPES[1]
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &files.0[0],
+        format!(
+            "[Default Applications]\n{}=alpha.desktop\n{}=beta.desktop\n",
+            TYPES[0], TYPES[1]
+        ),
+    )
+    .unwrap();
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &TYPES)]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    let names: Vec<_> = options.iter().map(|(name, ..)| name.as_str()).collect();
+    assert_eq!(names, ["Different applications", "alpha", "beta"]);
+    assert!(options[0].1 && !options[0].2.is_sensitive());
+    options[2].2.emit_clicked();
+    settle();
+    for content_type in TYPES {
+        let id = gio::AppInfo::default_for_type(content_type, false).and_then(|app| app.id());
+        assert_eq!(id.as_deref(), Some("beta.desktop"), "{content_type}");
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn an_application_that_opens_one_type_of_a_row_stays_the_choice() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPES: [&str; 2] = ["application/x-outpost-one", "application/x-outpost-two"];
+    let files = DefaultApplications::install(&["alpha", "beta"], &TYPES.join(";"));
+    fs::write(
+        &files.0[1],
+        format!(
+            "[MIME Cache]\n{}=alpha.desktop;beta.desktop;\n{}=alpha.desktop;\n",
+            TYPES[0], TYPES[1]
+        ),
+    )
+    .unwrap();
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &TYPES)]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    let beta = options.iter().find(|(name, ..)| name == "beta").unwrap();
+    beta.2.emit_clicked();
+    settle();
+    window.close();
+
+    // The page is opened again: beta is the choice, alpha keeps the other type.
+    let row = default_applications::rows(&[("Review", "", "", &TYPES)]);
+    let window = show(&row);
+    let mut names: Vec<_> = default_application_options(&row)
+        .into_iter()
+        .map(|(name, active, _)| (name, active))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [("alpha".to_owned(), false), ("beta".to_owned(), true)]
+    );
+    let id = gio::AppInfo::default_for_type(TYPES[1], false).and_then(|app| app.id());
+    assert_eq!(id.as_deref(), Some("alpha.desktop"));
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn a_save_that_misses_the_first_type_reports_it_and_keeps_the_choice() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPES: [&str; 2] = ["application/x-outpost-one", "application/x-outpost-two"];
+    let files = DefaultApplications::install(&["alpha", "beta"], &TYPES.join(";"));
+    // alpha opens only the first type, where the desktop's own choice wins.
+    fs::write(
+        &files.0[1],
+        format!(
+            "[MIME Cache]\n{}=alpha.desktop;beta.desktop;\n{}=beta.desktop;\n",
+            TYPES[0], TYPES[1]
+        ),
+    )
+    .unwrap();
+    let desktop = files.0[0].with_file_name("outpost-mimeapps.list");
+    fs::write(
+        &desktop,
+        format!("[Default Applications]\n{}=alpha.desktop\n", TYPES[0]),
+    )
+    .unwrap();
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &TYPES)]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    let beta = options.iter().find(|(name, ..)| name == "beta").unwrap();
+    beta.2.emit_clicked();
+    settle();
+    let notice =
+        SETTINGS_LAST_ERROR.with_borrow(|last| last.as_ref().map(|(text, _)| text.clone()));
+    assert_eq!(
+        notice.as_deref(),
+        Some("The default application could not be saved for every file type.")
+    );
+    let options = default_application_options(&row);
+    let active: Vec<_> = options.iter().filter(|(_, active, _)| *active).collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].0, "alpha");
+    fs::remove_file(desktop).unwrap();
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn applications_with_the_same_name_show_their_ids() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPE: &str = "application/x-outpost-one";
+    let files = DefaultApplications::install(&["alpha", "beta", "delta", "gamma"], TYPE);
+    // The name of delta is what alpha shows with its id.
+    for (file, shown) in files.0[2..5].iter().zip(["Web", "Web", "Web (alpha)"]) {
+        let entry = fs::read_to_string(file).unwrap();
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        fs::write(
+            file,
+            entry.replace(&format!("Name={name}"), &format!("Name={shown}")),
+        )
+        .unwrap();
+    }
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &[TYPE])]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    let names: Vec<_> = options.iter().map(|(name, ..)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Web (alpha)", "Web (alpha) (delta)", "Web (beta)", "gamma"]
+    );
+    for (index, id) in [(1, "delta.desktop"), (2, "beta.desktop")] {
+        // Each save builds the row again.
+        default_application_options(&row)[index].2.emit_clicked();
+        settle();
+        let default = gio::AppInfo::default_for_type(TYPE, false).and_then(|app| app.id());
+        assert_eq!(default.as_deref(), Some(id));
+    }
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn the_last_of_many_applications_can_be_reached() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPE: &str = "application/x-outpost-one";
+    let ids: Vec<_> = (10..50)
+        .map(|number| format!("application{number}"))
+        .collect();
+    let _files =
+        DefaultApplications::install(&ids.iter().map(String::as_str).collect::<Vec<_>>(), TYPE);
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[("Review", "", "", &[TYPE])]);
+    let window = show(&row);
+    let find = |class: &str| {
+        let found = descendants(row.upcast_ref());
+        found.into_iter().find(|widget| widget.has_css_class(class))
+    };
+    let button = find("outpost-setting-dropdown").and_downcast::<gtk::MenuButton>();
+    open_menu(&button.unwrap());
+    let options = find("outpost-dropdown-options").unwrap();
+    let scroller = options.ancestor(ScrolledWindow::static_type()).unwrap();
+    assert!(scroller.height() <= outpost_tokens::STATUS_POPUP_MAX_HEIGHT);
+    let scroller = scroller.downcast::<ScrolledWindow>().unwrap();
+    let position = scroller.vadjustment();
+    position.set_value(position.upper());
+    settle();
+    let last = default_application_options(&row).pop().unwrap().2;
+    let place = last.compute_bounds(&scroller).unwrap();
+    assert!(
+        place.y() >= 0.0 && place.y() + place.height() <= scroller.height() as f32,
+        "{place:?}"
+    );
+    last.emit_clicked();
+    settle();
+    let default = gio::AppInfo::default_for_type(TYPE, false).and_then(|app| app.id());
+    assert_eq!(default.as_deref(), Some("application49.desktop"));
+    window.close();
+}
+
+#[test]
+#[ignore = "requires isolated native GTK display and a private XDG_DATA_HOME"]
+fn a_removed_default_application_is_no_longer_the_choice() {
+    assert_eq!(env::var("OUTPOST_SETTINGS_TEST").as_deref(), Ok("1"));
+    const TYPE: &str = "application/x-outpost-one";
+    let files = DefaultApplications::install(&["alpha"], TYPE);
+    fs::write(
+        &files.0[0],
+        format!("[Default Applications]\n{TYPE}=gone.desktop\n"),
+    )
+    .unwrap();
+    gtk::init().unwrap();
+    let row = default_applications::rows(&[
+        ("Review", "", "", &[TYPE]),
+        // alpha opens the second type, which does not put it into the list.
+        (
+            "None",
+            "Two kinds",
+            "test files",
+            &["application/x-outpost-none", TYPE],
+        ),
+    ]);
+    let window = show(&row);
+    let options = default_application_options(&row);
+    assert_eq!(
+        options.len(),
+        1,
+        "a type without an application has no list"
+    );
+    assert_eq!((options[0].0.as_str(), options[0].1), ("alpha", true));
+    let sentence = "No installed application opens test files";
+    assert!(descendants(row.upcast_ref()).iter().any(|widget| {
+        widget
+            .downcast_ref::<Label>()
+            .is_some_and(|label| label.text() == sentence)
+    }));
+    window.close();
+}
